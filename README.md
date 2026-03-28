@@ -83,6 +83,7 @@ npm run dev
 ```bash
 cd ai-services
 pip install -r requirements.txt
+.\venv\Scripts\activate
 python app.py
 ```
 ✅ Flask AI available at `http://localhost:5001`  
@@ -93,7 +94,7 @@ python app.py
 ```bash
 cd frontend
 npm install
-npx expo start
+npx expo run:android
 ```
 ✅ Scan the QR code with **Expo Go** on your phone  
 ✅ Or press `a` for Android emulator / `i` for iOS simulator
