@@ -1,0 +1,40 @@
+# ------------------------------
+# Python (AI Services)
+# ------------------------------
+ai-services/venv/          # virtual environment
+ai-services/__pycache__/   # Python cache
+ai-services/*.pyc          # compiled Python files
+
+# ------------------------------
+# Node.js / React / Expo (Frontend & Backend)
+# ------------------------------
+# Node modules
+frontend/node_modules/
+backend/node_modules/
+
+# Build / distribution
+frontend/build/
+backend/dist/
+web-build/
+dist/
+
+# Expo
+.expo/
+expo-env.d.ts
+
+# Native build files
+frontend/ios/
+frontend/android/
+.kotlin/
+
+# Metro bundler
+.metro-health-check*
+
+# Debug logs
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+
+# TypeScript
+*.tsbuildinfo
