@@ -34,7 +34,10 @@ export default function RegisterScreen({ navigation }) {
     if (!validate()) return;
     setLoading(true);
     try {
-      await register(form.name, form.email, form.password, form.role);
+      const data = await register(form.name, form.email, form.password, form.role);
+      if (data?.user && !data?.session) {
+        navigation.navigate('ConfirmEmail', { email: form.email });
+      }
     } catch (err) {
       Alert.alert('Registration Failed', err.message);
     } finally {

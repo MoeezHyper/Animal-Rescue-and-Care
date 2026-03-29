@@ -1,14 +1,17 @@
-const axios = require('axios');
-const FormData = require('form-data');
-const supabase = require('../config/supabase');
-const { uploadFile } = require('../utils/storageUpload');
+const axios = require("axios");
+const FormData = require("form-data");
+const supabase = require("../config/supabase");
+const { uploadFile } = require("../utils/storageUpload");
 
-const FLASK_URL = process.env.FLASK_AI_URL || 'http://localhost:5001';
+const FLASK_URL = process.env.FLASK_AI_URL || "http://localhost:5001";
 
 // Generic function to call Flask AI
 const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
   const form = new FormData();
-  form.append('file', fileBuffer, { filename: originalname, contentType: mimetype });
+  form.append("file", fileBuffer, {
+    filename: originalname,
+    contentType: mimetype,
+  });
   const response = await axios.post(`${FLASK_URL}${endpoint}`, form, {
     headers: form.getHeaders(),
     timeout: 60000,
@@ -19,29 +22,55 @@ const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
 // ─── Emotion Detection ────────────────────────────────────────────────────────
 const detectEmotion = async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ success: false, message: 'Audio file required' });
+    if (!req.file)
+      return res
+        .status(400)
+        .json({ success: false, message: "Audio file required" });
     const { pet_id } = req.body;
 
-    const uploadResult = await uploadFile(req.file.buffer, 'audio', req.file.mimetype);
+    const uploadResult = await uploadFile(
+      req.file.buffer,
+      "audio",
+      req.file.mimetype,
+    );
     const input_url = uploadResult.secure_url;
 
     let result;
     try {
-      result = await callFlaskAI('/predict/emotion', req.file.buffer, req.file.mimetype, req.file.originalname);
+      result = await callFlaskAI(
+        "/predict/emotion",
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname,
+      );
     } catch {
       // Mock response if Flask unavailable
       result = {
-        emotion: 'Happy',
+        emotion: "Happy",
         confidence: 0.87,
-        all_emotions: { Happy: 0.87, Sad: 0.05, Stressed: 0.04, Anxious: 0.02, Neutral: 0.02 },
+        all_emotions: {
+          Happy: 0.87,
+          Angry: 0.05,
+          Defense: 0.04,
+          Distressed: 0.02,
+          Fighting: 0.02,
+        },
       };
     }
 
     // Save prediction
-    const { data } = await supabase.from('ai_predictions').insert({
-      pet_id, user_id: req.user.id, prediction_type: 'emotion', input_url,
-      result, confidence: result.confidence * 100,
-    }).select('*').single();
+    const { data } = await supabase
+      .from("ai_predictions")
+      .insert({
+        pet_id,
+        user_id: req.user.id,
+        prediction_type: "emotion",
+        input_url,
+        result,
+        confidence: result.confidence * 100,
+      })
+      .select("*")
+      .single();
 
     res.json({ success: true, prediction: data });
   } catch (err) {
@@ -52,28 +81,54 @@ const detectEmotion = async (req, res) => {
 // ─── Eye Disease Detection ────────────────────────────────────────────────────
 const detectEyeDisease = async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ success: false, message: 'Image required' });
+    if (!req.file)
+      return res
+        .status(400)
+        .json({ success: false, message: "Image required" });
     const { pet_id } = req.body;
 
-    const uploadResult = await uploadFile(req.file.buffer, 'eye-scans', req.file.mimetype);
+    const uploadResult = await uploadFile(
+      req.file.buffer,
+      "eye-scans",
+      req.file.mimetype,
+    );
     const input_url = uploadResult.secure_url;
 
     let result;
     try {
-      result = await callFlaskAI('/predict/eye-disease', req.file.buffer, req.file.mimetype, req.file.originalname);
+      result = await callFlaskAI(
+        "/predict/eye-disease",
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname,
+      );
     } catch {
       result = {
-        disease: 'Conjunctivitis',
+        disease: "Conjunctivitis",
         confidence: 0.79,
-        all_diseases: { Conjunctivitis: 0.79, Healthy: 0.12, Cataract: 0.06, Glaucoma: 0.03 },
-        recommendation: 'Please consult a veterinarian for diagnosis and treatment.',
+        all_diseases: {
+          Conjunctivitis: 0.79,
+          Healthy: 0.12,
+          Cataract: 0.06,
+          Glaucoma: 0.03,
+        },
+        recommendation:
+          "Please consult a veterinarian for diagnosis and treatment.",
       };
     }
 
-    const { data } = await supabase.from('ai_predictions').insert({
-      pet_id, user_id: req.user.id, prediction_type: 'eye_disease', input_url,
-      result, confidence: result.confidence * 100,
-    }).select('*').single();
+    const { data } = await supabase
+      .from("ai_predictions")
+      .insert({
+        pet_id,
+        user_id: req.user.id,
+        prediction_type: "eye_disease",
+        input_url,
+        result,
+        confidence: result.confidence * 100,
+      })
+      .select("*")
+      .single();
 
     res.json({ success: true, prediction: data });
   } catch (err) {
@@ -84,32 +139,52 @@ const detectEyeDisease = async (req, res) => {
 // ─── Breed Detection ──────────────────────────────────────────────────────────
 const detectBreed = async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ success: false, message: 'Image required' });
+    if (!req.file)
+      return res
+        .status(400)
+        .json({ success: false, message: "Image required" });
     const { pet_id } = req.body;
 
-    const uploadResult = await uploadFile(req.file.buffer, 'breed-detection', req.file.mimetype);
+    const uploadResult = await uploadFile(
+      req.file.buffer,
+      "breed-detection",
+      req.file.mimetype,
+    );
     const input_url = uploadResult.secure_url;
 
     let result;
     try {
-      result = await callFlaskAI('/predict/breed', req.file.buffer, req.file.mimetype, req.file.originalname);
+      result = await callFlaskAI(
+        "/predict/breed",
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname,
+      );
     } catch {
       result = {
-        breed: 'Labrador Retriever',
+        breed: "Labrador Retriever",
         confidence: 0.91,
         top_breeds: [
-          { breed: 'Labrador Retriever', confidence: 0.91 },
-          { breed: 'Golden Retriever', confidence: 0.06 },
-          { breed: 'Flat-Coated Retriever', confidence: 0.02 },
+          { breed: "Labrador Retriever", confidence: 0.91 },
+          { breed: "Golden Retriever", confidence: 0.06 },
+          { breed: "Flat-Coated Retriever", confidence: 0.02 },
         ],
         is_mixed: false,
       };
     }
 
-    const { data } = await supabase.from('ai_predictions').insert({
-      pet_id, user_id: req.user.id, prediction_type: 'breed', input_url,
-      result, confidence: result.confidence * 100,
-    }).select('*').single();
+    const { data } = await supabase
+      .from("ai_predictions")
+      .insert({
+        pet_id,
+        user_id: req.user.id,
+        prediction_type: "breed",
+        input_url,
+        result,
+        confidence: result.confidence * 100,
+      })
+      .select("*")
+      .single();
 
     res.json({ success: true, prediction: data });
   } catch (err) {
@@ -121,10 +196,13 @@ const detectBreed = async (req, res) => {
 const getAIPredictions = async (req, res) => {
   try {
     const { pet_id, type } = req.query;
-    let query = supabase.from('ai_predictions').select('*').eq('user_id', req.user.id)
-      .order('created_at', { ascending: false });
-    if (pet_id) query = query.eq('pet_id', pet_id);
-    if (type) query = query.eq('prediction_type', type);
+    let query = supabase
+      .from("ai_predictions")
+      .select("*")
+      .eq("user_id", req.user.id)
+      .order("created_at", { ascending: false });
+    if (pet_id) query = query.eq("pet_id", pet_id);
+    if (type) query = query.eq("prediction_type", type);
     const { data, error } = await query;
     if (error) throw error;
     res.json({ success: true, predictions: data });
@@ -133,4 +211,9 @@ const getAIPredictions = async (req, res) => {
   }
 };
 
-module.exports = { detectEmotion, detectEyeDisease, detectBreed, getAIPredictions };
+module.exports = {
+  detectEmotion,
+  detectEyeDisease,
+  detectBreed,
+  getAIPredictions,
+};

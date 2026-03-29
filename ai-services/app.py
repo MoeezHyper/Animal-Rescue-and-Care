@@ -1,6 +1,12 @@
 import os
-import json
 import random
+import tempfile
+
+import joblib
+import librosa
+import numpy as np
+import tensorflow as tf
+import tensorflow_hub as hub
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv
@@ -9,6 +15,92 @@ load_dotenv()
 
 app = Flask(__name__)
 CORS(app)
+
+MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_emotion_model.pkl')
+YAMNET_HANDLE = 'https://tfhub.dev/google/yamnet/1'
+TARGET_SAMPLE_RATE = 16000
+TARGET_DURATION_SECONDS = 3
+TARGET_SAMPLES = TARGET_SAMPLE_RATE * TARGET_DURATION_SECONDS
+LABEL_BY_INDEX = {
+    0: 'Angry',
+    1: 'Defense',
+    2: 'Distressed',
+    3: 'Fighting',
+    4: 'Happy',
+}
+
+rf_model = None
+yamnet_model = None
+model_load_error = None
+
+
+def load_models():
+    global rf_model, yamnet_model, model_load_error
+    try:
+        rf_model = joblib.load(MODEL_PATH)
+        yamnet_model = hub.load(YAMNET_HANDLE)
+        model_load_error = None
+        print('Emotion model and YAMNet loaded successfully.')
+    except Exception as exc:
+        model_load_error = str(exc)
+        print(f'Failed to load AI assets: {model_load_error}')
+
+
+def preprocess_audio_for_yamnet(audio_bytes, filename):
+    suffix = os.path.splitext(filename or '')[-1] or '.wav'
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            tmp.write(audio_bytes)
+
+        waveform, _ = librosa.load(temp_path, sr=TARGET_SAMPLE_RATE, mono=True)
+        if waveform is None or waveform.size == 0:
+            raise ValueError('Audio file is empty or unreadable.')
+
+        waveform = waveform.astype(np.float32)
+
+        # Match training-time fixed length of 3 seconds.
+        if waveform.shape[0] < TARGET_SAMPLES:
+            waveform = np.pad(waveform, (0, TARGET_SAMPLES - waveform.shape[0]), mode='constant')
+        elif waveform.shape[0] > TARGET_SAMPLES:
+            waveform = waveform[:TARGET_SAMPLES]
+
+        return waveform
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def predict_from_waveform(waveform):
+    _, embeddings, _ = yamnet_model(tf.convert_to_tensor(waveform, dtype=tf.float32))
+    embeddings_np = embeddings.numpy()
+    if embeddings_np.ndim != 2 or embeddings_np.shape[0] == 0:
+        raise ValueError('Could not extract YAMNet embeddings from audio.')
+
+    feature_vector = np.mean(embeddings_np, axis=0)
+    if feature_vector.shape[0] != 1024:
+        raise ValueError(f'Unexpected embedding size: {feature_vector.shape[0]}. Expected 1024.')
+
+    features = feature_vector.reshape(1, -1)
+    probabilities = rf_model.predict_proba(features)[0]
+    class_indices = rf_model.classes_
+
+    all_emotions = {label: 0.0 for label in LABEL_BY_INDEX.values()}
+    for class_idx, prob in zip(class_indices, probabilities):
+        label = LABEL_BY_INDEX.get(int(class_idx))
+        if label:
+            all_emotions[label] = float(prob)
+
+    predicted_label = max(all_emotions, key=all_emotions.get)
+    confidence = float(all_emotions[predicted_label])
+
+    rounded_all = {label: round(score, 6) for label, score in all_emotions.items()}
+    return predicted_label, confidence, rounded_all
+
+
+load_models()
 
 # ─── Health Check ─────────────────────────────────────────────────────────────
 @app.route('/health', methods=['GET'])
@@ -19,57 +111,46 @@ def health():
 # ─── Emotion Detection ────────────────────────────────────────────────────────
 @app.route('/predict/emotion', methods=['POST'])
 def predict_emotion():
-    """
-    Receives audio file (wav/mp3/ogg), runs audio classification.
-    Currently returns mock data — replace with real model inference.
-    
-    Real implementation:
-    1. Save uploaded file temporarily
-    2. Load with librosa: y, sr = librosa.load(path)
-    3. Extract MFCCs: mfccs = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=40)
-    4. Pass to trained TensorFlow model
-    5. Return prediction
-    """
     if 'file' not in request.files:
         return jsonify({'error': 'No audio file provided'}), 400
 
     file = request.files['file']
-    # TODO: Load real TensorFlow model and run inference
-    # model = tf.keras.models.load_model('models/emotion_model.h5')
+    if not file or file.filename == '':
+        return jsonify({'error': 'No valid audio file provided'}), 400
 
-    emotions = ['Happy', 'Sad', 'Stressed', 'Anxious', 'Neutral', 'Excited', 'Angry']
-    chosen = random.choices(emotions, weights=[35, 15, 15, 10, 15, 8, 2])[0]
-    
-    all_emotions = {e: round(random.uniform(0.01, 0.15), 3) for e in emotions}
-    total = sum(all_emotions.values())
-    confidence = round(random.uniform(0.72, 0.96), 3)
-    all_emotions[chosen] = confidence
-    
-    # Normalize remaining
-    remaining = 1.0 - confidence
-    others = [e for e in emotions if e != chosen]
-    weights = [random.random() for _ in others]
-    w_sum = sum(weights)
-    for i, e in enumerate(others):
-        all_emotions[e] = round(remaining * weights[i] / w_sum, 3)
+    if model_load_error or rf_model is None or yamnet_model is None:
+        return jsonify({
+            'error': 'Emotion model is not available. Check server logs.',
+            'details': model_load_error,
+        }), 500
 
-    return jsonify({
-        'emotion': chosen,
-        'confidence': confidence,
-        'all_emotions': all_emotions,
-        'advice': get_emotion_advice(chosen),
-    })
+    try:
+        audio_bytes = file.read()
+        if not audio_bytes:
+            return jsonify({'error': 'Audio file is empty'}), 400
+
+        waveform = preprocess_audio_for_yamnet(audio_bytes, file.filename)
+        emotion, confidence, all_emotions = predict_from_waveform(waveform)
+
+        return jsonify({
+            'emotion': emotion,
+            'confidence': round(confidence, 6),
+            'all_emotions': all_emotions,
+            'advice': get_emotion_advice(emotion),
+        })
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except Exception as exc:
+        return jsonify({'error': 'Emotion inference failed', 'details': str(exc)}), 500
 
 
 def get_emotion_advice(emotion):
     advice_map = {
-        'Happy': 'Your pet is feeling great! Keep up the good care.',
-        'Sad': 'Your pet may need extra attention and playtime.',
-        'Stressed': 'Try to reduce environmental stressors. Consult a vet if persistent.',
-        'Anxious': 'Consider calming techniques or anxiety-reducing products. Vet consultation recommended.',
-        'Neutral': 'Your pet seems calm and comfortable.',
-        'Excited': 'Great energy! Make sure they have outlets for play.',
-        'Angry': 'Give your pet space and consult a vet or behaviourist.',
+        'Angry': 'Give your cat space, reduce stimulation, and avoid forcing contact until it calms down.',
+        'Defense': 'Your cat seems defensive. Speak softly, keep distance, and remove nearby stress triggers.',
+        'Distressed': 'Your cat may be distressed. Check for discomfort, provide a quiet area, and monitor closely.',
+        'Fighting': 'Possible aggressive escalation detected. Separate animals safely and consult a vet if repeated.',
+        'Happy': 'Your cat sounds happy. Continue positive interaction and enrichment.',
     }
     return advice_map.get(emotion, 'Monitor your pet closely.')
 

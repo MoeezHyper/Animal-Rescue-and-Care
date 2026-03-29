@@ -1,7 +1,8 @@
 # ------------------------------
 # Python (AI Services)
 # ------------------------------
-ai-services/venv/          
+ai-services/.venv-cpython/       
+ai-services/__pycache__/  
 
 # ------------------------------
 # Node.js / React / Expo (Frontend & Backend)

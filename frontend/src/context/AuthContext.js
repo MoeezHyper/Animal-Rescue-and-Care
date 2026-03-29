@@ -62,11 +62,13 @@ export const AuthProvider = ({ children }) => {
   };
 
   const register = async (name, email, password, role = 'user') => {
+    const redirectUrl = Linking.createURL('/auth/callback');
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        data: { name, role } // passed to user_metadata for the SQL trigger
+        data: { name, role }, // passed to user_metadata for the SQL trigger
+        emailRedirectTo: redirectUrl
       }
     });
     if (error) throw error;
@@ -77,8 +79,7 @@ export const AuthProvider = ({ children }) => {
     // 1. Create a native redirect URL for your Expo App
     const redirectUrl = Linking.createURL('/auth/callback');
     
-    // TEMPORARY DEBUG: Show the exact URL being generated so we can verify it against Supabase
-    alert(`DEBUG: The generated redirect URL is: \n\n${redirectUrl}\n\nMake sure this EXACT URL (or a wildcard that matches it) is in your Supabase Redirect URLs list!`);
+
 
     // 2. Initial OAuth handshake with Supabase
     const { data, error } = await supabase.auth.signInWithOAuth({

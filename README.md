@@ -1,257 +1,175 @@
-# 🐾 Animal Rescue & Care
+# Animal Rescue and Care
 
-A full-stack mobile application built with **React Native (Expo)**, **Node.js/Express**, and **Flask** AI services — covering 12 modules for pet care, street animal rescue, AI health detection, adoption, donations, and more.
+Mobile-first rescue and pet-care platform built with React Native (Expo), Node.js/Express, Supabase, and a Python Flask AI service.
 
----
+## Project Structure
 
-## 📁 Project Structure
-
-```
-Animal Rescue & Care/
-├── frontend/          # React Native (Expo) — mobile app
-├── backend/           # Node.js + Express — REST API
-└── ai-services/       # Python Flask — AI/ML inference
+```text
+Animal Rescue and Care/
+├── frontend/       # Expo React Native app
+├── backend/        # Express API + Supabase integration
+└── ai-services/    # Flask AI inference service
 ```
 
----
+## Features
 
-## ⚙️ Prerequisites
+- Authentication (email, Google OAuth, password reset)
+- Pet management and health dashboard
+- Audio-based pet emotion detection
+- Eye disease detection (image)
+- Breed detection (image)
+- OCR medical records upload/extraction
+- Nutrition tracking
+- Vaccination management
+- Vet appointments
+- Street animal reporting
+- Pet adoption workflow
+- Donations and role-based dashboards
 
-| Tool | Version |
-|------|---------|
-| Node.js | ≥ 18.x |
-| npm | ≥ 9.x |
-| Python | ≥ 3.9 |
-| Expo CLI | `npm install -g expo-cli` |
-| Expo Go | App on your phone (iOS/Android) |
+## AI Status
 
----
+### Live
 
-## 🗄️ Database Setup (Supabase)
+- Emotion endpoint in ai-services uses a trained model file:
+  - ai-services/models/cat_emotion_model.pkl
+  - Runtime pipeline: audio -> librosa resample/mono -> fixed 3 seconds -> YAMNet embeddings -> RandomForest predict_proba
+  - Classes: Angry, Defense, Distressed, Fighting, Happy
 
-1. Create a free project at [supabase.com](https://supabase.com)
-2. Open **SQL Editor** and paste the contents of `backend/db/schema.sql`
-3. Run it to create all tables
-4. Copy your **Project URL** and **anon key** for `.env`
+### Mock (for now)
 
----
+- Eye disease, breed, and OCR endpoints currently return mock responses in ai-services/app.py.
 
-## ☁️ Cloudinary Setup
+## Prerequisites
 
-1. Create account at [cloudinary.com](https://cloudinary.com)
-2. Copy **Cloud Name**, **API Key**, **API Secret** for `.env`
+- Node.js 18+
+- npm 9+
+- Python 3.10 (recommended)
+- Supabase project
+- Cloudinary account
+- Expo Go / Android emulator / iOS simulator
 
----
+## Environment Setup
 
-## 🔧 Environment Configuration
-
-### Backend
+### 1) Backend env
 
 ```bash
 cd backend
 cp .env.example .env
-# Fill in SUPABASE_URL, SUPABASE_SERVICE_KEY, JWT_SECRET, Cloudinary keys
 ```
 
-### Frontend
+Fill values in backend/.env:
+
+- JWT and app settings
+- Supabase URL/keys
+- Cloudinary credentials
+- Email credentials
+- FLASK_AI_URL (default: http://localhost:5001)
+
+### 2) Frontend env
 
 ```bash
 cd frontend
 cp .env.example .env
-# Fill in EXPO_PUBLIC_API_URL (use your machine's LAN IP, e.g. http://192.168.1.5:5000/api)
-# Fill in EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY
 ```
 
-> ⚠️ **Important for mobile**: Use your actual LAN IP address (not `localhost`) in `EXPO_PUBLIC_API_URL` so your phone can reach the backend server.
+Important:
 
----
+- For real device testing, set EXPO_PUBLIC_API_URL to your machine LAN IP, for example http://192.168.1.10:5000/api
+- For Android emulator, frontend/src/api/axiosClient.js already falls back to http://10.0.2.2:5000/api
 
-## 🚀 Running the Project
+## Run Locally
 
-### 1. Start the Backend
+Open 3 terminals from project root.
+
+### Terminal A: Backend
 
 ```bash
 cd backend
 npm install
 npm run dev
 ```
-✅ API available at `http://localhost:5000`  
-✅ Health check: `GET http://localhost:5000/health`
 
-### 2. Start the Flask AI Service
+Backend health check: http://localhost:5000/health
+
+### Terminal B: AI Service
 
 ```bash
 cd ai-services
+.\.venv-cpython\Scripts\activate
 pip install -r requirements.txt
-.\venv\Scripts\activate
 python app.py
 ```
-✅ Flask AI available at `http://localhost:5001`  
-✅ Health check: `GET http://localhost:5001/health`
 
-### 3. Start the Frontend
+AI service health check: http://localhost:5001/health
+
+### Terminal C: Frontend
 
 ```bash
 cd frontend
 npm install
-npx expo run:android
-```
-✅ Scan the QR code with **Expo Go** on your phone  
-✅ Or press `a` for Android emulator / `i` for iOS simulator
-
----
-
-## 📱 App Modules
-
-| # | Module | Status |
-|---|--------|--------|
-| 1 | 🔐 User Authentication (Register / Login / Google OAuth) | ✅ |
-| 2 | 😺 Pet Emotion Detection (Audio AI) | ✅ |
-| 3 | 👁️ Eye Disease Detection (Image AI) | ✅ |
-| 4 | 🐶 Breed Detection (Image AI) | ✅ |
-| 5 | 🐾 Pet Health Dashboard | ✅ |
-| 6 | 🥗 Nutrition & Calorie Tracking | ✅ |
-| 7 | 📄 OCR Medical Records | ✅ |
-| 8 | 📍 Street Animal Reporting (GPS) | ✅ |
-| 9 | 🩺 Veterinary Appointments | ✅ |
-| 10 | 💉 Vaccination Management | ✅ |
-| 11 | 🏠 Pet Adoption Platform | ✅ |
-| 12 | 💰 Donation System | ✅ |
-
-### Role-Based Dashboards
-- 👤 **User** — Full feature access, pet management
-- 🛡️ **Admin** — Donation analytics, report management
-- 🩺 **Vet** — Appointment management
-- 🏢 **NGO** — Street animal case management
-
----
-
-## 🤖 AI Integration
-
-The Flask service (`ai-services/app.py`) currently returns **mock responses** that are structurally identical to real model outputs. This lets you develop and test the full UI without needing trained model weights.
-
-### To integrate real models:
-
-1. **Eye Disease CNN** (TensorFlow/Keras):
-   ```python
-   import tensorflow as tf
-   model = tf.keras.models.load_model('models/eye_disease_model.h5')
-   # See /predict/eye-disease in app.py for integration point
-   ```
-
-2. **Emotion Detection** (librosa + TensorFlow):
-   ```python
-   import librosa
-   y, sr = librosa.load(audio_path)
-   mfccs = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=40)
-   # See /predict/emotion in app.py for integration point
-   ```
-
-3. **Breed Detection** (MobileNetV2/EfficientNet):
-   - Fine-tune on Stanford Dogs + Oxford Pets dataset via Google Colab
-   - Save `.h5` model to `ai-services/models/`
-
-4. **OCR** (Tesseract):
-   ```bash
-   pip install pytesseract
-   # Install Tesseract: https://github.com/UB-Mannheim/tesseract/wiki
-   ```
-   ```python
-   import pytesseract
-   from PIL import Image
-   text = pytesseract.image_to_string(Image.open(image_path))
-   ```
-
----
-
-## 🔌 API Reference
-
-### Authentication
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/auth/register` | Register new user |
-| POST | `/api/auth/login` | Login |
-| POST | `/api/auth/google` | Google OAuth |
-| POST | `/api/auth/forgot-password` | Send reset email |
-| POST | `/api/auth/reset-password` | Reset password |
-| GET | `/api/auth/me` | Get current user |
-
-### AI Endpoints
-| Method | Endpoint | Body |
-|--------|----------|------|
-| POST | `/api/ai/emotion` | `audio` (multipart) |
-| POST | `/api/ai/eye-disease` | `image` (multipart) |
-| POST | `/api/ai/breed` | `image` (multipart) |
-| GET | `/api/ai/predictions` | Query params: `pet_id`, `type` |
-
-### Core Resources
-| Resource | Endpoints |
-|----------|-----------|
-| Pets | `GET/POST /api/pets`, `GET/PUT/DELETE /api/pets/:id` |
-| Reports | `GET/POST /api/reports`, `PATCH /api/reports/:id/status` |
-| Appointments | `GET/POST /api/appointments`, `GET /api/appointments/vets` |
-| Vaccinations | `GET /api/vaccinations/:pet_id`, `POST /api/vaccinations` |
-| Adoptions | `GET/POST /api/adoptions`, `POST /api/adoptions/request` |
-| Donations | `POST /api/donations`, `GET /api/donations/stats` |
-| Nutrition | `GET/POST /api/nutrition/:pet_id`, `GET /api/nutrition/foods` |
-| OCR Records | `GET /api/ocr/:pet_id`, `POST /api/ocr/upload` |
-
----
-
-## 🛠️ Tech Stack
-
-### Frontend
-- React Native (Expo SDK 52)
-- NativeWind (Tailwind CSS)
-- React Navigation (Stack + Bottom Tabs)
-- Expo AV (audio recording)
-- Expo Image Picker (photo capture)
-- Expo Location (geo-tagging)
-- Expo Secure Store (JWT storage)
-- Axios
-
-### Backend
-- Node.js + Express 5
-- Supabase (PostgreSQL)
-- Cloudinary (media storage)
-- JWT authentication
-- Multer (file uploads)
-- Nodemailer (email)
-- Helmet + CORS
-
-### AI Service
-- Python Flask
-- librosa (audio processing)
-- Pillow (image processing)
-- Tesseract OCR (via pytesseract)
-- TensorFlow/Keras (model inference)
-
----
-
-## 🔑 Environment Variables Reference
-
-### `backend/.env`
-```env
-PORT=5000
-JWT_SECRET=your_strong_secret_here
-SUPABASE_URL=https://xxx.supabase.co
-SUPABASE_SERVICE_KEY=your_service_key
-CLOUDINARY_CLOUD_NAME=your_cloud
-CLOUDINARY_API_KEY=your_key
-CLOUDINARY_API_SECRET=your_secret
-EMAIL_USER=your_email@gmail.com
-EMAIL_PASS=your_app_password
-FLASK_AI_URL=http://localhost:5001
+npm start
 ```
 
-### `frontend/.env`
-```env
-EXPO_PUBLIC_API_URL=http://192.168.x.x:5000/api
-EXPO_PUBLIC_SUPABASE_URL=https://xxx.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
-```
+Then press:
 
----
+- a for Android
+- i for iOS
+- or scan QR in Expo Go
 
-## 📄 License
+## Audio Emotion Request Flow
+
+Frontend sends multipart field audio to backend endpoint /api/ai/emotion.
+
+Backend uses multer memory upload, forwards as multipart field file to Flask /predict/emotion, stores results in ai_predictions, and returns prediction payload to frontend.
+
+Accepted audio MIME types include:
+
+- audio/mpeg
+- audio/wav
+- audio/ogg
+- audio/mp4
+- audio/webm
+- audio/m4a
+- audio/x-m4a
+- audio/aac
+
+## Core API Groups
+
+- /api/auth
+- /api/pets
+- /api/reports
+- /api/appointments
+- /api/vaccinations
+- /api/adoptions
+- /api/donations
+- /api/nutrition
+- /api/ocr
+- /api/ai
+
+AI endpoints:
+
+- POST /api/ai/emotion (multipart: audio)
+- POST /api/ai/eye-disease (multipart: image)
+- POST /api/ai/breed (multipart: image)
+- GET /api/ai/predictions
+
+## Database
+
+- SQL schema: backend/db/schema.sql
+- Main provider: Supabase PostgreSQL
+
+## Tech Stack
+
+- Frontend: Expo, React Native, React Navigation, Axios, NativeWind
+- Backend: Express 5, Supabase JS, JWT, Multer, Nodemailer
+- AI: Flask, TensorFlow, TensorFlow Hub, librosa, scikit-learn, joblib
+
+## Notes
+
+- Keep backend and ai-services running together for AI features.
+- If frontend gets auth errors on AI routes, verify user login token is present.
+- If mobile device cannot reach API, use LAN IP instead of localhost in frontend/.env.
+
+## License
+
 MIT

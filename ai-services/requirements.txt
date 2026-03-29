@@ -12,12 +12,16 @@ python-dotenv==1.2.2
 # Pillow==10.3.0
 
 # Audio processing
-# librosa==0.10.2
-# soundfile==0.12.1
+librosa==0.10.2
+soundfile==0.12.1
 
 # OCR
 # pytesseract==0.3.13
 
 # Deep learning
-# tensorflow==2.16.1
-# numpy==1.26.4
+tensorflow==2.16.1
+tensorflow-hub==0.16.1
+numpy==1.26.4
+scipy==1.13.1
+scikit-learn==1.6.1
+joblib==1.4.2
