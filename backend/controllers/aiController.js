@@ -5,6 +5,20 @@ const { uploadFile } = require("../utils/storageUpload");
 
 const FLASK_URL = process.env.FLASK_AI_URL || "http://localhost:5001";
 
+const savePrediction = async (payload) => {
+  const { data, error } = await supabase
+    .from("ai_predictions")
+    .insert(payload)
+    .select("*")
+    .single();
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  return { data, error: null };
+};
+
 // Generic function to call Flask AI
 const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
   const form = new FormData();
@@ -58,21 +72,25 @@ const detectEmotion = async (req, res) => {
       };
     }
 
-    // Save prediction
-    const { data } = await supabase
-      .from("ai_predictions")
-      .insert({
-        pet_id,
-        user_id: req.user.id,
-        prediction_type: "emotion",
-        input_url,
-        result,
-        confidence: result.confidence * 100,
-      })
-      .select("*")
-      .single();
+    const saveResult = await savePrediction({
+      pet_id,
+      user_id: req.user.id,
+      prediction_type: "emotion",
+      input_url,
+      result,
+      confidence: result.confidence * 100,
+    });
 
-    res.json({ success: true, prediction: data });
+    if (!saveResult.data) {
+      return res.json({
+        success: true,
+        prediction: { result, confidence: result.confidence * 100, input_url },
+        warning:
+          "Prediction generated, but history save is pending profile sync",
+      });
+    }
+
+    res.json({ success: true, prediction: saveResult.data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -117,20 +135,25 @@ const detectEyeDisease = async (req, res) => {
       };
     }
 
-    const { data } = await supabase
-      .from("ai_predictions")
-      .insert({
-        pet_id,
-        user_id: req.user.id,
-        prediction_type: "eye_disease",
-        input_url,
-        result,
-        confidence: result.confidence * 100,
-      })
-      .select("*")
-      .single();
+    const saveResult = await savePrediction({
+      pet_id,
+      user_id: req.user.id,
+      prediction_type: "eye_disease",
+      input_url,
+      result,
+      confidence: result.confidence * 100,
+    });
 
-    res.json({ success: true, prediction: data });
+    if (!saveResult.data) {
+      return res.json({
+        success: true,
+        prediction: { result, confidence: result.confidence * 100, input_url },
+        warning:
+          "Prediction generated, but history save is pending profile sync",
+      });
+    }
+
+    res.json({ success: true, prediction: saveResult.data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -173,20 +196,25 @@ const detectBreed = async (req, res) => {
       };
     }
 
-    const { data } = await supabase
-      .from("ai_predictions")
-      .insert({
-        pet_id,
-        user_id: req.user.id,
-        prediction_type: "breed",
-        input_url,
-        result,
-        confidence: result.confidence * 100,
-      })
-      .select("*")
-      .single();
+    const saveResult = await savePrediction({
+      pet_id,
+      user_id: req.user.id,
+      prediction_type: "breed",
+      input_url,
+      result,
+      confidence: result.confidence * 100,
+    });
 
-    res.json({ success: true, prediction: data });
+    if (!saveResult.data) {
+      return res.json({
+        success: true,
+        prediction: { result, confidence: result.confidence * 100, input_url },
+        warning:
+          "Prediction generated, but history save is pending profile sync",
+      });
+    }
+
+    res.json({ success: true, prediction: saveResult.data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

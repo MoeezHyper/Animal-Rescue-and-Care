@@ -96,7 +96,7 @@ Backend health check: http://localhost:5000/health
 ```bash
 cd ai-services
 .\.venv-cpython\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt # or python -m pip install -r requirements.txt
 python app.py
 ```
 
@@ -107,7 +107,7 @@ AI service health check: http://localhost:5001/health
 ```bash
 cd frontend
 npm install
-npm start
+npx expo run:android # npm start
 ```
 
 Then press:

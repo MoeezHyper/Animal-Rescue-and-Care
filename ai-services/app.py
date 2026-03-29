@@ -319,4 +319,4 @@ if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5001))
     print(f'\n🤖 Animal Rescue AI Services')
     print(f'🚀 Running on http://localhost:{port}\n')
-    app.run(host='0.0.0.0', port=port, debug=True)
+    app.run(host='0.0.0.0', port=port, debug=True, use_reloader=False)
