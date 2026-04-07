@@ -5,6 +5,8 @@ const { uploadFile } = require("../utils/storageUpload");
 
 const FLASK_URL = process.env.FLASK_AI_URL || "http://localhost:5001";
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const savePrediction = async (payload) => {
   const { data, error } = await supabase
     .from("ai_predictions")
@@ -21,20 +23,63 @@ const savePrediction = async (payload) => {
 
 // Generic function to call Flask AI
 const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
-  const form = new FormData();
-  form.append("file", fileBuffer, {
-    filename: originalname,
-    contentType: mimetype,
-  });
-  const response = await axios.post(`${FLASK_URL}${endpoint}`, form, {
-    headers: form.getHeaders(),
-    timeout: 60000,
-  });
-  return response.data;
+  const maxAttempts = 2;
+  let lastError;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const form = new FormData();
+      form.append("file", fileBuffer, {
+        filename: originalname,
+        contentType: mimetype,
+      });
+      const response = await axios.post(`${FLASK_URL}${endpoint}`, form, {
+        headers: form.getHeaders(),
+        timeout: 60000,
+      });
+      return response.data;
+    } catch (err) {
+      lastError = err;
+      const shouldRetry =
+        !err.response &&
+        ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE"].includes(
+          err.code,
+        ) &&
+        attempt < maxAttempts;
+
+      if (!shouldRetry) break;
+      await sleep(800);
+    }
+  }
+
+  throw lastError;
+};
+
+const extractFlaskError = (err) => {
+  if (err?.response?.data?.error) {
+    return {
+      message: err.response.data.error,
+      details: err.response.data.details,
+      status: err.response.status || 502,
+    };
+  }
+
+  if (err?.code === "ECONNABORTED") {
+    return {
+      message: "AI service timeout while processing audio",
+      status: 504,
+    };
+  }
+
+  return {
+    message: "AI service unavailable",
+    details: err?.message,
+    status: 502,
+  };
 };
 
 // ─── Emotion Detection ────────────────────────────────────────────────────────
-const detectEmotion = async (req, res) => {
+const detectEmotionByType = async (req, res, petType) => {
   try {
     if (!req.file)
       return res
@@ -52,30 +97,24 @@ const detectEmotion = async (req, res) => {
     let result;
     try {
       result = await callFlaskAI(
-        "/predict/emotion",
+        `/predict/emotion/${petType}`,
         req.file.buffer,
         req.file.mimetype,
         req.file.originalname,
       );
-    } catch {
-      // Mock response if Flask unavailable
-      result = {
-        emotion: "Happy",
-        confidence: 0.87,
-        all_emotions: {
-          Happy: 0.87,
-          Angry: 0.05,
-          Defense: 0.04,
-          Distressed: 0.02,
-          Fighting: 0.02,
-        },
-      };
+    } catch (flaskErr) {
+      const serviceError = extractFlaskError(flaskErr);
+      return res.status(serviceError.status).json({
+        success: false,
+        message: serviceError.message,
+        details: serviceError.details,
+      });
     }
 
     const saveResult = await savePrediction({
       pet_id,
       user_id: req.user.id,
-      prediction_type: "emotion",
+      prediction_type: petType === "dog" ? "emotion_dog" : "emotion_cat",
       input_url,
       result,
       confidence: result.confidence * 100,
@@ -94,6 +133,20 @@ const detectEmotion = async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
+};
+
+const detectEmotion = async (req, res) => {
+  const requestedType = req.body.pet_type;
+  const petType = requestedType === "dog" ? "dog" : "cat";
+  return detectEmotionByType(req, res, petType);
+};
+
+const detectCatEmotion = async (req, res) => {
+  return detectEmotionByType(req, res, "cat");
+};
+
+const detectDogEmotion = async (req, res) => {
+  return detectEmotionByType(req, res, "dog");
 };
 
 // ─── Eye Disease Detection ────────────────────────────────────────────────────
@@ -241,6 +294,8 @@ const getAIPredictions = async (req, res) => {
 
 module.exports = {
   detectEmotion,
+  detectCatEmotion,
+  detectDogEmotion,
   detectEyeDisease,
   detectBreed,
   getAIPredictions,

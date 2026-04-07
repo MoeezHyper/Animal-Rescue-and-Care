@@ -11,6 +11,8 @@ const fileFilter = (req, file, cb) => {
     "image/webp",
     "audio/mpeg",
     "audio/wav",
+    "audio/x-wav",
+    "audio/wave",
     "audio/ogg",
     "audio/mp4",
     "audio/webm",

@@ -1,35 +1,109 @@
-import React from 'react';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createStackNavigator } from '@react-navigation/stack';
-import { Text, View } from 'react-native';
-import { useAuth } from '../context/AuthContext';
-import { useTheme } from '../context/ThemeContext';
+import React from "react";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { createStackNavigator } from "@react-navigation/stack";
+import { Text, View } from "react-native";
+import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
 
 // Screens
-import UserDashboardScreen from '../screens/dashboards/UserDashboardScreen';
-import AdminDashboardScreen from '../screens/dashboards/AdminDashboardScreen';
-import VetDashboardScreen from '../screens/dashboards/VetDashboardScreen';
-import NGODashboardScreen from '../screens/dashboards/NGODashboardScreen';
-import PetHealthDashboardScreen from '../screens/PetHealthDashboardScreen';
-import EmotionDetectionScreen from '../screens/ai/EmotionDetectionScreen';
-import EyeDiseaseDetectionScreen from '../screens/ai/EyeDiseaseDetectionScreen';
-import BreedDetectionScreen from '../screens/ai/BreedDetectionScreen';
-import NutritionTrackingScreen from '../screens/NutritionTrackingScreen';
-import OCRMedicalRecordsScreen from '../screens/OCRMedicalRecordsScreen';
-import StreetAnimalReportingScreen from '../screens/StreetAnimalReportingScreen';
-import VetAppointmentsScreen from '../screens/VetAppointmentsScreen';
-import VaccinationManagementScreen from '../screens/VaccinationManagementScreen';
-import PetAdoptionScreen from '../screens/PetAdoptionScreen';
-import DonationScreen from '../screens/DonationScreen';
+import UserDashboardScreen from "../screens/dashboards/UserDashboardScreen";
+import AdminDashboardScreen from "../screens/dashboards/AdminDashboardScreen";
+import VetDashboardScreen from "../screens/dashboards/VetDashboardScreen";
+import NGODashboardScreen from "../screens/dashboards/NGODashboardScreen";
+import PetHealthDashboardScreen from "../screens/PetHealthDashboardScreen";
+import EmotionDetectionScreen from "../screens/ai/EmotionDetectionScreen";
+import CatEmotionDetectionScreen from "../screens/ai/CatEmotionDetectionScreen";
+import DogEmotionDetectionScreen from "../screens/ai/DogEmotionDetectionScreen";
+import EyeDiseaseDetectionScreen from "../screens/ai/EyeDiseaseDetectionScreen";
+import BreedDetectionScreen from "../screens/ai/BreedDetectionScreen";
+import NutritionTrackingScreen from "../screens/NutritionTrackingScreen";
+import OCRMedicalRecordsScreen from "../screens/OCRMedicalRecordsScreen";
+import StreetAnimalReportingScreen from "../screens/StreetAnimalReportingScreen";
+import VetAppointmentsScreen from "../screens/VetAppointmentsScreen";
+import VaccinationManagementScreen from "../screens/VaccinationManagementScreen";
+import PetAdoptionScreen from "../screens/PetAdoptionScreen";
+import DonationScreen from "../screens/DonationScreen";
+import ProfileScreen from "../screens/ProfileScreen";
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
 
-// Tab icon helper
-const TabIcon = ({ emoji, label, focused, color }) => (
-  <View style={{ alignItems: 'center', paddingTop: 4, width: '100%' }}>
-    <Text style={{ fontSize: focused ? 22 : 20 }}>{emoji}</Text>
-    <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 9, color, fontWeight: focused ? '700' : '500', marginTop: 2 }}>{label}</Text>
+const AvatarIcon = ({ color }) => (
+  <View
+    style={{
+      alignItems: "center",
+      justifyContent: "center",
+      width: 20,
+      height: 20,
+    }}
+  >
+    <View
+      style={{
+        width: 7,
+        height: 7,
+        borderRadius: 3.5,
+        backgroundColor: color,
+        marginBottom: 2,
+      }}
+    />
+    <View
+      style={{
+        width: 13,
+        height: 8,
+        borderTopLeftRadius: 6.5,
+        borderTopRightRadius: 6.5,
+        backgroundColor: color,
+      }}
+    />
+  </View>
+);
+
+// Tab helper using text-presentation symbols for a black-and-white look
+const TabIcon = ({ icon, label, focused, color }) => (
+  <View
+    style={{
+      alignItems: "center",
+      justifyContent: "center",
+      flex: 1,
+      width: "100%",
+    }}
+  >
+    <View
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        height: 24,
+      }}
+    >
+      {typeof icon === "string" ? (
+        <Text
+          style={{
+            fontSize: 22,
+            lineHeight: 24,
+            color,
+            textAlign: "center",
+          }}
+        >
+          {icon}
+        </Text>
+      ) : (
+        icon
+      )}
+    </View>
+    <Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      style={{
+        fontSize: 10,
+        color,
+        fontWeight: focused ? "700" : "500",
+        textAlign: "center",
+        marginTop: 2,
+        width: "100%",
+      }}
+    >
+      {label}
+    </Text>
   </View>
 );
 
@@ -39,14 +113,31 @@ function HomeStack({ DashboardComponent }) {
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
-      <Stack.Screen name="EmotionDetection" component={EmotionDetectionScreen} />
+      <Stack.Screen
+        name="EmotionDetection"
+        component={EmotionDetectionScreen}
+      />
+      <Stack.Screen
+        name="EmotionDetectionCat"
+        component={CatEmotionDetectionScreen}
+      />
+      <Stack.Screen
+        name="EmotionDetectionDog"
+        component={DogEmotionDetectionScreen}
+      />
       <Stack.Screen name="EyeDisease" component={EyeDiseaseDetectionScreen} />
       <Stack.Screen name="BreedDetection" component={BreedDetectionScreen} />
       <Stack.Screen name="Nutrition" component={NutritionTrackingScreen} />
       <Stack.Screen name="MedicalRecords" component={OCRMedicalRecordsScreen} />
-      <Stack.Screen name="StreetReport" component={StreetAnimalReportingScreen} />
+      <Stack.Screen
+        name="StreetReport"
+        component={StreetAnimalReportingScreen}
+      />
       <Stack.Screen name="Appointments" component={VetAppointmentsScreen} />
-      <Stack.Screen name="Vaccination" component={VaccinationManagementScreen} />
+      <Stack.Screen
+        name="Vaccination"
+        component={VaccinationManagementScreen}
+      />
       <Stack.Screen name="Adoption" component={PetAdoptionScreen} />
       <Stack.Screen name="Donation" component={DonationScreen} />
     </Stack.Navigator>
@@ -58,9 +149,9 @@ export default function MainNavigator() {
   const { theme } = useTheme();
 
   const getDashboard = () => {
-    if (user?.role === 'admin') return AdminDashboardScreen;
-    if (user?.role === 'vet') return VetDashboardScreen;
-    if (user?.role === 'ngo') return NGODashboardScreen;
+    if (user?.role === "admin") return AdminDashboardScreen;
+    if (user?.role === "vet") return VetDashboardScreen;
+    if (user?.role === "ngo") return NGODashboardScreen;
     return UserDashboardScreen;
   };
 
@@ -71,19 +162,32 @@ export default function MainNavigator() {
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: false,
+        tabBarActiveTintColor: "#22c55e", // Green color for active tab
         tabBarStyle: {
           backgroundColor: theme.tabBar,
           borderTopColor: theme.border,
-          height: 70,
-          paddingBottom: 8,
+          height: 75,
+          paddingBottom: 10,
+          paddingTop: 8,
           elevation: 8,
           shadowOpacity: 0.1,
+          bottom: 0,
+        },
+        tabBarItemStyle: {
+          flex: 1,
+          justifyContent: "center",
+          alignItems: "center",
+          padding: 0,
         },
       }}
     >
       <Tab.Screen
         name="HomeTab"
-        options={{ tabBarIcon: ({ focused, color }) => <TabIcon emoji="🏠" label="Home" focused={focused} color={color} /> }}
+        options={{
+          tabBarIcon: ({ focused, color }) => (
+            <TabIcon icon="⌂" label="Home" focused={focused} color={color} />
+          ),
+        }}
       >
         {() => <HomeStack DashboardComponent={HomeDash} />}
       </Tab.Screen>
@@ -91,19 +195,46 @@ export default function MainNavigator() {
       <Tab.Screen
         name="ReportTab"
         component={StreetAnimalReportingScreen}
-        options={{ tabBarIcon: ({ focused, color }) => <TabIcon emoji="📍" label="Report" focused={focused} color={color} /> }}
+        options={{
+          tabBarIcon: ({ focused, color }) => (
+            <TabIcon icon="▤" label="Report" focused={focused} color={color} />
+          ),
+        }}
       />
 
       <Tab.Screen
         name="AdoptTab"
         component={PetAdoptionScreen}
-        options={{ tabBarIcon: ({ focused, color }) => <TabIcon emoji="🏠" label="Adopt" focused={focused} color={color} /> }}
+        options={{
+          tabBarIcon: ({ focused, color }) => (
+            <TabIcon icon="♡" label="Adopt" focused={focused} color={color} />
+          ),
+        }}
       />
 
       <Tab.Screen
         name="DonateTab"
         component={DonationScreen}
-        options={{ tabBarIcon: ({ focused, color }) => <TabIcon emoji="💰" label="Donate" focused={focused} color={color} /> }}
+        options={{
+          tabBarIcon: ({ focused, color }) => (
+            <TabIcon icon="✚" label="Donate" focused={focused} color={color} />
+          ),
+        }}
+      />
+
+      <Tab.Screen
+        name="ProfileTab"
+        component={ProfileScreen}
+        options={{
+          tabBarIcon: ({ focused, color }) => (
+            <TabIcon
+              icon={<AvatarIcon color={color} />}
+              label="Profile"
+              focused={focused}
+              color={color}
+            />
+          ),
+        }}
       />
     </Tab.Navigator>
   );
