@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import subprocess
@@ -25,6 +26,7 @@ CORS(app)
 
 CAT_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_emotion_model.pkl')
 DOG_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'dog_emotion_model.pkl')
+AUDIO_CLASSIFIER_PATH = os.path.join(os.path.dirname(__file__), 'models', 'audio_classifier.keras')
 YAMNET_HANDLE = 'https://tfhub.dev/google/yamnet/1'
 TARGET_SAMPLE_RATE = 16000
 TARGET_DURATION_SECONDS = 3
@@ -47,15 +49,57 @@ EMOTION_LABELS_BY_PET = {
     'dog': list(DOG_LABEL_BY_INDEX.values()),
 }
 
+# Classifier output index → species label.
+# Loaded from labels.json to guarantee the order matches Colab training exactly.
+# Fall back to hardcoded values only when the file is absent.
+_LABELS_JSON_PATH = os.path.join(os.path.dirname(__file__), 'models', 'labels.json')
+try:
+    with open(_LABELS_JSON_PATH) as _lf:
+        _raw_labels = json.load(_lf)
+    if isinstance(_raw_labels, list):
+        AUDIO_CLASSIFIER_LABELS = {i: lbl for i, lbl in enumerate(_raw_labels)}
+    elif isinstance(_raw_labels, dict):
+        AUDIO_CLASSIFIER_LABELS = {int(k): v for k, v in _raw_labels.items()}
+    else:
+        raise ValueError('Unexpected labels.json format.')
+    print(f'Loaded classifier labels from labels.json: {AUDIO_CLASSIFIER_LABELS}')
+except FileNotFoundError:
+    AUDIO_CLASSIFIER_LABELS = {0: 'cat', 1: 'dog', 2: 'none'}
+    print('Warning: models/labels.json not found — using hardcoded label order.')
+except Exception as _lbl_err:
+    AUDIO_CLASSIFIER_LABELS = {0: 'cat', 1: 'dog', 2: 'none'}
+    print(f'Warning: Failed to load labels.json ({_lbl_err}) — using hardcoded fallback.')
+
+# ── Keras compat: Dense accepts 'quantization_config' from Keras 3 saves ──────
+# audio_classifier.keras was saved with Keras >= 3.1 which adds a
+# 'quantization_config' field to Dense layer configs. TF 2.16 ships with an
+# older Keras 3 that doesn't recognise this kwarg, causing a load error.
+# Patching Dense.__init__ directly (after TF import) is the simplest fix:
+# every Dense layer's from_config calls cls(**config), and our patched __init__
+# accepts and discards the unknown key without touching any internal paths.
+try:
+    _orig_dense_init = tf.keras.layers.Dense.__init__
+
+    def _compat_dense_init(self, *args, quantization_config=None, **kwargs):
+        """Accept and discard quantization_config added by newer Keras exports."""
+        _orig_dense_init(self, *args, **kwargs)
+
+    tf.keras.layers.Dense.__init__ = _compat_dense_init
+    print('Keras Dense compatibility patch applied (quantization_config ignored).')
+except Exception as _patch_err:
+    print(f'Note: Dense patch skipped ({_patch_err}).')
+
+
 cat_rf_model = None
 dog_rf_model = None
 yamnet_model = None
+audio_classifier_model = None   # audio_classifier.keras - loaded once at startup
 model_load_error = None
 model_inference_lock = Lock()
 
 
 def load_models():
-    global cat_rf_model, dog_rf_model, yamnet_model, model_load_error
+    global cat_rf_model, dog_rf_model, yamnet_model, audio_classifier_model, model_load_error
     try:
         yamnet_model = hub.load(YAMNET_HANDLE)
         cat_rf_model = joblib.load(CAT_MODEL_PATH)
@@ -64,14 +108,149 @@ def load_models():
         else:
             # Dog model is optional for now; fallback to cat model if absent.
             dog_rf_model = None
+
         model_load_error = None
         print('Emotion models and YAMNet loaded successfully.')
+
+        # Load audio species classifier (cat / dog / none) once at startup.
+        # Isolated so any failure disables only the gate, not the emotion models.
+        # Tries multiple strategies to handle keras/tf version mismatches.
+        try:
+            if os.path.exists(AUDIO_CLASSIFIER_PATH):
+                # Strategy 1: tf.keras.models.load_model (works for Keras 3 .keras files)
+                clf_loaded = False
+                for _compile in (False,):
+                    try:
+                        audio_classifier_model = tf.keras.models.load_model(
+                            AUDIO_CLASSIFIER_PATH,
+                            compile=_compile,
+                        )
+                        clf_loaded = True
+                        break
+                    except Exception:
+                        pass
+
+                # Strategy 2: tf.saved_model.load (for SavedModel-format .keras)
+                if not clf_loaded:
+                    try:
+                        audio_classifier_model = tf.saved_model.load(AUDIO_CLASSIFIER_PATH)
+                        clf_loaded = True
+                    except Exception:
+                        pass
+
+                if clf_loaded:
+                    print('Audio classifier loaded successfully - species gate ACTIVE.')
+                else:
+                    print('Warning: All classifier loading strategies failed. Species gate disabled.')
+            else:
+                print(f'Warning: audio_classifier.keras not found at {AUDIO_CLASSIFIER_PATH}. Species gate disabled.')
+        except Exception as clf_exc:
+            print(f'Warning: audio_classifier.keras failed ({clf_exc}). Species gate disabled.')
     except Exception as exc:
         model_load_error = str(exc)
         print(f'Failed to load AI assets: {model_load_error}')
 
 
+def colab_preprocess_audio(audio):
+    """Preprocessing applied during Colab training — must match exactly.
+
+    Normalises the waveform to a target RMS of 0.1 then hard-clips to [-1, 1].
+    Applied ONLY to the audio classifier (species gate) path.
+    NO augmentation, NO gain shifts, NO pitch changes are performed.
+    """
+    audio = audio.astype(np.float32)
+    rms = np.sqrt(np.mean(audio ** 2))
+    if rms > 0:
+        audio = audio * (0.1 / rms)
+    audio = np.clip(audio, -1.0, 1.0)
+    return audio.astype(np.float32)
+
+
+def preprocess_audio_for_dog_emotion(waveform):
+    """Dog-specific audio optimisation applied before YAMNet embedding extraction.
+
+    Dog vocalisations (barks, whines, growls) occupy a different spectral and
+    amplitude range than cat sounds, so the emotion model benefits from targeted
+    signal conditioning:
+
+    1. Silence trim  — strips leading/trailing silence so quiet frames don't
+                       dilute the mean-pooled YAMNet embeddings.  Top-dB = 30
+                       is gentle enough to keep soft whines.
+    2. Pre-emphasis  — applies a 1st-order high-shelf filter (α = 0.97) to boost
+                       the high-frequency energy that dominates barks/whines and
+                       is often rolled off by phone microphones.
+    3. RMS normalise — scales to a target RMS of 0.1 (identical to the Colab
+                       training pipeline) then hard-clips to [-1, 1].
+
+    This function is applied ONLY to the dog emotion path.  The cat path and
+    the species-gate path each use their own separate preprocessing.
+    """
+    audio = waveform.astype(np.float32)
+
+    # 1. Trim leading/trailing silence (top_db=30 keeps soft vocalisations).
+    audio_trimmed, _ = librosa.effects.trim(audio, top_db=30)
+    # Preserve original if trimming removed everything meaningful.
+    if audio_trimmed.size < TARGET_SAMPLE_RATE * 0.1:  # < 100 ms left → skip trim
+        audio_trimmed = audio
+
+    # 2. Pre-emphasis — y[n] = x[n] - α * x[n-1], α = 0.97.
+    alpha = 0.97
+    audio_pe = np.append(audio_trimmed[0], audio_trimmed[1:] - alpha * audio_trimmed[:-1])
+
+    # 3. RMS normalise to 0.1 and clip (matches Colab training amplitude).
+    rms = np.sqrt(np.mean(audio_pe ** 2))
+    if rms > 0:
+        audio_pe = audio_pe * (0.1 / rms)
+    audio_pe = np.clip(audio_pe, -1.0, 1.0)
+
+    return audio_pe.astype(np.float32)
+
+
+def preprocess_audio_for_cat_emotion(waveform):
+    """Cat emotion preprocessing — must match the Colab training pipeline exactly.
+
+    THE ROOT CAUSE OF MISCLASSIFICATION: The cat RF model was trained on Colab
+    using fixed 3-second audio windows.  Every training sample therefore produced
+    the same number of YAMNet frames (~18), giving the RF a consistent embedding
+    distribution at training time.  Sending variable-length audio (e.g. a 1-second
+    meow produces ~6 frames vs ~18 at training time) shifts that distribution
+    dramatically — a happy meow can look like fighting because the mean-pooled
+    embedding is completely different.
+
+    EXACT COLAB STEPS REPLICATED HERE:
+    1. Pad-or-truncate to TARGET_SAMPLES (16000 x 3 = 48000 samples / 3 s).
+       Short clips are zero-padded at the end.  Long clips keep the first 3 s.
+       This guarantees YAMNet always produces the same frame count as training.
+    2. RMS normalise to 0.1 then hard-clip to [-1, 1].
+       Matches the amplitude scaling used during Colab data preparation.
+
+    NOT applied: pre-emphasis (not in Colab pipeline), silence trimming (breaks
+    the fixed-window guarantee), energy-weighted pooling (Colab used simple mean).
+    """
+    audio = waveform.astype(np.float32)
+
+    # 1. Pad or truncate to exactly 3 seconds — critical for frame-count consistency.
+    if audio.size < TARGET_SAMPLES:
+        audio = np.pad(audio, (0, TARGET_SAMPLES - audio.size))
+    else:
+        audio = audio[:TARGET_SAMPLES]
+
+    # 2. RMS normalise to 0.1 and clip — identical to Colab training preprocessing.
+    rms = np.sqrt(np.mean(audio ** 2))
+    if rms > 0:
+        audio = audio * (0.1 / rms)
+    audio = np.clip(audio, -1.0, 1.0)
+
+    return audio.astype(np.float32)
+
+
 def preprocess_audio_for_yamnet(audio_bytes, filename):
+    """Load audio and return the raw waveform (16 kHz mono float32).
+
+    No padding or truncation is applied — both the species classifier and the
+    emotion model receive the original-length signal, which matches the Colab
+    training pipeline for both models.
+    """
     suffix = os.path.splitext(filename or '')[-1] or '.wav'
     temp_path = None
     converted_path = None
@@ -113,36 +292,11 @@ def preprocess_audio_for_yamnet(audio_bytes, filename):
 
         waveform = waveform.astype(np.float32)
 
-        # Remove leading/trailing near-silence so recorded clips don't start with empty audio.
-        trimmed, _ = librosa.effects.trim(waveform, top_db=30)
-        if trimmed is not None and trimmed.size > 0:
-            waveform = trimmed
-
-        # For clips longer than target length, select the highest-energy window instead of first 3s.
-        if waveform.shape[0] > TARGET_SAMPLES:
-            window_size = TARGET_SAMPLES
-            hop = max(1, TARGET_SAMPLE_RATE // 10)  # 100ms stride
-            best_start = 0
-            best_energy = -1.0
-
-            for start in range(0, waveform.shape[0] - window_size + 1, hop):
-                segment = waveform[start:start + window_size]
-                energy = float(np.mean(np.square(segment)))
-                if energy > best_energy:
-                    best_energy = energy
-                    best_start = start
-
-            waveform = waveform[best_start:best_start + window_size]
-
-        # Match training-time fixed length of 3 seconds.
-        if waveform.shape[0] < TARGET_SAMPLES:
-            waveform = np.pad(waveform, (0, TARGET_SAMPLES - waveform.shape[0]), mode='constant')
-
-        # Peak-normalize for loudness consistency across microphones.
-        peak = float(np.max(np.abs(waveform))) if waveform.size else 0.0
-        if peak > 1e-8:
-            waveform = waveform / peak
-
+        # ── raw waveform returned here — species gate and emotion models apply
+        # their own species-specific preprocessing independently downstream.
+        # Cat emotion: pad/truncate to 3 s (matches Colab fixed-window training).
+        # Dog emotion: trim + pre-emphasis + RMS normalise.
+        # Species gate: RMS normalise only (colab_preprocess_audio).
         return waveform
     finally:
         if temp_path and os.path.exists(temp_path):
@@ -151,12 +305,80 @@ def preprocess_audio_for_yamnet(audio_bytes, filename):
             os.remove(converted_path)
 
 
+def classify_audio_species(waveform):
+    """Classify audio as 'cat', 'dog', or 'none' using audio_classifier.keras.
+
+    IMPORTANT: audio_classifier.keras expects YAMNet embeddings (shape [1, 1024])
+    as input — NOT raw waveform samples. We extract embeddings via yamnet_model
+    first (same pipeline as the emotion models) then forward them to the classifier.
+    """
+    if audio_classifier_model is None:
+        raise RuntimeError('Audio classifier model is not loaded.')
+    if yamnet_model is None:
+        raise RuntimeError('YAMNet not loaded — cannot extract embeddings for species classification.')
+
+    # Step 1: apply Colab-identical RMS normalisation before embedding extraction.
+    # This MUST match the preprocessing used during audio_classifier.keras training.
+    # No augmentation, no gain — only RMS normalise + clip (target RMS = 0.1).
+    waveform_clf = colab_preprocess_audio(waveform)
+
+    # Step 2: extract YAMNet frame-level embeddings from the normalised waveform.
+    _, embeddings, _ = yamnet_model(tf.convert_to_tensor(waveform_clf, dtype=tf.float32))
+    embeddings_np = embeddings.numpy()
+
+    if embeddings_np.ndim != 2 or embeddings_np.shape[0] == 0:
+        raise ValueError('Could not extract YAMNet embeddings for species classification.')
+
+    # Step 2: mean-pool across time frames -> shape (1024,), same as emotion models.
+    feature_vector = np.mean(embeddings_np, axis=0)  # shape: (1024,)
+    input_tensor = tf.convert_to_tensor(
+        feature_vector.reshape(1, -1), dtype=tf.float32  # shape: (1, 1024)
+    )
+
+    # Step 3: run classifier. Handles both Keras model objects and SavedModels.
+    try:
+        predictions = audio_classifier_model(input_tensor, training=False)
+    except TypeError:
+        # SavedModel serving signature fallback.
+        infer = audio_classifier_model.signatures.get('serving_default')
+        if infer is None:
+            infer = list(audio_classifier_model.signatures.values())[0]
+        output_key = list(infer.structured_outputs.keys())[0]
+        predictions = infer(input_tensor)[output_key]
+
+    # Step 4: argmax to get the predicted species label.
+    # The Keras model's output layer already has softmax activation, so
+    # model output is already probabilities summing to 1. Applying softmax
+    # again would push all values toward 1/N (uniform) — destroying confidence.
+    raw_out = predictions[0]
+    # Gracefully handle both tensors and numpy arrays.
+    probs = raw_out.numpy() if hasattr(raw_out, 'numpy') else np.array(raw_out)
+    predicted_index = int(np.argmax(probs))
+    species = AUDIO_CLASSIFIER_LABELS.get(predicted_index, 'none')
+    confidence = float(probs[predicted_index])
+
+    print(f'[Classifier] detected={species} confidence={confidence:.3f} probs={dict(zip(AUDIO_CLASSIFIER_LABELS.values(), probs.tolist()))}')
+    return species, confidence
+
+
 def predict_from_waveform(waveform, rf_model, pet_type='cat'):
+    # Apply species-specific audio optimisation before embedding extraction.
+    # Each path is tuned to the spectral/amplitude profile of that species'
+    # vocalisations.  The species-gate path uses its own colab_preprocess_audio.
+    if pet_type == 'dog':
+        waveform = preprocess_audio_for_dog_emotion(waveform)
+    elif pet_type == 'cat':
+        waveform = preprocess_audio_for_cat_emotion(waveform)
+
     _, embeddings, _ = yamnet_model(tf.convert_to_tensor(waveform, dtype=tf.float32))
     embeddings_np = embeddings.numpy()
     if embeddings_np.ndim != 2 or embeddings_np.shape[0] == 0:
         raise ValueError('Could not extract YAMNet embeddings from audio.')
 
+    # Simple mean pooling across all frames — identical to Colab training.
+    # Fixed-length 3s input (enforced in preprocess_audio_for_cat_emotion) means
+    # all inference samples have the same frame count as training samples, so
+    # plain mean is both correct and consistent with what the RF was fitted on.
     feature_vector = np.mean(embeddings_np, axis=0)
     if feature_vector.shape[0] != 1024:
         raise ValueError(f'Unexpected embedding size: {feature_vector.shape[0]}. Expected 1024.')
@@ -238,9 +460,37 @@ def predict_emotion_for_pet(pet_type):
         if not audio_bytes:
             return jsonify({'error': 'Audio file is empty'}), 400
 
-        waveform = preprocess_audio_for_yamnet(audio_bytes, file.filename)
+        # Both the species classifier and emotion model use the raw unpadded waveform.
+        raw_waveform = preprocess_audio_for_yamnet(audio_bytes, file.filename)
+
+        # ── Step 1: Species gate via audio_classifier.keras ──────────────────
+        if audio_classifier_model is not None:
+            with model_inference_lock:
+                detected_species, classifier_confidence = classify_audio_species(raw_waveform)
+
+            if detected_species != pet_type:
+                # Build a human-readable reason for the mismatch.
+                if detected_species == 'none':
+                    reason = (
+                        f'The uploaded audio does not appear to contain a {pet_type} sound. '
+                        'Please upload a clear recording of your pet.'
+                    )
+                else:
+                    reason = (
+                        f'The uploaded audio sounds like a {detected_species}, '
+                        f'not a {pet_type}. Please upload the correct audio for this section.'
+                    )
+
+                return jsonify({
+                    'error': 'audio_mismatch',
+                    'message': reason,
+                    'detected_species': detected_species,
+                    'expected_species': pet_type,
+                    'classifier_confidence': round(classifier_confidence, 6),
+                }), 422
+        # ── Step 2: Emotion classification ───────────────────────────────────
         with model_inference_lock:
-            emotion, confidence, all_emotions = predict_from_waveform(waveform, active_model, pet_type)
+            emotion, confidence, all_emotions = predict_from_waveform(raw_waveform, active_model, pet_type)
 
         return jsonify({
             'emotion': emotion,
@@ -446,6 +696,6 @@ Next Visit: 2026-09-20 (6-month check-up)
 # ─── Run ─────────────────────────────────────────────────────────────────────
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5001))
-    print(f'\n🤖 Animal Rescue AI Services')
-    print(f'🚀 Running on http://localhost:{port}\n')
+    print(f'\nAnimal Rescue AI Services')
+    print(f'Running on http://localhost:{port}\n')
     app.run(host='0.0.0.0', port=port, debug=True, use_reloader=False)

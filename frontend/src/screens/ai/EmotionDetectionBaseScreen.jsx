@@ -36,7 +36,7 @@ const PET_CONFIG = {
     title: "🐶 Dog Emotion Detection",
     subtitle: "Record or upload dog sounds to detect canine emotion using AI",
     detect: (formData) => aiApi.detectDogEmotion(formData),
-    showBreakdown: true,
+    showBreakdown: false,
   },
 };
 
@@ -46,6 +46,7 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [mismatchNote, setMismatchNote] = useState(null);
   const lastUploadAtRef = useRef(0);
 
   const config = PET_CONFIG[petType] || PET_CONFIG.cat;
@@ -117,6 +118,7 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
 
     setLoading(true);
     setResult(null);
+    setMismatchNote(null);
     try {
       const elapsed = Date.now() - lastUploadAtRef.current;
       const minGapMs = 1200;
@@ -148,9 +150,37 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
       }
 
       if (!response) throw lastError;
-      setResult(response.data.prediction?.result || response.data);
+
+      // Handle audio_mismatch: backend returns 422 with structured payload.
+      const responseData = response.data;
+      if (responseData?.error === 'audio_mismatch') {
+        const detected = responseData.detected_species || 'unknown';
+        const expected = responseData.expected_species || petType;
+        const friendlyMsg =
+          detected === 'none'
+            ? `No ${expected} sounds were detected in this recording. Please upload a clear audio clip of your ${expected}.`
+            : `This audio sounds like a ${detected}, not a ${expected}. Please use audio from this section's pet type.`;
+        setMismatchNote(friendlyMsg);
+        Alert.alert('Wrong Audio Detected', friendlyMsg, [{ text: 'OK' }]);
+        return;
+      }
+
+      setResult(responseData.prediction?.result || responseData);
     } catch (err) {
-      Alert.alert("Error", err.message);
+      // Axios throws for 4xx/5xx; check for audio_mismatch in error response.
+      const errData = err?.response?.data;
+      if (errData?.error === 'audio_mismatch') {
+        const detected = errData.detected_species || 'unknown';
+        const expected = errData.expected_species || petType;
+        const friendlyMsg =
+          detected === 'none'
+            ? `No ${expected} sounds were detected in this recording. Please upload a clear audio clip of your ${expected}.`
+            : `This audio sounds like a ${detected}, not a ${expected}. Please use audio from this section's pet type.`;
+        setMismatchNote(friendlyMsg);
+        Alert.alert('Wrong Audio Detected', friendlyMsg, [{ text: 'OK' }]);
+      } else {
+        Alert.alert('Error', err.message);
+      }
     } finally {
       lastUploadAtRef.current = Date.now();
       setLoading(false);
@@ -212,6 +242,19 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
           <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
             Analyzing pet emotions...
           </Text>
+        </Card>
+      )}
+
+      {mismatchNote && !loading && (
+        <Card
+          style={[
+            styles.mismatchCard,
+            { backgroundColor: '#fff3cd', borderColor: '#f59e0b' },
+          ]}
+        >
+          <Text style={styles.mismatchIcon}>⚠️</Text>
+          <Text style={styles.mismatchTitle}>Wrong Audio Detected</Text>
+          <Text style={styles.mismatchBody}>{mismatchNote}</Text>
         </Card>
       )}
 
@@ -298,6 +341,16 @@ const styles = StyleSheet.create({
   recordBtnText: { color: "#fff", fontSize: 16, fontWeight: "700" },
   loadingCard: { alignItems: "center", paddingVertical: 30, marginBottom: 16 },
   loadingText: { marginTop: 12, fontSize: 14 },
+  mismatchCard: {
+    borderWidth: 2,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    alignItems: 'center',
+  },
+  mismatchIcon: { fontSize: 28, marginBottom: 6 },
+  mismatchTitle: { fontSize: 15, fontWeight: '800', color: '#92400e', marginBottom: 6 },
+  mismatchBody: { fontSize: 13, color: '#78350f', textAlign: 'center', lineHeight: 20 },
   resultCard: { borderWidth: 2, marginBottom: 16 },
   emotionLabel: {
     fontSize: 36,

@@ -56,23 +56,37 @@ const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
 };
 
 const extractFlaskError = (err) => {
-  if (err?.response?.data?.error) {
+  if (err?.response?.data) {
+    const { error: errCode, message, detected_species, expected_species, classifier_confidence, details } = err.response.data;
+
+    // Audio species mismatch — forward the structured payload as-is.
+    if (errCode === 'audio_mismatch' || err.response.status === 422) {
+      return {
+        code: 'audio_mismatch',
+        message: message || 'The uploaded audio does not match the expected pet type.',
+        detected_species,
+        expected_species,
+        classifier_confidence,
+        status: 422,
+      };
+    }
+
     return {
-      message: err.response.data.error,
-      details: err.response.data.details,
+      message: errCode || 'AI service error',
+      details,
       status: err.response.status || 502,
     };
   }
 
-  if (err?.code === "ECONNABORTED") {
+  if (err?.code === 'ECONNABORTED') {
     return {
-      message: "AI service timeout while processing audio",
+      message: 'AI service timeout while processing audio',
       status: 504,
     };
   }
 
   return {
-    message: "AI service unavailable",
+    message: 'AI service unavailable',
     details: err?.message,
     status: 502,
   };
@@ -104,6 +118,19 @@ const detectEmotionByType = async (req, res, petType) => {
       );
     } catch (flaskErr) {
       const serviceError = extractFlaskError(flaskErr);
+
+      // Audio mismatch — return 422 with the full structured payload.
+      if (serviceError.code === 'audio_mismatch') {
+        return res.status(422).json({
+          success: false,
+          error: 'audio_mismatch',
+          message: serviceError.message,
+          detected_species: serviceError.detected_species,
+          expected_species: serviceError.expected_species,
+          classifier_confidence: serviceError.classifier_confidence,
+        });
+      }
+
       return res.status(serviceError.status).json({
         success: false,
         message: serviceError.message,
