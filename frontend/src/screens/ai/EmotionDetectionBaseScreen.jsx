@@ -49,6 +49,13 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
   const [mismatchNote, setMismatchNote] = useState(null);
   const lastUploadAtRef = useRef(0);
 
+  // Recorded audio preview state
+  const [recordedUri, setRecordedUri] = useState(null);
+  const [uploadedName, setUploadedName] = useState(null);
+  const [uploadedMime, setUploadedMime] = useState(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const soundRef = useRef(null);
+
   const config = PET_CONFIG[petType] || PET_CONFIG.cat;
 
   const startRecording = async () => {
@@ -71,6 +78,8 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
       );
       setRecording(rec);
       setIsRecording(true);
+      setResult(null);
+      setMismatchNote(null);
     } catch (err) {
       Alert.alert("Error", err.message);
     }
@@ -81,17 +90,77 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
     await recording.stopAndUnloadAsync();
     const uri = recording.getURI();
     setRecording(null);
-    await sendAudio(uri);
+    // Don't auto-analyze — store URI for preview
+    setRecordedUri(uri);
+    setUploadedName(null);
+    setUploadedMime(null);
+  };
+
+  const playPreview = async () => {
+    if (!recordedUri) return;
+    try {
+      if (soundRef.current) {
+        await soundRef.current.unloadAsync();
+        soundRef.current = null;
+      }
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: false,
+        playsInSilentModeIOS: true,
+      });
+      const { sound } = await Audio.Sound.createAsync({ uri: recordedUri });
+      soundRef.current = sound;
+      setIsPlaying(true);
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.didJustFinish) {
+          setIsPlaying(false);
+        }
+      });
+      await sound.playAsync();
+    } catch (err) {
+      Alert.alert("Playback Error", err.message);
+      setIsPlaying(false);
+    }
+  };
+
+  const stopPreview = async () => {
+    if (soundRef.current) {
+      await soundRef.current.stopAsync();
+      setIsPlaying(false);
+    }
+  };
+
+  const discardRecording = async () => {
+    if (soundRef.current) {
+      await soundRef.current.unloadAsync();
+      soundRef.current = null;
+    }
+    setRecordedUri(null);
+    setUploadedName(null);
+    setUploadedMime(null);
+    setIsPlaying(false);
+  };
+
+  const analyzeRecording = async () => {
+    if (!recordedUri) return;
+    if (soundRef.current) {
+      await soundRef.current.unloadAsync();
+      soundRef.current = null;
+      setIsPlaying(false);
+    }
+    await sendAudio(recordedUri, uploadedName || 'recording.m4a', uploadedMime);
+    setRecordedUri(null);
+    setUploadedName(null);
+    setUploadedMime(null);
   };
 
   const pickAudio = async () => {
     const res = await DocumentPicker.getDocumentAsync({ type: "audio/*" });
     if (!res.canceled && res.assets?.[0]) {
-      await sendAudio(
-        res.assets[0].uri,
-        res.assets[0].name,
-        res.assets[0].mimeType,
-      );
+      setRecordedUri(res.assets[0].uri);
+      setUploadedName(res.assets[0].name || null);
+      setUploadedMime(res.assets[0].mimeType || null);
+      setResult(null);
+      setMismatchNote(null);
     }
   };
 
@@ -215,11 +284,11 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
         </Text>
         <TouchableOpacity
           onPress={isRecording ? stopRecording : startRecording}
-          disabled={loading}
+          disabled={loading || !!recordedUri}
           style={[
             styles.recordBtn,
             { backgroundColor: isRecording ? theme.error : theme.primary },
-            loading && { opacity: 0.6 },
+            (loading || !!recordedUri) && { opacity: 0.6 },
           ]}
           activeOpacity={0.8}
         >
@@ -231,10 +300,61 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
           title="📁 Upload Audio File"
           onPress={pickAudio}
           variant="secondary"
-          disabled={loading}
+          disabled={loading || !!recordedUri}
           style={{ marginTop: 10 }}
         />
       </Card>
+
+      {/* Recorded audio preview */}
+      {recordedUri && !loading && (
+        <Card style={[styles.previewCard, { borderColor: theme.border, backgroundColor: theme.card }]}>
+          <View style={styles.previewHeader}>
+            <Text style={[styles.previewTitle, { color: theme.text }]}>
+              {uploadedName ? '📁 File Ready' : '🎙️ Recording Ready'}
+            </Text>
+            {uploadedName && (
+              <Text style={[styles.previewFilename, { color: theme.textSecondary }]} numberOfLines={1}>
+                {uploadedName}
+              </Text>
+            )}
+          </View>
+
+          <View style={[styles.playerRow, { backgroundColor: theme.background }]}>
+            <TouchableOpacity
+              onPress={isPlaying ? stopPreview : playPreview}
+              style={[styles.playCircle, { backgroundColor: isPlaying ? theme.error : theme.primary }]}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.playCircleText, !isPlaying && { marginLeft: 2 }]}>
+                {isPlaying ? "⏹" : "▶"}
+              </Text>
+            </TouchableOpacity>
+
+            <View style={styles.waveformContainer}>
+               <Text style={[styles.waveformText, { color: isPlaying ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
+                 ılılılllıılılıllllıılılllılılı
+               </Text>
+            </View>
+          </View>
+
+          <View style={styles.previewActions}>
+            <TouchableOpacity
+              onPress={discardRecording}
+              style={[styles.actionBtn, styles.deleteBtn, { borderColor: theme.border }]}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.deleteBtnText, { color: theme.textSecondary }]}>Discard</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={analyzeRecording}
+              style={[styles.actionBtn, { backgroundColor: theme.primary }]}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.analyzeBtnText}>✨ Analyze AI</Text>
+            </TouchableOpacity>
+          </View>
+        </Card>
+      )}
 
       {loading && (
         <Card style={styles.loadingCard}>
@@ -339,6 +459,49 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 16, fontWeight: "700", marginBottom: 16 },
   recordBtn: { paddingVertical: 16, borderRadius: 12, alignItems: "center" },
   recordBtnText: { color: "#fff", fontSize: 16, fontWeight: "700" },
+  previewCard: {
+    borderWidth: 1,
+    borderRadius: 16,
+    marginBottom: 16,
+    padding: 16,
+  },
+  previewHeader: { marginBottom: 16 },
+  previewTitle: { fontSize: 16, fontWeight: "700" },
+  previewFilename: { fontSize: 12, marginTop: 4 },
+  playerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 16,
+  },
+  playCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+  playCircleText: { color: "#fff", fontSize: 18 },
+  waveformContainer: { flex: 1, overflow: "hidden" },
+  waveformText: { fontSize: 16, letterSpacing: 2 },
+  previewActions: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  actionBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+  deleteBtn: {
+    backgroundColor: "transparent",
+    borderWidth: 1,
+  },
+  deleteBtnText: { fontSize: 15, fontWeight: "600" },
+  analyzeBtnText: { color: "#fff", fontSize: 15, fontWeight: "700" },
   loadingCard: { alignItems: "center", paddingVertical: 30, marginBottom: 16 },
   loadingText: { marginTop: 12, fontSize: 14 },
   mismatchCard: {

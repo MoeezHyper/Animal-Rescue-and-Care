@@ -35,16 +35,22 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
 
   const analyze = async () => {
     if (!imageUri) return Alert.alert('No Image', `Please select or capture a ${petLabel.toLowerCase()} eye image first.`);
+    setResult(null);
     setLoading(true);
     try {
       const formData = new FormData();
       formData.append('image', { uri: imageUri, type: 'image/jpeg', name: 'eye.jpg' });
       const response = petType === 'cat'
         ? await aiApi.detectCatEyeDisease(formData)
-        : await aiApi.detectEyeDisease(formData);
+        : await aiApi.detectDogEyeDisease(formData);
       setResult(response.data.prediction?.result || response.data);
     } catch (err) {
-      Alert.alert('Error', err.message);
+      const errData = err?.response?.data;
+      if (errData?.error === 'image_mismatch') {
+        Alert.alert('Invalid Image', errData.message || `Please upload a valid ${petLabel.toLowerCase()} eye photo.`);
+      } else {
+        Alert.alert('Error', err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -77,7 +83,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         <Button title="📷 Camera" onPress={() => pickImage(true)} variant="secondary" style={{ flex: 1 }} />
         <Button title="🖼️ Gallery" onPress={() => pickImage(false)} variant="secondary" style={{ flex: 1 }} />
       </View>
-      <Button title="🔍 Analyze Eye" onPress={analyze} disabled={!imageUri} loading={loading} size="lg" style={{ marginBottom: 16 }} />
+      <Button title="✨ Analyze Eye" onPress={analyze} disabled={!imageUri} loading={loading} size="lg" style={{ marginBottom: 16 }} />
 
       {/* Loading */}
       {loading && (

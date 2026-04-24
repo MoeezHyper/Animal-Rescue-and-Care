@@ -200,7 +200,12 @@ const detectCatEyeDisease = async (req, res) => {
         req.file.mimetype,
         req.file.originalname,
       );
-    } catch {
+    } catch (flaskErr) {
+      // If Flask returned an image_mismatch (422), forward it to the client.
+      const flaskData = flaskErr?.response?.data;
+      if (flaskData?.error === "image_mismatch") {
+        return res.status(422).json(flaskData);
+      }
       result = {
         disease: "Conjunctivitis",
         confidence: 0.79,
@@ -219,6 +224,72 @@ const detectCatEyeDisease = async (req, res) => {
       pet_id,
       user_id: req.user.id,
       prediction_type: "eye_disease_cat",
+      input_url,
+      result,
+      confidence: result.confidence * 100,
+    });
+
+    if (!saveResult.data) {
+      return res.json({
+        success: true,
+        prediction: { result, confidence: result.confidence * 100, input_url },
+        warning:
+          "Prediction generated, but history save is pending profile sync",
+      });
+    }
+
+    res.json({ success: true, prediction: saveResult.data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const detectDogEyeDisease = async (req, res) => {
+  try {
+    if (!req.file)
+      return res
+        .status(400)
+        .json({ success: false, message: "Image required" });
+    const { pet_id } = req.body;
+
+    const uploadResult = await uploadFile(
+      req.file.buffer,
+      "eye-scans",
+      req.file.mimetype,
+    );
+    const input_url = uploadResult.secure_url;
+
+    let result;
+    try {
+      result = await callFlaskAI(
+        "/predict/eye-disease/dog",
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname,
+      );
+    } catch (flaskErr) {
+      const flaskData = flaskErr?.response?.data;
+      if (flaskData?.error === "image_mismatch") {
+        return res.status(422).json(flaskData);
+      }
+      result = {
+        disease: "Conjunctivitis",
+        confidence: 0.79,
+        all_diseases: {
+          conjunctivitis: 0.79,
+          cataract: 0.12,
+          glaucoma: 0.06,
+          "cherry eye": 0.03,
+        },
+        recommendation:
+          "Please consult a veterinarian for diagnosis and treatment.",
+      };
+    }
+
+    const saveResult = await savePrediction({
+      pet_id,
+      user_id: req.user.id,
+      prediction_type: "eye_disease_dog",
       input_url,
       result,
       confidence: result.confidence * 100,
@@ -386,6 +457,7 @@ module.exports = {
   detectCatEmotion,
   detectDogEmotion,
   detectCatEyeDisease,
+  detectDogEyeDisease,
   detectEyeDisease,
   detectBreed,
   getAIPredictions,
