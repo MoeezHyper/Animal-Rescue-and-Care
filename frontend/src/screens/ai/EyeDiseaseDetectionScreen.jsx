@@ -8,8 +8,11 @@ import { aiApi } from '../../api/index';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 
-export default function EyeDiseaseDetectionScreen({ navigation }) {
+export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   const { theme } = useTheme();
+  const petType = route?.params?.petType || 'cat';
+  const petLabel = petType === 'dog' ? 'Dog' : 'Cat';
+  const petEmoji = petType === 'dog' ? '🐶' : '🐱';
   const [imageUri, setImageUri] = useState(null);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -31,12 +34,14 @@ export default function EyeDiseaseDetectionScreen({ navigation }) {
   };
 
   const analyze = async () => {
-    if (!imageUri) return Alert.alert('No Image', 'Please select or capture a pet eye image first.');
+    if (!imageUri) return Alert.alert('No Image', `Please select or capture a ${petLabel.toLowerCase()} eye image first.`);
     setLoading(true);
     try {
       const formData = new FormData();
       formData.append('image', { uri: imageUri, type: 'image/jpeg', name: 'eye.jpg' });
-      const response = await aiApi.detectEyeDisease(formData);
+      const response = petType === 'cat'
+        ? await aiApi.detectCatEyeDisease(formData)
+        : await aiApi.detectEyeDisease(formData);
       setResult(response.data.prediction?.result || response.data);
     } catch (err) {
       Alert.alert('Error', err.message);
@@ -51,8 +56,8 @@ export default function EyeDiseaseDetectionScreen({ navigation }) {
     <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()}><Text style={[styles.backText, { color: theme.primary }]}>← Back</Text></TouchableOpacity>
-        <Text style={[styles.title, { color: theme.text }]}>👁️ Eye Disease Detection</Text>
-        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>Upload or capture your pet's eye photo for AI analysis</Text>
+        <Text style={[styles.title, { color: theme.text }]}>👁️ {petLabel} Eye Disease Detection</Text>
+        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>Upload or capture your {petLabel.toLowerCase()}'s eye photo for AI analysis</Text>
       </View>
 
       {/* Image preview */}
@@ -99,20 +104,6 @@ export default function EyeDiseaseDetectionScreen({ navigation }) {
           {result.recommendation && (
             <View style={[styles.recBox, { backgroundColor: theme.primaryLight }]}>
               <Text style={[styles.recText, { color: theme.primary }]}>💊 {result.recommendation}</Text>
-            </View>
-          )}
-          {result.all_diseases && (
-            <View style={{ marginTop: 16 }}>
-              <Text style={[styles.chartTitle, { color: theme.text }]}>Detection Scores</Text>
-              {Object.entries(result.all_diseases).sort(([, a], [, b]) => b - a).map(([d, s]) => (
-                <View key={d} style={styles.barRow}>
-                  <Text style={[styles.barLabel, { color: theme.textSecondary }]}>{d}</Text>
-                  <View style={[styles.barTrack, { backgroundColor: theme.border }]}>
-                    <View style={[styles.barFill, { width: `${(s * 100).toFixed(0)}%`, backgroundColor: d === 'Healthy' ? '#22c55e' : '#ef4444' }]} />
-                  </View>
-                  <Text style={[styles.barPct, { color: theme.textSecondary }]}>{(s * 100).toFixed(0)}%</Text>
-                </View>
-              ))}
             </View>
           )}
         </Card>

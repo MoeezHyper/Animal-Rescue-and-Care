@@ -141,6 +141,7 @@ export const aiApi = {
   detectCatEmotion: (formData) => aiUpload("/ai/emotion/cat", formData),
   detectDogEmotion: (formData) => aiUpload("/ai/emotion/dog", formData),
   detectEyeDisease: (formData) => aiUpload("/ai/eye-disease", formData),
+  detectCatEyeDisease: (formData) => aiUpload("/ai/eye-disease/cat", formData),
   detectBreed: (formData) => aiUpload("/ai/breed", formData),
   getHistory: (params) => axiosClient.get("/ai/predictions", { params }),
 };

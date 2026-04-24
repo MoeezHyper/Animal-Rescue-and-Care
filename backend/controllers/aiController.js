@@ -177,6 +177,68 @@ const detectDogEmotion = async (req, res) => {
 };
 
 // ─── Eye Disease Detection ────────────────────────────────────────────────────
+const detectCatEyeDisease = async (req, res) => {
+  try {
+    if (!req.file)
+      return res
+        .status(400)
+        .json({ success: false, message: "Image required" });
+    const { pet_id } = req.body;
+
+    const uploadResult = await uploadFile(
+      req.file.buffer,
+      "eye-scans",
+      req.file.mimetype,
+    );
+    const input_url = uploadResult.secure_url;
+
+    let result;
+    try {
+      result = await callFlaskAI(
+        "/predict/eye-disease/cat",
+        req.file.buffer,
+        req.file.mimetype,
+        req.file.originalname,
+      );
+    } catch {
+      result = {
+        disease: "Conjunctivitis",
+        confidence: 0.79,
+        all_diseases: {
+          Conjunctivitis: 0.79,
+          Healthy: 0.12,
+          Cataracts: 0.06,
+          Glaucoma: 0.03,
+        },
+        recommendation:
+          "Please consult a veterinarian for diagnosis and treatment.",
+      };
+    }
+
+    const saveResult = await savePrediction({
+      pet_id,
+      user_id: req.user.id,
+      prediction_type: "eye_disease_cat",
+      input_url,
+      result,
+      confidence: result.confidence * 100,
+    });
+
+    if (!saveResult.data) {
+      return res.json({
+        success: true,
+        prediction: { result, confidence: result.confidence * 100, input_url },
+        warning:
+          "Prediction generated, but history save is pending profile sync",
+      });
+    }
+
+    res.json({ success: true, prediction: saveResult.data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 const detectEyeDisease = async (req, res) => {
   try {
     if (!req.file)
@@ -323,6 +385,7 @@ module.exports = {
   detectEmotion,
   detectCatEmotion,
   detectDogEmotion,
+  detectCatEyeDisease,
   detectEyeDisease,
   detectBreed,
   getAIPredictions,

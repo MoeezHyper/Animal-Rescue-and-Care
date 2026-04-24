@@ -13,6 +13,8 @@ import tensorflow_hub as hub
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv
+from PIL import Image
+from ultralytics import YOLO
 
 try:
     import imageio_ffmpeg
@@ -27,6 +29,8 @@ CORS(app)
 CAT_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_emotion_model.pkl')
 DOG_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'dog_emotion_model.pkl')
 AUDIO_CLASSIFIER_PATH = os.path.join(os.path.dirname(__file__), 'models', 'audio_classifier.keras')
+CAT_EYE_DISEASE_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_eyes_disease.pt')
+CAT_EYE_DISEASE_CLASSES = ['Cataracts', 'Conjunctivitis', 'Corneal_Ulcer', 'Glaucoma', 'Healthy', 'Uveitis']
 YAMNET_HANDLE = 'https://tfhub.dev/google/yamnet/1'
 TARGET_SAMPLE_RATE = 16000
 TARGET_DURATION_SECONDS = 3
@@ -94,12 +98,13 @@ cat_rf_model = None
 dog_rf_model = None
 yamnet_model = None
 audio_classifier_model = None   # audio_classifier.keras - loaded once at startup
+cat_eye_disease_model = None    # YOLOv8 cat eye disease model
 model_load_error = None
 model_inference_lock = Lock()
 
 
 def load_models():
-    global cat_rf_model, dog_rf_model, yamnet_model, audio_classifier_model, model_load_error
+    global cat_rf_model, dog_rf_model, yamnet_model, audio_classifier_model, cat_eye_disease_model, model_load_error
     try:
         yamnet_model = hub.load(YAMNET_HANDLE)
         cat_rf_model = joblib.load(CAT_MODEL_PATH)
@@ -146,6 +151,16 @@ def load_models():
                 print(f'Warning: audio_classifier.keras not found at {AUDIO_CLASSIFIER_PATH}. Species gate disabled.')
         except Exception as clf_exc:
             print(f'Warning: audio_classifier.keras failed ({clf_exc}). Species gate disabled.')
+
+        # Load YOLOv8 cat eye disease model.
+        try:
+            if os.path.exists(CAT_EYE_DISEASE_MODEL_PATH):
+                cat_eye_disease_model = YOLO(CAT_EYE_DISEASE_MODEL_PATH)
+                print('Cat eye disease YOLOv8 model loaded successfully.')
+            else:
+                print(f'Warning: cat_eyes_disease.pt not found at {CAT_EYE_DISEASE_MODEL_PATH}.')
+        except Exception as eye_exc:
+            print(f'Warning: cat_eyes_disease.pt failed to load ({eye_exc}).')
     except Exception as exc:
         model_load_error = str(exc)
         print(f'Failed to load AI assets: {model_load_error}')
@@ -535,25 +550,121 @@ def get_emotion_advice(emotion, pet_type='cat'):
 
 
 # ─── Eye Disease Detection ────────────────────────────────────────────────────
-@app.route('/predict/eye-disease', methods=['POST'])
-def predict_eye_disease():
-    """
-    Receives pet eye image, classifies disease.
-    Currently returns mock data — replace with real CNN inference.
-    
-    Real implementation:
-    1. Load image with PIL: img = Image.open(file)
-    2. Resize to model input (e.g., 224x224)
-    3. Normalize and expand dims
-    4. model.predict(img_array)
-    5. Return top class
+
+def get_eye_severity(disease):
+    """Map disease name to a severity label."""
+    severity_map = {
+        'Healthy': 'Low',
+        'Conjunctivitis': 'Mild',
+        'Cataracts': 'Moderate',
+        'Cataract': 'Moderate',
+        'Corneal_Ulcer': 'Severe',
+        'Corneal Ulcer': 'Severe',
+        'Glaucoma': 'Severe',
+        'Uveitis': 'Moderate',
+        'Entropion': 'Moderate',
+    }
+    return severity_map.get(disease, 'Moderate')
+
+
+def get_eye_recommendation(disease):
+    recs = {
+        'Healthy': 'No issues detected. Keep up regular vet check-ups.',
+        'Conjunctivitis': 'Consult a vet for antibiotic eye drops. Keep the eye clean.',
+        'Cataracts': 'Veterinary surgical evaluation recommended. Monitor vision closely.',
+        'Cataract': 'Veterinary surgical evaluation recommended. Monitor vision.',
+        'Glaucoma': 'Urgent vet visit required. Glaucoma can cause blindness quickly.',
+        'Corneal_Ulcer': 'Immediate vet care needed. Do not rub the eye.',
+        'Corneal Ulcer': 'Immediate vet care needed. Do not rub the eye.',
+        'Uveitis': 'Vet visit recommended. Anti-inflammatory treatment may be needed.',
+        'Entropion': 'Surgical correction may be required. Consult an ophthalmologist vet.',
+    }
+    return recs.get(disease, 'Consult your veterinarian.')
+
+
+@app.route('/predict/eye-disease/cat', methods=['POST'])
+def predict_cat_eye_disease():
+    """Cat eye disease detection using YOLOv8 model (cat_eyes_disease.pt).
+
+    Runs YOLOv8 inference on the uploaded image.  If multiple detections are
+    returned, the one with the highest confidence is selected.
+    Classes: Cataracts, Conjunctivitis, Corneal_Ulcer, Glaucoma, Healthy, Uveitis
     """
     if 'file' not in request.files:
         return jsonify({'error': 'No image provided'}), 400
 
-    # TODO: Load real CNN model
-    # model = tf.keras.models.load_model('models/eye_disease_model.h5')
-    # class_names = ['Healthy', 'Conjunctivitis', 'Cataract', 'Glaucoma', 'Corneal Ulcer', 'Entropion']
+    if cat_eye_disease_model is None:
+        return jsonify({'error': 'Cat eye disease model is not loaded. Check server logs.'}), 500
+
+    file = request.files['file']
+    temp_path = None
+    try:
+        # Save uploaded image to a temp file for YOLO inference.
+        suffix = os.path.splitext(file.filename or '')[-1] or '.jpg'
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            tmp.write(file.read())
+
+        # Run YOLOv8 inference.
+        results = cat_eye_disease_model(temp_path, verbose=False)
+
+        # Parse detections — pick the one with highest confidence.
+        best_conf = 0.0
+        best_cls = None
+        all_detections = {}  # class_name -> max confidence seen
+
+        for r in results:
+            boxes = r.boxes
+            if boxes is None or len(boxes) == 0:
+                continue
+            for i in range(len(boxes)):
+                cls_id = int(boxes.cls[i].item())
+                conf = float(boxes.conf[i].item())
+                cls_name = CAT_EYE_DISEASE_CLASSES[cls_id] if cls_id < len(CAT_EYE_DISEASE_CLASSES) else f'Class_{cls_id}'
+
+                # Track max confidence per class for the bar chart.
+                if cls_name not in all_detections or conf > all_detections[cls_name]:
+                    all_detections[cls_name] = round(conf, 4)
+
+                if conf > best_conf:
+                    best_conf = conf
+                    best_cls = cls_name
+
+        # If YOLO found nothing, report as Healthy with low confidence.
+        if best_cls is None:
+            best_cls = 'Healthy'
+            best_conf = 0.5
+            all_detections = {'Healthy': 0.5}
+
+        # Ensure all classes appear in the chart (zeros for undetected).
+        for cls in CAT_EYE_DISEASE_CLASSES:
+            if cls not in all_detections:
+                all_detections[cls] = 0.0
+
+        disease_display = best_cls.replace('_', ' ')
+
+        print(f'[CatEyeDisease] detected={disease_display} confidence={best_conf:.3f} all={all_detections}')
+
+        return jsonify({
+            'disease': disease_display,
+            'confidence': round(best_conf, 4),
+            'all_diseases': all_detections,
+            'severity': get_eye_severity(best_cls),
+            'recommendation': get_eye_recommendation(best_cls),
+        })
+    except Exception as exc:
+        print(f'[CatEyeDisease] Inference error: {exc}')
+        return jsonify({'error': 'Eye disease inference failed', 'details': str(exc)}), 500
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+@app.route('/predict/eye-disease', methods=['POST'])
+def predict_eye_disease():
+    """Generic / dog eye disease detection — returns mock data for now."""
+    if 'file' not in request.files:
+        return jsonify({'error': 'No image provided'}), 400
 
     diseases = ['Healthy', 'Conjunctivitis', 'Cataract', 'Glaucoma', 'Corneal Ulcer', 'Entropion']
     weights = [40, 25, 15, 10, 6, 4]
@@ -573,21 +684,9 @@ def predict_eye_disease():
         'disease': chosen,
         'confidence': confidence,
         'all_diseases': all_diseases,
-        'severity': 'Low' if chosen == 'Healthy' else random.choice(['Mild', 'Moderate', 'Severe']),
+        'severity': get_eye_severity(chosen),
         'recommendation': get_eye_recommendation(chosen),
     })
-
-
-def get_eye_recommendation(disease):
-    recs = {
-        'Healthy': 'No issues detected. Keep up regular vet check-ups.',
-        'Conjunctivitis': 'Consult a vet for antibiotic eye drops. Keep the eye clean.',
-        'Cataract': 'Veterinary surgical evaluation recommended. Monitor vision.',
-        'Glaucoma': 'Urgent vet visit required. Glaucoma can cause blindness quickly.',
-        'Corneal Ulcer': 'Immediate vet care needed. Do not rub the eye.',
-        'Entropion': 'Surgical correction may be required. Consult an ophthalmologist vet.',
-    }
-    return recs.get(disease, 'Consult your veterinarian.')
 
 
 # ─── Breed Detection ──────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ const {
   detectEmotion,
   detectCatEmotion,
   detectDogEmotion,
+  detectCatEyeDisease,
   detectEyeDisease,
   detectBreed,
   getAIPredictions,
@@ -16,6 +17,7 @@ router.get("/predictions", getAIPredictions);
 router.post("/emotion", upload.single("audio"), detectEmotion);
 router.post("/emotion/cat", upload.single("audio"), detectCatEmotion);
 router.post("/emotion/dog", upload.single("audio"), detectDogEmotion);
+router.post("/eye-disease/cat", upload.single("image"), detectCatEyeDisease);
 router.post("/eye-disease", upload.single("image"), detectEyeDisease);
 router.post("/breed", upload.single("image"), detectBreed);
 

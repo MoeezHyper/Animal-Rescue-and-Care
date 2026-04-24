@@ -14,6 +14,7 @@ import PetHealthDashboardScreen from "../screens/PetHealthDashboardScreen";
 import EmotionDetectionScreen from "../screens/ai/EmotionDetectionScreen";
 import CatEmotionDetectionScreen from "../screens/ai/CatEmotionDetectionScreen";
 import DogEmotionDetectionScreen from "../screens/ai/DogEmotionDetectionScreen";
+import EyeDiseaseSelectionScreen from "../screens/ai/EyeDiseaseSelectionScreen";
 import EyeDiseaseDetectionScreen from "../screens/ai/EyeDiseaseDetectionScreen";
 import BreedDetectionScreen from "../screens/ai/BreedDetectionScreen";
 import NutritionTrackingScreen from "../screens/NutritionTrackingScreen";
@@ -125,7 +126,9 @@ function HomeStack({ DashboardComponent }) {
         name="EmotionDetectionDog"
         component={DogEmotionDetectionScreen}
       />
-      <Stack.Screen name="EyeDisease" component={EyeDiseaseDetectionScreen} />
+      <Stack.Screen name="EyeDisease" component={EyeDiseaseSelectionScreen} />
+      <Stack.Screen name="EyeDiseaseCat">{(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'cat' } }} />}</Stack.Screen>
+      <Stack.Screen name="EyeDiseaseDog">{(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'dog' } }} />}</Stack.Screen>
       <Stack.Screen name="BreedDetection" component={BreedDetectionScreen} />
       <Stack.Screen name="Nutrition" component={NutritionTrackingScreen} />
       <Stack.Screen name="MedicalRecords" component={OCRMedicalRecordsScreen} />
