@@ -293,7 +293,7 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
           activeOpacity={0.8}
         >
           <Text style={styles.recordBtnText}>
-            {isRecording ? "⏹ Stop Recording" : "🎙️ Start Recording"}
+            {isRecording ? "Stop Recording" : "Start Recording"}
           </Text>
         </TouchableOpacity>
         <Button
