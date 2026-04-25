@@ -80,14 +80,6 @@ export default function UserDashboardScreen({ navigation }) {
             👋
           </Text>
         </View>
-        <TouchableOpacity
-          onPress={logout}
-          style={[styles.logoutBtn, { backgroundColor: theme.primaryLight }]}
-        >
-          <Text style={[styles.logoutText, { color: theme.primary }]}>
-            Logout
-          </Text>
-        </TouchableOpacity>
       </View>
 
       {/* Stats Row */}
@@ -199,8 +191,6 @@ const styles = StyleSheet.create({
   },
   greeting: { fontSize: 14 },
   name: { fontSize: 24, fontWeight: "800" },
-  logoutBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
-  logoutText: { fontSize: 13, fontWeight: "600" },
   statsRow: { flexDirection: "row", gap: 10, marginBottom: 24 },
   statCard: { flex: 1, alignItems: "center", paddingVertical: 16 },
   statEmoji: { fontSize: 22, marginBottom: 4 },

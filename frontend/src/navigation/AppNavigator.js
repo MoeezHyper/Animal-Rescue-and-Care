@@ -42,7 +42,7 @@ const linking = {
 };
 
 export default function AppNavigator() {
-  const { user, loading, isRecoverySession } = useAuth();
+  const { user, loading, isRecoverySession, hasSeenWelcome } = useAuth();
   const { theme } = useTheme();
   const pendingResetUrlRef = useRef(null);
 
@@ -74,7 +74,9 @@ export default function AppNavigator() {
       ? "Main"
       : isRecoverySession
         ? "ResetPassword"
-        : "Welcome";
+        : hasSeenWelcome
+          ? "Login"
+          : "Welcome";
 
   if (loading) {
     return (

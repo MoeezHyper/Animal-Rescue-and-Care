@@ -66,14 +66,6 @@ export default function AdminDashboardScreen({ navigation }) {
               user?.name}
           </Text>
         </View>
-        <TouchableOpacity
-          onPress={logout}
-          style={[styles.logoutBtn, { backgroundColor: theme.primaryLight }]}
-        >
-          <Text style={[styles.logoutText, { color: theme.primary }]}>
-            Logout
-          </Text>
-        </TouchableOpacity>
       </View>
 
       {/* Analytics */}
@@ -163,8 +155,6 @@ const styles = StyleSheet.create({
   },
   role: { fontSize: 13, fontWeight: "700" },
   name: { fontSize: 22, fontWeight: "800" },
-  logoutBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
-  logoutText: { fontSize: 13, fontWeight: "600" },
   section: { fontSize: 17, fontWeight: "700", marginBottom: 12, marginTop: 12 },
   row: { flexDirection: "row", gap: 10, marginBottom: 16 },
   statCard: { flex: 1, alignItems: "center", paddingVertical: 16 },

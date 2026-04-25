@@ -30,11 +30,8 @@ export default function VetDashboardScreen({ navigation }) {
       <View style={styles.header}>
         <View>
           <Text style={[styles.role, { color: theme.accent }]}>🩺 Veterinarian</Text>
-          <Text style={[styles.name, { color: theme.text }]}>Dr. {user?.name}</Text>
+          <Text style={[styles.name, { color: theme.text }]}>Dr. {user?.user_metadata?.full_name || user?.user_metadata?.name || user?.name}</Text>
         </View>
-        <TouchableOpacity onPress={logout} style={[styles.logoutBtn, { backgroundColor: theme.primaryLight }]}>
-          <Text style={[styles.logoutText, { color: theme.primary }]}>Logout</Text>
-        </TouchableOpacity>
       </View>
 
       <View style={styles.statsRow}>
@@ -87,8 +84,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 },
   role: { fontSize: 13, fontWeight: '700' },
   name: { fontSize: 22, fontWeight: '800' },
-  logoutBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
-  logoutText: { fontSize: 13, fontWeight: '600' },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
   statCard: { flex: 1, alignItems: 'center', paddingVertical: 16 },
   statEmoji: { fontSize: 22, marginBottom: 4 },

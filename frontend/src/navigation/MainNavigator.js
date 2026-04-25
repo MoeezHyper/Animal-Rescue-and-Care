@@ -109,27 +109,50 @@ const TabIcon = ({ icon, label, focused, color }) => (
 );
 
 // Nested stack with all AI + feature screens accessible from any tab
-function HomeStack({ DashboardComponent }) {
+function HomeStack() {
+  const { user } = useAuth();
+  const role = user?.user_metadata?.role || "user";
+  const canUseAI = role === "user" || role === "admin";
+
+  const getDashboard = () => {
+    if (role === "admin") return AdminDashboardScreen;
+    if (role === "vet") return VetDashboardScreen;
+    if (role === "ngo") return NGODashboardScreen;
+    return UserDashboardScreen;
+  };
+
+  const DashboardComponent = getDashboard();
+
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
-      <Stack.Screen
-        name="EmotionDetection"
-        component={EmotionDetectionScreen}
-      />
-      <Stack.Screen
-        name="EmotionDetectionCat"
-        component={CatEmotionDetectionScreen}
-      />
-      <Stack.Screen
-        name="EmotionDetectionDog"
-        component={DogEmotionDetectionScreen}
-      />
-      <Stack.Screen name="EyeDisease" component={EyeDiseaseSelectionScreen} />
-      <Stack.Screen name="EyeDiseaseCat">{(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'cat' } }} />}</Stack.Screen>
-      <Stack.Screen name="EyeDiseaseDog">{(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'dog' } }} />}</Stack.Screen>
-      <Stack.Screen name="BreedDetection" component={BreedDetectionScreen} />
+      
+      {canUseAI && (
+        <>
+          <Stack.Screen
+            name="EmotionDetection"
+            component={EmotionDetectionScreen}
+          />
+          <Stack.Screen
+            name="EmotionDetectionCat"
+            component={CatEmotionDetectionScreen}
+          />
+          <Stack.Screen
+            name="EmotionDetectionDog"
+            component={DogEmotionDetectionScreen}
+          />
+          <Stack.Screen name="EyeDisease" component={EyeDiseaseSelectionScreen} />
+          <Stack.Screen name="EyeDiseaseCat">
+            {(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'cat' } }} />}
+          </Stack.Screen>
+          <Stack.Screen name="EyeDiseaseDog">
+            {(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'dog' } }} />}
+          </Stack.Screen>
+          <Stack.Screen name="BreedDetection" component={BreedDetectionScreen} />
+        </>
+      )}
+
       <Stack.Screen name="Nutrition" component={NutritionTrackingScreen} />
       <Stack.Screen name="MedicalRecords" component={OCRMedicalRecordsScreen} />
       <Stack.Screen
@@ -150,15 +173,7 @@ function HomeStack({ DashboardComponent }) {
 export default function MainNavigator() {
   const { user } = useAuth();
   const { theme } = useTheme();
-
-  const getDashboard = () => {
-    if (user?.role === "admin") return AdminDashboardScreen;
-    if (user?.role === "vet") return VetDashboardScreen;
-    if (user?.role === "ngo") return NGODashboardScreen;
-    return UserDashboardScreen;
-  };
-
-  const HomeDash = getDashboard();
+  const role = user?.user_metadata?.role || "user";
 
   return (
     <Tab.Navigator
@@ -186,44 +201,61 @@ export default function MainNavigator() {
     >
       <Tab.Screen
         name="HomeTab"
+        component={HomeStack}
         options={{
           tabBarIcon: ({ focused, color }) => (
             <TabIcon icon="⌂" label="Home" focused={focused} color={color} />
           ),
         }}
-      >
-        {() => <HomeStack DashboardComponent={HomeDash} />}
-      </Tab.Screen>
-
-      <Tab.Screen
-        name="ReportTab"
-        component={StreetAnimalReportingScreen}
-        options={{
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon icon="▤" label="Report" focused={focused} color={color} />
-          ),
-        }}
       />
 
-      <Tab.Screen
-        name="AdoptTab"
-        component={PetAdoptionScreen}
-        options={{
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon icon="♡" label="Adopt" focused={focused} color={color} />
-          ),
-        }}
-      />
+      {(role === "user" || role === "admin" || role === "ngo") && (
+        <Tab.Screen
+          name="ReportTab"
+          component={StreetAnimalReportingScreen}
+          options={{
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon icon="▤" label="Report" focused={focused} color={color} />
+            ),
+          }}
+        />
+      )}
 
-      <Tab.Screen
-        name="DonateTab"
-        component={DonationScreen}
-        options={{
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon icon="✚" label="Donate" focused={focused} color={color} />
-          ),
-        }}
-      />
+      {(role === "user" || role === "admin" || role === "ngo") && (
+        <Tab.Screen
+          name="AdoptTab"
+          component={PetAdoptionScreen}
+          options={{
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon icon="♡" label="Adopt" focused={focused} color={color} />
+            ),
+          }}
+        />
+      )}
+
+      {(role === "user" || role === "admin") && (
+        <Tab.Screen
+          name="DonateTab"
+          component={DonationScreen}
+          options={{
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon icon="✚" label="Donate" focused={focused} color={color} />
+            ),
+          }}
+        />
+      )}
+
+      {role === "vet" && (
+        <Tab.Screen
+          name="AppointmentsTab"
+          component={VetAppointmentsScreen}
+          options={{
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon icon="🩺" label="Schedule" focused={focused} color={color} />
+            ),
+          }}
+        />
+      )}
 
       <Tab.Screen
         name="ProfileTab"

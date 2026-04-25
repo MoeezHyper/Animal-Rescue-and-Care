@@ -4,11 +4,13 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 
 const { width, height } = Dimensions.get('window');
 
 export default function WelcomeScreen({ navigation }) {
   const { theme } = useTheme();
+  const { completeWelcome } = useAuth();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(40)).current;
 
@@ -50,13 +52,22 @@ export default function WelcomeScreen({ navigation }) {
 
         <TouchableOpacity
           style={styles.primaryBtn}
-          onPress={() => navigation.navigate('Login')}
+          onPress={async () => {
+            await completeWelcome();
+            navigation.navigate('Login');
+          }}
           activeOpacity={0.85}
         >
           <Text style={styles.primaryBtnText}>Get Started</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => navigation.navigate('Register')} style={styles.secondaryBtn}>
+        <TouchableOpacity 
+          onPress={async () => {
+            await completeWelcome();
+            navigation.navigate('Register');
+          }} 
+          style={styles.secondaryBtn}
+        >
           <Text style={styles.secondaryBtnText}>
             New here? <Text style={{ fontWeight: '700' }}>Create Account</Text>
           </Text>

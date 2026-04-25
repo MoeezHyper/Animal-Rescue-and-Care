@@ -20,6 +20,14 @@ export default function ProfileScreen() {
     user?.name ||
     "User";
 
+  const rawRole = user?.user_metadata?.role || "user";
+  const displayRole = {
+    user: "Pet Owner",
+    vet: "Veterinarian",
+    ngo: "NGO Worker",
+    admin: "Admin",
+  }[rawRole] || "Pet Owner";
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
@@ -40,18 +48,16 @@ export default function ProfileScreen() {
 
         <Text style={[styles.label, { color: theme.textSecondary }]}>Role</Text>
         <Text style={[styles.value, { color: theme.text }]}>
-          {user?.role || "user"}
+          {displayRole}
         </Text>
       </Card>
 
       <TouchableOpacity
         onPress={logout}
-        style={[styles.logoutBtn, { backgroundColor: theme.primaryLight }]}
-        activeOpacity={0.8}
+        style={styles.logoutBtn}
+        activeOpacity={0.85}
       >
-        <Text style={[styles.logoutText, { color: theme.primary }]}>
-          Logout
-        </Text>
+        <Text style={styles.logoutText}>Sign Out</Text>
       </TouchableOpacity>
     </ScrollView>
   );
@@ -64,9 +70,18 @@ const styles = StyleSheet.create({
   label: { fontSize: 12, marginBottom: 4 },
   value: { fontSize: 16, fontWeight: "600", marginBottom: 12 },
   logoutBtn: {
-    borderRadius: 12,
-    paddingVertical: 12,
+    backgroundColor: "#fee2e2",
+    justifyContent: "center",
     alignItems: "center",
+    paddingVertical: 12,
+    borderRadius: 12,
+    marginTop: 24,
+    borderWidth: 1,
+    borderColor: "#fca5a5",
   },
-  logoutText: { fontSize: 14, fontWeight: "700" },
+  logoutText: {
+    color: "#dc2626",
+    fontSize: 14,
+    fontWeight: "700",
+  },
 });

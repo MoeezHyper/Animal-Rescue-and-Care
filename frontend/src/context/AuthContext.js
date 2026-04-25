@@ -21,6 +21,7 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [isRecoverySession, setIsRecoverySession] = useState(false);
   const [passwordResetCompleted, setPasswordResetCompleted] = useState(false);
+  const [hasSeenWelcome, setHasSeenWelcome] = useState(false);
 
   useEffect(() => {
     let lastHandledUrl = null;
@@ -123,6 +124,12 @@ export const AuthProvider = ({ children }) => {
     AsyncStorage.getItem(RECOVERY_FLAG_KEY).then((flag) => {
       if (flag === "1") {
         setIsRecoverySession(true);
+      }
+    });
+    
+    AsyncStorage.getItem("hasSeenWelcome").then((flag) => {
+      if (flag === "1") {
+        setHasSeenWelcome(true);
       }
     });
 
@@ -232,6 +239,11 @@ export const AuthProvider = ({ children }) => {
     await supabase.auth.signOut();
   };
 
+  const completeWelcome = async () => {
+    await AsyncStorage.setItem("hasSeenWelcome", "1");
+    setHasSeenWelcome(true);
+  };
+
   const googleLogin = async () => {
     // 1. Create a native redirect URL for your Expo App
     const redirectUrl = createAppRedirectUrl("/auth/callback");
@@ -283,12 +295,14 @@ export const AuthProvider = ({ children }) => {
         loading,
         isRecoverySession,
         passwordResetCompleted,
+        hasSeenWelcome,
         login,
         register,
         googleLogin,
         sendPasswordResetEmail,
         completePasswordReset,
         cancelRecoverySession,
+        completeWelcome,
         logout,
       }}
     >
