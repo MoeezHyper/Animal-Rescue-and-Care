@@ -107,7 +107,7 @@ AI service health check: http://localhost:5001/health
 ```bash
 cd frontend
 npm install
-npx expo run:android # npm start
+npx expo run:android  # npm start
 ```
 
 Then press:

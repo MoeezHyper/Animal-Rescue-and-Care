@@ -126,7 +126,7 @@ export const AuthProvider = ({ children }) => {
         setIsRecoverySession(true);
       }
     });
-    
+
     AsyncStorage.getItem("hasSeenWelcome").then((flag) => {
       if (flag === "1") {
         setHasSeenWelcome(true);
@@ -195,9 +195,36 @@ export const AuthProvider = ({ children }) => {
   };
 
   const register = async (name, email, password, role = "user") => {
+    const normalizedEmail = String(email || "")
+      .trim()
+      .toLowerCase();
+
+    try {
+      const { data: emailCheck } = await axiosClient.get(
+        "/auth/email-available",
+        {
+          params: { email: normalizedEmail },
+        },
+      );
+
+      if (emailCheck?.available === false) {
+        throw new Error(
+          "An account with this email already exists. Please sign in.",
+        );
+      }
+    } catch (checkError) {
+      // If pre-check service is unavailable, continue and rely on Supabase result.
+      const isDuplicateMessage = /already exists/i.test(
+        String(checkError?.message || ""),
+      );
+      if (isDuplicateMessage) {
+        throw checkError;
+      }
+    }
+
     const redirectUrl = createAppRedirectUrl("/auth/callback");
     const { data, error } = await supabase.auth.signUp({
-      email,
+      email: normalizedEmail,
       password,
       options: {
         data: { name, role }, // passed to user_metadata for the SQL trigger
@@ -205,6 +232,17 @@ export const AuthProvider = ({ children }) => {
       },
     });
     if (error) throw error;
+
+    // Supabase may return an obfuscated user for existing emails.
+    if (
+      Array.isArray(data?.user?.identities) &&
+      data.user.identities.length === 0
+    ) {
+      throw new Error(
+        "An account with this email already exists. Please sign in.",
+      );
+    }
+
     return data;
   };
 

@@ -36,8 +36,17 @@ export default function RegisterScreen({ navigation }) {
     if (!form.name.trim()) e.name = "Name is required";
     if (!form.email) e.email = "Email is required";
     else if (!/\S+@\S+\.\S+/.test(form.email)) e.email = "Invalid email";
-    if (!form.password) e.password = "Password is required";
-    else if (form.password.length < 8) e.password = "Minimum 8 characters";
+    
+    const hasUpper = /[A-Z]/.test(form.password);
+    const hasLower = /[a-z]/.test(form.password);
+    const hasSpecial = /[!@#$%^&*(),.?":{}|<>\-_]/.test(form.password);
+
+    if (!form.password) {
+      e.password = "Password is required";
+    } else if (form.password.length < 8 || !hasUpper || !hasLower || !hasSpecial) {
+      e.password = "Min 8 chars, 1 special, mix of upper & lowercase";
+    }
+    
     if (form.password !== form.confirmPassword)
       e.confirmPassword = "Passwords do not match";
     setErrors(e);
@@ -98,7 +107,7 @@ export default function RegisterScreen({ navigation }) {
       />
       <Input
         label="Password"
-        placeholder="Min 8 characters"
+        placeholder="8+ chars, upper, lower, special"
         value={form.password}
         onChangeText={(v) => setForm((f) => ({ ...f, password: v }))}
         secureTextEntry

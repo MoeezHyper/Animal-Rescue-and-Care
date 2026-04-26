@@ -36,8 +36,18 @@ export default function ResetPasswordScreen({ navigation }) {
     if (!password) return Alert.alert("Error", "Please enter a password");
     if (password !== confirm)
       return Alert.alert("Error", "Passwords do not match");
-    if (password.length < 8)
-      return Alert.alert("Error", "Minimum 8 characters");
+
+    const hasUpper = /[A-Z]/.test(password);
+    const hasLower = /[a-z]/.test(password);
+    const hasSpecial = /[!@#$%^&*(),.?":{}|<>\-_]/.test(password);
+
+    if (password.length < 8 || !hasUpper || !hasLower || !hasSpecial) {
+      return Alert.alert(
+        "Error",
+        "Min 8 chars, 1 special, mix of upper & lowercase"
+      );
+    }
+
     setLoading(true);
     try {
       await completePasswordReset(password);
@@ -136,7 +146,7 @@ export default function ResetPasswordScreen({ navigation }) {
       <Text style={[styles.title, { color: theme.text }]}>Reset Password</Text>
       <Input
         label="New Password"
-        placeholder="Min 8 characters"
+        placeholder="8+ chars, upper, lower, special"
         value={password}
         onChangeText={setPassword}
         secureTextEntry

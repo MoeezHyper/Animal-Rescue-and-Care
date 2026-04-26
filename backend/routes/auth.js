@@ -1,8 +1,12 @@
-const express = require('express');
+const express = require("express");
 const router = express.Router();
-const { getMe } = require('../controllers/authController');
-const { verifyToken } = require('../middleware/auth');
+const {
+  getMe,
+  checkEmailAvailability,
+} = require("../controllers/authController");
+const { verifyToken } = require("../middleware/auth");
 
-router.get('/me', verifyToken, getMe);
+router.get("/email-available", checkEmailAvailability);
+router.get("/me", verifyToken, getMe);
 
 module.exports = router;
