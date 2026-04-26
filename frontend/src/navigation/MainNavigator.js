@@ -59,6 +59,68 @@ const AvatarIcon = ({ color }) => (
   </View>
 );
 
+const CalendarIcon = ({ color }) => (
+  <View
+    style={{
+      alignItems: "center",
+      justifyContent: "center",
+      width: 20,
+      height: 20,
+    }}
+  >
+    <View
+      style={{
+        width: 16,
+        height: 15,
+        borderWidth: 2,
+        borderColor: color,
+        borderRadius: 3,
+        marginTop: 2,
+      }}
+    >
+      <View
+        style={{
+          width: "100%",
+          height: 3,
+          backgroundColor: color,
+        }}
+      />
+      <View
+        style={{
+          width: 3,
+          height: 3,
+          backgroundColor: color,
+          marginLeft: 2,
+          marginTop: 2,
+          borderRadius: 0.5,
+        }}
+      />
+    </View>
+    <View
+      style={{
+        position: "absolute",
+        top: 1,
+        left: 5,
+        width: 2,
+        height: 4,
+        backgroundColor: color,
+        borderRadius: 1,
+      }}
+    />
+    <View
+      style={{
+        position: "absolute",
+        top: 1,
+        right: 5,
+        width: 2,
+        height: 4,
+        backgroundColor: color,
+        borderRadius: 1,
+      }}
+    />
+  </View>
+);
+
 // Tab helper using text-presentation symbols for a black-and-white look
 const TabIcon = ({ icon, label, focused, color }) => (
   <View
@@ -66,7 +128,7 @@ const TabIcon = ({ icon, label, focused, color }) => (
       alignItems: "center",
       justifyContent: "center",
       flex: 1,
-      width: "100%",
+      minWidth: 80,
     }}
   >
     <View
@@ -93,14 +155,13 @@ const TabIcon = ({ icon, label, focused, color }) => (
     </View>
     <Text
       numberOfLines={1}
-      adjustsFontSizeToFit
       style={{
         fontSize: 10,
         color,
         fontWeight: focused ? "700" : "500",
         textAlign: "center",
         marginTop: 2,
-        width: "100%",
+        width: 80,
       }}
     >
       {label}
@@ -127,7 +188,7 @@ function HomeStack() {
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
-      
+
       {canUseAI && (
         <>
           <Stack.Screen
@@ -142,14 +203,36 @@ function HomeStack() {
             name="EmotionDetectionDog"
             component={DogEmotionDetectionScreen}
           />
-          <Stack.Screen name="EyeDisease" component={EyeDiseaseSelectionScreen} />
+          <Stack.Screen
+            name="EyeDisease"
+            component={EyeDiseaseSelectionScreen}
+          />
           <Stack.Screen name="EyeDiseaseCat">
-            {(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'cat' } }} />}
+            {(props) => (
+              <EyeDiseaseDetectionScreen
+                {...props}
+                route={{
+                  ...props.route,
+                  params: { ...props.route?.params, petType: "cat" },
+                }}
+              />
+            )}
           </Stack.Screen>
           <Stack.Screen name="EyeDiseaseDog">
-            {(props) => <EyeDiseaseDetectionScreen {...props} route={{ ...props.route, params: { ...props.route?.params, petType: 'dog' } }} />}
+            {(props) => (
+              <EyeDiseaseDetectionScreen
+                {...props}
+                route={{
+                  ...props.route,
+                  params: { ...props.route?.params, petType: "dog" },
+                }}
+              />
+            )}
           </Stack.Screen>
-          <Stack.Screen name="BreedDetection" component={BreedDetectionScreen} />
+          <Stack.Screen
+            name="BreedDetection"
+            component={BreedDetectionScreen}
+          />
         </>
       )}
 
@@ -215,7 +298,12 @@ export default function MainNavigator() {
           component={StreetAnimalReportingScreen}
           options={{
             tabBarIcon: ({ focused, color }) => (
-              <TabIcon icon="▤" label="Report" focused={focused} color={color} />
+              <TabIcon
+                icon="▤"
+                label="Report"
+                focused={focused}
+                color={color}
+              />
             ),
           }}
         />
@@ -239,7 +327,12 @@ export default function MainNavigator() {
           component={DonationScreen}
           options={{
             tabBarIcon: ({ focused, color }) => (
-              <TabIcon icon="✚" label="Donate" focused={focused} color={color} />
+              <TabIcon
+                icon="✚"
+                label="Donate"
+                focused={focused}
+                color={color}
+              />
             ),
           }}
         />
@@ -251,7 +344,12 @@ export default function MainNavigator() {
           component={VetAppointmentsScreen}
           options={{
             tabBarIcon: ({ focused, color }) => (
-              <TabIcon icon="🩺" label="Schedule" focused={focused} color={color} />
+              <TabIcon
+                icon={<CalendarIcon color={color} />}
+                label="Schedule"
+                focused={focused}
+                color={color}
+              />
             ),
           }}
         />
