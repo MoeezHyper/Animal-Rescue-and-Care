@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS ai_predictions (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   pet_id UUID REFERENCES pets(id) ON DELETE CASCADE,
   user_id UUID REFERENCES users(id),
-  prediction_type VARCHAR(50) NOT NULL CHECK (prediction_type IN ('emotion', 'eye_disease', 'breed')),
+  prediction_type VARCHAR(50) NOT NULL CHECK (prediction_type IN ('emotion', 'emotion_cat', 'emotion_dog', 'eye_disease', 'eye_disease_cat', 'eye_disease_dog', 'breed', 'breed_cat', 'breed_dog')),
   input_url TEXT,
   result JSONB,
   confidence DECIMAL(5,2),

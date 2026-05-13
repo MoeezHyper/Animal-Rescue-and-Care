@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -6,7 +6,12 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
+  TextInput,
+  Alert,
+  ActivityIndicator,
+  Modal,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../context/ThemeContext";
 import { petApi, aiApi } from "../api/index";
 import { Card } from "../components/Card";
@@ -17,19 +22,29 @@ export default function PetHealthDashboardScreen({ navigation }) {
   const [pets, setPets] = useState([]);
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newPetName, setNewPetName] = useState("");
+  const [newPetSpecies, setNewPetSpecies] = useState("Cat");
+  const [addingPet, setAddingPet] = useState(false);
+  const [menuPetId, setMenuPetId] = useState(null);
+  const [editingPet, setEditingPet] = useState(null);
+  const [editName, setEditName] = useState("");
 
-  useEffect(() => {
-    load();
-  }, []);
+  // Reload data every time this screen comes into focus (e.g. after AI scan).
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [])
+  );
 
   const load = async () => {
     try {
-      const [petsRes, histRes] = await Promise.all([
+      const [petsRes, histRes] = await Promise.allSettled([
         petApi.getAll(),
         aiApi.getHistory({}),
       ]);
-      setPets(petsRes.data.pets || []);
-      setHistory(histRes.data.predictions || []);
+      if (petsRes.status === "fulfilled") setPets(petsRes.value.data.pets || []);
+      if (histRes.status === "fulfilled") setHistory(histRes.value.data.predictions || []);
     } catch (e) {}
   };
 
@@ -39,43 +54,78 @@ export default function PetHealthDashboardScreen({ navigation }) {
     setRefreshing(false);
   };
 
-  const AI_MODULES = [
-    {
-      emoji: "😺",
-      label: "Emotion Detection",
-      screen: "EmotionDetection",
-      desc: "Analyze pet sounds",
-      color: "#dbeafe",
-    },
-    {
-      emoji: "👁️",
-      label: "Eye Disease Scan",
-      screen: "EyeDisease",
-      desc: "Detect eye conditions",
-      color: "#ede9fe",
-    },
-    {
-      emoji: "🐶",
-      label: "Breed Identification",
-      screen: "BreedDetection",
-      desc: "Identify your pet's breed",
-      color: "#fef3c7",
-    },
-  ];
+  const handleAddPet = async () => {
+    const trimmed = newPetName.trim();
+    if (!trimmed) {
+      return Alert.alert("Name Required", "Please enter a name for your pet.");
+    }
+    setAddingPet(true);
+    try {
+      await petApi.create({ name: trimmed, species: newPetSpecies });
+      setNewPetName("");
+      setNewPetSpecies("Cat");
+      setShowAddForm(false);
+      await load();
+    } catch (err) {
+      Alert.alert("Error", err?.message || "Failed to add pet.");
+    } finally {
+      setAddingPet(false);
+    }
+  };
 
-  const getTypeIcon = (type) =>
-    ({
-      emotion: "😺",
-      emotion_cat: "🐱",
-      emotion_dog: "🐶",
-      eye_disease: "👁️",
-      breed: "🐶",
-    })[type] || "🤖";
+  const handleDeletePet = (pet) => {
+    setMenuPetId(null);
+    Alert.alert(
+      "Remove Pet",
+      `Are you sure you want to remove "${pet.name}"? All AI predictions linked to this pet will also be deleted.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await petApi.delete(pet.id);
+              await load();
+            } catch (err) {
+              Alert.alert("Error", err?.message || "Failed to delete pet.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleEditPet = (pet) => {
+    setMenuPetId(null);
+    setEditingPet(pet);
+    setEditName(pet.name);
+  };
+
+  const handleRenamePet = async () => {
+    const trimmed = editName.trim();
+    if (!trimmed) {
+      return Alert.alert("Name Required", "Please enter a name for your pet.");
+    }
+    try {
+      await petApi.update(editingPet.id, { name: trimmed });
+      setEditingPet(null);
+      setEditName("");
+      await load();
+    } catch (err) {
+      Alert.alert("Error", err?.message || "Failed to rename pet.");
+    }
+  };
+
+  const showPetMenu = (pet) => {
+    setMenuPetId(menuPetId === pet.id ? null : pet.id);
+  };
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
       contentContainerStyle={styles.container}
+      onScrollBeginDrag={() => setMenuPetId(null)}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -84,6 +134,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
         />
       }
     >
+      {/* Header */}
       <TouchableOpacity onPress={() => navigation.goBack()}>
         <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
       </TouchableOpacity>
@@ -91,10 +142,10 @@ export default function PetHealthDashboardScreen({ navigation }) {
         🐾 Pet Health Dashboard
       </Text>
       <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-        Your centralized hub for AI-powered pet health monitoring
+        Manage your pets and track AI-powered health analysis
       </Text>
 
-      {/* Summary Stats */}
+      {/* Summary Stats — 2 cards only */}
       <View style={styles.statsRow}>
         <Card style={styles.statCard}>
           <Text style={styles.emoji}>🐾</Text>
@@ -114,115 +165,263 @@ export default function PetHealthDashboardScreen({ navigation }) {
             AI Scans
           </Text>
         </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.emoji}>✅</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {history.filter((h) => h.confidence >= 80).length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            High Conf.
-          </Text>
-        </Card>
       </View>
 
-      {/* My Pets */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>My Pets</Text>
-      {pets.length === 0 ? (
-        <Card style={styles.emptyCard}>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            No pets yet. Add pets from the main dashboard.
-          </Text>
-        </Card>
-      ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {pets.map((pet) => (
-            <Card key={pet.id} style={styles.petCard}>
-              <Text style={styles.petEmoji}>
-                {pet.species === "Cat" ? "🐱" : "🐶"}
-              </Text>
-              <Text style={[styles.petName, { color: theme.text }]}>
-                {pet.name}
-              </Text>
-              <Text style={[styles.petBreed, { color: theme.textSecondary }]}>
-                {pet.breed}
-              </Text>
-              <Text style={[styles.petAge, { color: theme.textSecondary }]}>
-                {pet.age_years}yr · {pet.weight_kg}kg
-              </Text>
-            </Card>
-          ))}
-        </ScrollView>
-      )}
-
-      {/* AI Modules */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-        AI Health Modules
-      </Text>
-      {AI_MODULES.map((mod, i) => (
+      {/* My Pets Section */}
+      <View style={styles.sectionRow}>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>
+          My Pets
+        </Text>
         <TouchableOpacity
-          key={i}
-          onPress={() => navigation.navigate(mod.screen)}
-          activeOpacity={0.8}
+          onPress={() => setShowAddForm(!showAddForm)}
+          style={[
+            styles.addBtn,
+            { backgroundColor: showAddForm ? theme.error : theme.primary },
+          ]}
         >
-          <Card style={[styles.moduleCard, { backgroundColor: mod.color }]}>
-            <Text style={styles.moduleEmoji}>{mod.emoji}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.moduleName, { color: "#0f172a" }]}>
-                {mod.label}
-              </Text>
-              <Text style={[styles.moduleDesc, { color: "#334155" }]}>
-                {mod.desc}
-              </Text>
-            </View>
-            <Text style={{ color: "#64748b", fontSize: 18 }}>→</Text>
-          </Card>
-        </TouchableOpacity>
-      ))}
-
-      {/* AI History */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-        Recent AI Predictions
-      </Text>
-      {history.length === 0 ? (
-        <Card style={styles.emptyCard}>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            No AI predictions yet. Try an AI module above!
+          <Text style={styles.addBtnText}>
+            {showAddForm ? "✕" : "+ Add Pet"}
           </Text>
-        </Card>
-      ) : (
-        history.slice(0, 5).map((h, i) => (
-          <Card key={i} style={styles.histCard}>
-            <Text style={styles.histEmoji}>
-              {getTypeIcon(h.prediction_type)}
-            </Text>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.histType, { color: theme.text }]}>
-                {h.prediction_type.replace("_", " ").toUpperCase()}
-              </Text>
-              <Text style={[styles.histResult, { color: theme.textSecondary }]}>
-                {h.result?.emotion ||
-                  h.result?.disease ||
-                  h.result?.breed ||
-                  "See result"}
-              </Text>
-            </View>
-            <View
+        </TouchableOpacity>
+      </View>
+
+      {/* Add Pet Form */}
+      {showAddForm && (
+        <Card style={styles.addFormCard}>
+          <Text style={[styles.formLabel, { color: theme.text }]}>
+            Pet Name
+          </Text>
+          <TextInput
+            style={[
+              styles.input,
+              {
+                color: theme.text,
+                borderColor: theme.border,
+                backgroundColor: theme.surface || theme.background,
+              },
+            ]}
+            placeholder="e.g. Buddy, Whiskers..."
+            placeholderTextColor={theme.textSecondary}
+            value={newPetName}
+            onChangeText={setNewPetName}
+            autoFocus
+          />
+
+          <Text
+            style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}
+          >
+            Species
+          </Text>
+          <View style={styles.speciesRow}>
+            <TouchableOpacity
+              onPress={() => setNewPetSpecies("Cat")}
               style={[
-                styles.confBadge,
-                { backgroundColor: h.confidence >= 80 ? "#d1fae5" : "#fef3c7" },
+                styles.speciesBtn,
+                newPetSpecies === "Cat" && [
+                  styles.speciesBtnActive,
+                  { backgroundColor: "#dbeafe", borderColor: "#3b82f6" },
+                ],
+                newPetSpecies !== "Cat" && { borderColor: theme.border },
               ]}
             >
+              <Text style={styles.speciesEmoji}>🐱</Text>
               <Text
                 style={[
-                  styles.confText,
-                  { color: h.confidence >= 80 ? "#065f46" : "#92400e" },
+                  styles.speciesLabel,
+                  {
+                    color:
+                      newPetSpecies === "Cat" ? "#1d4ed8" : theme.textSecondary,
+                    fontWeight: newPetSpecies === "Cat" ? "700" : "500",
+                  },
                 ]}
               >
-                {h.confidence?.toFixed(0)}%
+                Cat
               </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setNewPetSpecies("Dog")}
+              style={[
+                styles.speciesBtn,
+                newPetSpecies === "Dog" && [
+                  styles.speciesBtnActive,
+                  { backgroundColor: "#fef3c7", borderColor: "#f59e0b" },
+                ],
+                newPetSpecies !== "Dog" && { borderColor: theme.border },
+              ]}
+            >
+              <Text style={styles.speciesEmoji}>🐶</Text>
+              <Text
+                style={[
+                  styles.speciesLabel,
+                  {
+                    color:
+                      newPetSpecies === "Dog" ? "#b45309" : theme.textSecondary,
+                    fontWeight: newPetSpecies === "Dog" ? "700" : "500",
+                  },
+                ]}
+              >
+                Dog
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <Button
+            title={addingPet ? "Adding..." : "✓ Add Pet"}
+            onPress={handleAddPet}
+            disabled={addingPet || !newPetName.trim()}
+            loading={addingPet}
+            style={{ marginTop: 16 }}
+          />
+        </Card>
+      )}
+
+      {/* Pet List */}
+      {pets.length === 0 && !showAddForm ? (
+        <Card style={styles.emptyCard}>
+          <Text style={styles.emptyEmoji}>🐾</Text>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            No pets yet
+          </Text>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            Add your first pet to start using AI health tools
+          </Text>
+        </Card>
+      ) : (
+        pets.map((pet) => {
+          const petHistory = history.filter((h) => h.pet_id === pet.id);
+          return (
+            <TouchableOpacity
+              key={pet.id}
+              onPress={() =>
+                navigation.navigate("PetDetail", {
+                  petId: pet.id,
+                  petName: pet.name,
+                  petSpecies: pet.species,
+                })
+              }
+              activeOpacity={0.8}
+            >
+              <Card style={styles.petCard}>
+                <View style={styles.petLeft}>
+                  <Text style={styles.petEmoji}>
+                    {pet.species === "Dog" ? "🐶" : "🐱"}
+                  </Text>
+                  <View style={styles.petInfo}>
+                    <Text style={[styles.petName, { color: theme.text }]}>
+                      {pet.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.petSpecies,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      {pet.species || "Pet"}
+                      {pet.breed ? ` · ${pet.breed}` : ""}
+                    </Text>
+                    {petHistory.length > 0 && (
+                      <Text
+                        style={[
+                          styles.petScans,
+                          { color: theme.primary },
+                        ]}
+                      >
+                        {petHistory.length} AI scan
+                        {petHistory.length !== 1 ? "s" : ""}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+                <View style={styles.petRight}>
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      showPetMenu(pet);
+                    }}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    style={styles.menuBtn}
+                  >
+                    <Text style={[styles.menuDots, { color: theme.textSecondary }]}>⋮</Text>
+                  </TouchableOpacity>
+                </View>
+                {menuPetId === pet.id && (
+                  <>
+                    <TouchableOpacity
+                      style={styles.menuOverlay}
+                      activeOpacity={1}
+                      onPress={() => setMenuPetId(null)}
+                    />
+                    <View style={[styles.menuDropdown, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                      <TouchableOpacity
+                        style={styles.menuItem}
+                        onPress={() => handleEditPet(pet)}
+                      >
+                        <Text style={[styles.menuItemText, { color: theme.text }]}>Edit</Text>
+                      </TouchableOpacity>
+                      <View style={[styles.menuDivider, { backgroundColor: theme.border }]} />
+                      <TouchableOpacity
+                        style={styles.menuItem}
+                        onPress={() => handleDeletePet(pet)}
+                      >
+                        <Text style={[styles.menuItemText, { color: "#ef4444" }]}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                )}
+              </Card>
+            </TouchableOpacity>
+          );
+        })
+      )}
+      {/* Edit Name Modal */}
+      {editingPet && (
+        <Modal transparent animationType="fade" visible={!!editingPet}>
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setEditingPet(null)}
+          >
+            <View
+              style={[styles.modalContent, { backgroundColor: theme.card }]}
+              onStartShouldSetResponder={() => true}
+            >
+              <Text style={[styles.modalTitle, { color: theme.text }]}>
+                ✏️ Rename Pet
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    color: theme.text,
+                    borderColor: theme.border,
+                    backgroundColor: theme.surface || theme.background,
+                  },
+                ]}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="New name"
+                placeholderTextColor={theme.textSecondary}
+                autoFocus
+              />
+              <View style={styles.modalBtnRow}>
+                <Button
+                  title="Cancel"
+                  onPress={() => setEditingPet(null)}
+                  variant="secondary"
+                  size="sm"
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  title="Save"
+                  onPress={handleRenamePet}
+                  disabled={!editName.trim()}
+                  size="sm"
+                  style={{ flex: 1 }}
+                />
+              </View>
             </View>
-          </Card>
-        ))
+          </TouchableOpacity>
+        </Modal>
       )}
     </ScrollView>
   );
@@ -233,43 +432,124 @@ const styles = StyleSheet.create({
   back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
   title: { fontSize: 24, fontWeight: "800", marginBottom: 6 },
   subtitle: { fontSize: 13, lineHeight: 20, marginBottom: 20 },
-  statsRow: { flexDirection: "row", gap: 10, marginBottom: 20 },
+
+  // Stats
+  statsRow: { flexDirection: "row", gap: 10, marginBottom: 24 },
   statCard: { flex: 1, alignItems: "center", paddingVertical: 16 },
   emoji: { fontSize: 22, marginBottom: 4 },
   statNum: { fontSize: 20, fontWeight: "800" },
   statLabel: { fontSize: 11, marginTop: 2 },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
+
+  // Section header
+  sectionRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 12,
-    marginTop: 8,
   },
-  petCard: { width: 130, marginRight: 10, alignItems: "center" },
-  petEmoji: { fontSize: 40, marginBottom: 6 },
-  petName: { fontSize: 15, fontWeight: "700" },
-  petBreed: { fontSize: 11, marginTop: 2 },
-  petAge: { fontSize: 11, marginTop: 2 },
-  moduleCard: {
+  sectionTitle: { fontSize: 17, fontWeight: "700" },
+  addBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  addBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+
+  // Add form
+  addFormCard: { marginBottom: 12 },
+  formLabel: { fontSize: 13, fontWeight: "600", marginBottom: 6 },
+  input: {
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+  speciesRow: { flexDirection: "row", gap: 10 },
+  speciesBtn: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
-    marginBottom: 10,
-    borderWidth: 0,
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 2,
+    gap: 6,
   },
-  moduleEmoji: { fontSize: 32 },
-  moduleName: { fontSize: 15, fontWeight: "700" },
-  moduleDesc: { fontSize: 12, marginTop: 2 },
-  emptyCard: { alignItems: "center", padding: 20 },
+  speciesBtnActive: {},
+  speciesEmoji: { fontSize: 20 },
+  speciesLabel: { fontSize: 14 },
+
+  // Empty state
+  emptyCard: { alignItems: "center", padding: 30 },
+  emptyEmoji: { fontSize: 48, marginBottom: 8 },
+  emptyTitle: { fontSize: 16, fontWeight: "700", marginBottom: 4 },
   emptyText: { fontSize: 13, textAlign: "center" },
-  histCard: {
+
+  // Pet cards
+  petCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    marginBottom: 8,
+    justifyContent: "space-between",
+    marginBottom: 4,
   },
-  histEmoji: { fontSize: 26 },
-  histType: { fontSize: 13, fontWeight: "700" },
-  histResult: { fontSize: 12, marginTop: 2 },
-  confBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-  confText: { fontSize: 12, fontWeight: "700" },
+  petLeft: { flexDirection: "row", alignItems: "center", flex: 1, gap: 12 },
+  petEmoji: { fontSize: 36 },
+  petInfo: { flex: 1 },
+  petName: { fontSize: 16, fontWeight: "700" },
+  petSpecies: { fontSize: 12, marginTop: 2 },
+  petScans: { fontSize: 11, fontWeight: "600", marginTop: 2 },
+  petRight: { alignItems: "center" },
+  menuBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuDots: { fontSize: 22, fontWeight: "900", lineHeight: 24 },
+  menuDropdown: {
+    position: "absolute",
+    right: 16,
+    top: 50,
+    borderRadius: 12,
+    borderWidth: 1,
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    zIndex: 200,
+    minWidth: 80,
+  },
+  menuOverlay: {
+    position: "absolute",
+    top: -1000,
+    bottom: -1000,
+    left: -1000,
+    right: -1000,
+    zIndex: 199,
+  },
+  menuItem: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  menuItemText: { fontSize: 14, fontWeight: "600" },
+  menuDivider: { height: 1 },
+
+  // Edit modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 30,
+  },
+  modalContent: {
+    width: "100%",
+    borderRadius: 20,
+    padding: 24,
+  },
+  modalTitle: { fontSize: 18, fontWeight: "800", marginBottom: 16 },
+  modalBtnRow: { flexDirection: "row", gap: 10, marginTop: 16 },
 });

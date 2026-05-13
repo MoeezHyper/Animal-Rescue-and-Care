@@ -9,8 +9,9 @@ import {
 import { useTheme } from "../../context/ThemeContext";
 import { Card } from "../../components/Card";
 
-export default function EyeDiseaseSelectionScreen({ navigation }) {
+export default function EyeDiseaseSelectionScreen({ navigation, route }) {
   const { theme } = useTheme();
+  const passParams = route?.params || {};
 
   const PET_OPTIONS = [
     {
@@ -56,7 +57,7 @@ export default function EyeDiseaseSelectionScreen({ navigation }) {
       {PET_OPTIONS.map((pet) => (
         <TouchableOpacity
           key={pet.key}
-          onPress={() => navigation.navigate(pet.route)}
+          onPress={() => navigation.navigate(pet.route, passParams)}
           activeOpacity={0.85}
         >
           <Card style={[styles.petCard, { backgroundColor: pet.color }]}>

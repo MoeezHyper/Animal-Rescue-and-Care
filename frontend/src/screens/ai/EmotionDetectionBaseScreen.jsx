@@ -40,8 +40,9 @@ const PET_CONFIG = {
   },
 };
 
-export default function EmotionDetectionBaseScreen({ navigation, petType }) {
+export default function EmotionDetectionBaseScreen({ navigation, route, petType }) {
   const { theme } = useTheme();
+  const petId = route?.params?.petId || null;
   const [recording, setRecording] = useState(null);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -202,6 +203,7 @@ export default function EmotionDetectionBaseScreen({ navigation, petType }) {
           type: mimeType || getAudioMimeType(name),
           name,
         });
+        if (petId) fd.append("pet_id", petId);
         return fd;
       };
 

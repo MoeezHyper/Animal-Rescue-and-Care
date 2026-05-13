@@ -18,6 +18,7 @@ import { Button } from "../../components/Button";
 export default function BreedDetectionScreen({ navigation, route }) {
   const { theme } = useTheme();
   const petType = route?.params?.petType || "cat";
+  const petId = route?.params?.petId || null;
   const petLabel = petType === "dog" ? "Dog" : "Cat";
   const petEmoji = petType === "dog" ? "🐶" : "🐱";
   const [imageUri, setImageUri] = useState(null);
@@ -59,6 +60,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
         type: "image/jpeg",
         name: "pet.jpg",
       });
+      if (petId) formData.append("pet_id", petId);
 
       const apiFn =
         petType === "cat" ? aiApi.detectCatBreed : aiApi.detectDogBreed;
