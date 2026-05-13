@@ -373,7 +373,7 @@ const detectEyeDisease = async (req, res) => {
 };
 
 // ─── Breed Detection ──────────────────────────────────────────────────────────
-const detectBreed = async (req, res) => {
+const detectBreedByType = async (req, res, species) => {
   try {
     if (!req.file)
       return res
@@ -388,31 +388,55 @@ const detectBreed = async (req, res) => {
     );
     const input_url = uploadResult.secure_url;
 
+    const endpoint = species ? `/predict/breed/${species}` : "/predict/breed";
+
     let result;
     try {
       result = await callFlaskAI(
-        "/predict/breed",
+        endpoint,
         req.file.buffer,
         req.file.mimetype,
         req.file.originalname,
       );
-    } catch {
-      result = {
-        breed: "Labrador Retriever",
-        confidence: 0.91,
-        top_breeds: [
-          { breed: "Labrador Retriever", confidence: 0.91 },
-          { breed: "Golden Retriever", confidence: 0.06 },
-          { breed: "Flat-Coated Retriever", confidence: 0.02 },
-        ],
-        is_mixed: false,
-      };
+    } catch (flaskErr) {
+      const flaskData = flaskErr?.response?.data;
+
+      // Species mismatch — forward 422 as-is.
+      if (flaskData?.error === "species_mismatch") {
+        return res.status(422).json({
+          success: false,
+          ...flaskData,
+        });
+      }
+
+      // Low confidence or no detection — forward 400 as-is.
+      if (
+        flaskData?.error === "low_confidence" ||
+        flaskData?.error === "no_detection"
+      ) {
+        return res.status(400).json({
+          success: false,
+          ...flaskData,
+        });
+      }
+
+      // Other Flask errors.
+      const serviceError = extractFlaskError(flaskErr);
+      return res.status(serviceError.status).json({
+        success: false,
+        message: serviceError.message,
+        details: serviceError.details,
+      });
     }
+
+    const predType = species
+      ? `breed_${species}`
+      : "breed";
 
     const saveResult = await savePrediction({
       pet_id,
       user_id: req.user.id,
-      prediction_type: "breed",
+      prediction_type: predType,
       input_url,
       result,
       confidence: result.confidence * 100,
@@ -431,6 +455,18 @@ const detectBreed = async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
+};
+
+const detectBreed = async (req, res) => {
+  return detectBreedByType(req, res, null);
+};
+
+const detectCatBreed = async (req, res) => {
+  return detectBreedByType(req, res, "cat");
+};
+
+const detectDogBreed = async (req, res) => {
+  return detectBreedByType(req, res, "dog");
 };
 
 // ─── Get AI History ───────────────────────────────────────────────────────────
@@ -460,5 +496,7 @@ module.exports = {
   detectDogEyeDisease,
   detectEyeDisease,
   detectBreed,
+  detectCatBreed,
+  detectDogBreed,
   getAIPredictions,
 };

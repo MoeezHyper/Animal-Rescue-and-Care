@@ -35,6 +35,19 @@ DOG_EYE_DISEASE_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', '
 DOG_EYE_DISEASE_CLASSES = ['cataract', 'cherry eye', 'conjunctivitis', 'glaucoma', 'iris atrophy']
 CAT_DOG_DETECTION_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_dog_detection.pt')
 CAT_DOG_DETECTION_CLASSES = ['cat', 'dog']
+PET_BREED_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'pet_breed.pt')
+PET_BREED_CLASSES = [
+    'cat_bengal', 'cat_burmese', 'cat_dragon_li', 'cat_khao_manee', 'cat_persian',
+    'cat_russian_blue', 'cat_scottish_fold', 'cat_siamese', 'cat_singapura',
+    'dog_beagle', 'dog_chihuahua', 'dog_german_shepherd', 'dog_labrador_retriever',
+    'dog_phu_quoc_ridgeback', 'dog_pomeranian', 'dog_pug', 'dog_rottweiler',
+    'dog_sheltie', 'dog_shiba', 'dog_shih_tzu', 'dog_thai_bangkaew',
+    'korat-cat', 'siberian-husky',
+]
+# Split breed classes into cat/dog groups for species-filtered responses.
+CAT_BREED_CLASSES = [c for c in PET_BREED_CLASSES if c.startswith('cat_') or c.endswith('-cat')]
+DOG_BREED_CLASSES = [c for c in PET_BREED_CLASSES if c.startswith('dog_') or c.endswith('-husky')]
+BREED_CONFIDENCE_THRESHOLD = 0.50
 YAMNET_HANDLE = 'https://tfhub.dev/google/yamnet/1'
 TARGET_SAMPLE_RATE = 16000
 TARGET_DURATION_SECONDS = 3
@@ -105,12 +118,13 @@ audio_classifier_model = None   # audio_classifier.keras - loaded once at startu
 cat_eye_disease_model = None    # YOLOv8 cat eye disease model
 dog_eye_disease_model = None    # YOLOv8 dog eye disease model
 cat_dog_detection_model = None  # YOLOv8 cat/dog species detection model
+pet_breed_model = None          # YOLOv8 pet breed classification model
 model_load_error = None
 model_inference_lock = Lock()
 
 
 def load_models():
-    global cat_rf_model, dog_rf_model, yamnet_model, audio_classifier_model, cat_eye_disease_model, dog_eye_disease_model, cat_dog_detection_model, model_load_error
+    global cat_rf_model, dog_rf_model, yamnet_model, audio_classifier_model, cat_eye_disease_model, dog_eye_disease_model, cat_dog_detection_model, pet_breed_model, model_load_error
     try:
         yamnet_model = hub.load(YAMNET_HANDLE)
         cat_rf_model = joblib.load(CAT_MODEL_PATH)
@@ -187,6 +201,16 @@ def load_models():
                 print(f'Warning: cat_dog_detection.pt not found at {CAT_DOG_DETECTION_MODEL_PATH}.')
         except Exception as det_exc:
             print(f'Warning: cat_dog_detection.pt failed to load ({det_exc}).')
+
+        # Load YOLOv8 pet breed classification model.
+        try:
+            if os.path.exists(PET_BREED_MODEL_PATH):
+                pet_breed_model = YOLO(PET_BREED_MODEL_PATH)
+                print('Pet breed YOLOv8 model loaded successfully.')
+            else:
+                print(f'Warning: pet_breed.pt not found at {PET_BREED_MODEL_PATH}.')
+        except Exception as breed_exc:
+            print(f'Warning: pet_breed.pt failed to load ({breed_exc}).')
     except Exception as exc:
         model_load_error = str(exc)
         print(f'Failed to load AI assets: {model_load_error}')
@@ -862,49 +886,225 @@ def predict_eye_disease():
 
 
 # ─── Breed Detection ──────────────────────────────────────────────────────────
-@app.route('/predict/breed', methods=['POST'])
-def predict_breed():
+
+def _format_breed_name(raw_class_name):
+    """Convert raw YOLO class name (e.g. 'dog_german_shepherd') to display name ('German Shepherd')."""
+    name = raw_class_name
+    # Strip species prefix (cat_, dog_) or suffix (-cat, -husky).
+    for prefix in ('cat_', 'dog_'):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    # Handle suffix-style classes like 'korat-cat', 'siberian-husky'.
+    if name.endswith('-cat'):
+        name = name[:-4]
+    elif name.endswith('-husky'):
+        # Keep 'husky' as part of the breed name.
+        pass
+    # Replace underscores/hyphens with spaces and title-case.
+    return name.replace('_', ' ').replace('-', ' ').title()
+
+
+def _detect_breed_species(raw_class_name):
+    """Determine whether a YOLO breed class belongs to 'cat' or 'dog'."""
+    if raw_class_name in CAT_BREED_CLASSES:
+        return 'cat'
+    if raw_class_name in DOG_BREED_CLASSES:
+        return 'dog'
+    # Fallback heuristic based on name contents.
+    lower = raw_class_name.lower()
+    if 'cat' in lower:
+        return 'cat'
+    if 'dog' in lower or 'husky' in lower:
+        return 'dog'
+    return 'unknown'
+
+
+def _run_breed_inference(image_path, species_filter=None):
+    """Run pet_breed.pt YOLOv8 inference and return structured results.
+
+    Args:
+        image_path: Path to the uploaded image.
+        species_filter: 'cat' or 'dog' to restrict results, or None for all.
+
+    Returns a dict ready for JSON response, or raises ValueError on failure.
     """
-    Receives pet image, returns breed classification.
-    
-    Real implementation:
-    1. Load MobileNetV2 / EfficientNet fine-tuned on Stanford Dogs dataset
-    2. Preprocess image (resize, normalize)
-    3. Run inference, return top-5 breeds
-    """
+    if pet_breed_model is None:
+        raise RuntimeError('Pet breed model is not loaded. Check server logs.')
+
+    results = pet_breed_model(image_path, verbose=False)
+
+    # Use the model's own class name mapping if available, fallback to PET_BREED_CLASSES.
+    model_names = pet_breed_model.names if hasattr(pet_breed_model, 'names') and pet_breed_model.names else None
+
+    all_detections = {}  # raw_class_name -> max confidence
+    for r in results:
+        boxes = r.boxes
+        if boxes is None or len(boxes) == 0:
+            continue
+        for i in range(len(boxes)):
+            cls_id = int(boxes.cls[i].item())
+            conf = float(boxes.conf[i].item())
+            if model_names:
+                cls_name = model_names.get(cls_id, PET_BREED_CLASSES[cls_id] if cls_id < len(PET_BREED_CLASSES) else f'class_{cls_id}')
+            else:
+                cls_name = PET_BREED_CLASSES[cls_id] if cls_id < len(PET_BREED_CLASSES) else f'class_{cls_id}'
+
+            if cls_name not in all_detections or conf > all_detections[cls_name]:
+                all_detections[cls_name] = conf
+
+    # Apply species filter — only keep breeds matching the requested species.
+    if species_filter:
+        allowed = CAT_BREED_CLASSES if species_filter == 'cat' else DOG_BREED_CLASSES
+        filtered = {k: v for k, v in all_detections.items() if k in allowed}
+        # If we found detections but NONE match the requested species, it's a mismatch.
+        if all_detections and not filtered:
+            # Find what species was actually detected.
+            best_raw = max(all_detections, key=all_detections.get)
+            actual_species = _detect_breed_species(best_raw)
+            return {
+                'error': 'species_mismatch',
+                'message': f'This image appears to be a {actual_species}. Please upload a {species_filter} photo in the {species_filter} section.',
+                'detected_species': actual_species,
+                'expected_species': species_filter,
+            }
+        all_detections = filtered
+
+    if not all_detections:
+        return {
+            'error': 'no_detection',
+            'message': 'Could not detect any pet breed in this image. Please upload a clear photo of your pet.',
+        }
+
+    # Sort by confidence descending.
+    sorted_breeds = sorted(all_detections.items(), key=lambda x: x[1], reverse=True)
+
+    best_raw, best_conf = sorted_breeds[0]
+
+    # Confidence threshold check — 50%.
+    if best_conf < BREED_CONFIDENCE_THRESHOLD:
+        return {
+            'error': 'low_confidence',
+            'message': f'Breed detection confidence is too low ({best_conf * 100:.1f}%). Please upload a clearer photo of your pet.',
+            'confidence': round(best_conf, 4),
+        }
+
+    best_species = _detect_breed_species(best_raw)
+    best_display = _format_breed_name(best_raw)
+
+    # Build top breeds list (up to 5).
+    top_breeds = []
+    for raw_name, conf in sorted_breeds[:5]:
+        top_breeds.append({
+            'breed': _format_breed_name(raw_name),
+            'confidence': round(conf, 4),
+            'species': _detect_breed_species(raw_name).capitalize(),
+        })
+
+    print(f'[BreedDetection] species_filter={species_filter} detected={best_display} ({best_species}) confidence={best_conf:.3f}')
+
+    return {
+        'breed': best_display,
+        'confidence': round(best_conf, 4),
+        'species': best_species.capitalize(),
+        'top_breeds': top_breeds,
+    }
+
+
+@app.route('/predict/breed/cat', methods=['POST'])
+def predict_cat_breed():
+    """Cat breed detection — only returns cat breed results."""
     if 'file' not in request.files:
         return jsonify({'error': 'No image provided'}), 400
 
-    DOG_BREEDS = [
-        'Labrador Retriever', 'Golden Retriever', 'German Shepherd', 'French Bulldog',
-        'Poodle', 'Beagle', 'Rottweiler', 'Dachshund', 'Yorkshire Terrier', 'Boxer',
-        'Siberian Husky', 'Shih Tzu', 'Doberman', 'Chihuahua', 'Border Collie',
-    ]
-    CAT_BREEDS = [
-        'Persian', 'Siamese', 'Maine Coon', 'Bengal', 'British Shorthair',
-        'Ragdoll', 'Scottish Fold', 'Sphynx', 'Abyssinian', 'Norwegian Forest Cat',
-    ]
+    if pet_breed_model is None:
+        return jsonify({'error': 'Pet breed model is not loaded. Check server logs.'}), 500
 
-    all_breeds = DOG_BREEDS + CAT_BREEDS
-    top_breed = random.choice(all_breeds)
-    top_conf = round(random.uniform(0.75, 0.97), 3)
-    
-    remaining = 1.0 - top_conf
-    other_breeds = random.sample([b for b in all_breeds if b != top_breed], 4)
-    ws = sorted([random.random() for _ in other_breeds], reverse=True)
-    ws_sum = sum(ws)
-    top_breeds = [{'breed': top_breed, 'confidence': top_conf}] + [
-        {'breed': b, 'confidence': round(remaining * ws[i] / ws_sum, 3)}
-        for i, b in enumerate(other_breeds)
-    ]
+    file = request.files['file']
+    temp_path = None
+    try:
+        suffix = os.path.splitext(file.filename or '')[-1] or '.jpg'
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            tmp.write(file.read())
 
-    return jsonify({
-        'breed': top_breed,
-        'confidence': top_conf,
-        'top_breeds': top_breeds,
-        'is_mixed': random.random() < 0.15,
-        'species': 'Cat' if top_breed in CAT_BREEDS else 'Dog',
-    })
+        result = _run_breed_inference(temp_path, species_filter='cat')
+
+        # Check for error responses from the inference helper.
+        if 'error' in result:
+            status = 422 if result['error'] == 'species_mismatch' else 400
+            return jsonify(result), status
+
+        return jsonify(result)
+    except Exception as exc:
+        print(f'[CatBreed] Inference error: {exc}')
+        return jsonify({'error': 'Breed inference failed', 'details': str(exc)}), 500
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+@app.route('/predict/breed/dog', methods=['POST'])
+def predict_dog_breed():
+    """Dog breed detection — only returns dog breed results."""
+    if 'file' not in request.files:
+        return jsonify({'error': 'No image provided'}), 400
+
+    if pet_breed_model is None:
+        return jsonify({'error': 'Pet breed model is not loaded. Check server logs.'}), 500
+
+    file = request.files['file']
+    temp_path = None
+    try:
+        suffix = os.path.splitext(file.filename or '')[-1] or '.jpg'
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            tmp.write(file.read())
+
+        result = _run_breed_inference(temp_path, species_filter='dog')
+
+        if 'error' in result:
+            status = 422 if result['error'] == 'species_mismatch' else 400
+            return jsonify(result), status
+
+        return jsonify(result)
+    except Exception as exc:
+        print(f'[DogBreed] Inference error: {exc}')
+        return jsonify({'error': 'Breed inference failed', 'details': str(exc)}), 500
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+@app.route('/predict/breed', methods=['POST'])
+def predict_breed():
+    """Generic breed detection — returns best breed across all species."""
+    if 'file' not in request.files:
+        return jsonify({'error': 'No image provided'}), 400
+
+    if pet_breed_model is None:
+        return jsonify({'error': 'Pet breed model is not loaded. Check server logs.'}), 500
+
+    file = request.files['file']
+    temp_path = None
+    try:
+        suffix = os.path.splitext(file.filename or '')[-1] or '.jpg'
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            tmp.write(file.read())
+
+        result = _run_breed_inference(temp_path, species_filter=None)
+
+        if 'error' in result:
+            return jsonify(result), 400
+
+        return jsonify(result)
+    except Exception as exc:
+        print(f'[Breed] Inference error: {exc}')
+        return jsonify({'error': 'Breed inference failed', 'details': str(exc)}), 500
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
 
 
 # ─── OCR Medical Records ──────────────────────────────────────────────────────

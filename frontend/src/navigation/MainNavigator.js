@@ -16,6 +16,7 @@ import CatEmotionDetectionScreen from "../screens/ai/CatEmotionDetectionScreen";
 import DogEmotionDetectionScreen from "../screens/ai/DogEmotionDetectionScreen";
 import EyeDiseaseSelectionScreen from "../screens/ai/EyeDiseaseSelectionScreen";
 import EyeDiseaseDetectionScreen from "../screens/ai/EyeDiseaseDetectionScreen";
+import BreedSelectionScreen from "../screens/ai/BreedSelectionScreen";
 import BreedDetectionScreen from "../screens/ai/BreedDetectionScreen";
 import NutritionTrackingScreen from "../screens/NutritionTrackingScreen";
 import OCRMedicalRecordsScreen from "../screens/OCRMedicalRecordsScreen";
@@ -231,8 +232,30 @@ function HomeStack() {
           </Stack.Screen>
           <Stack.Screen
             name="BreedDetection"
-            component={BreedDetectionScreen}
+            component={BreedSelectionScreen}
           />
+          <Stack.Screen name="BreedDetectionCat">
+            {(props) => (
+              <BreedDetectionScreen
+                {...props}
+                route={{
+                  ...props.route,
+                  params: { ...props.route?.params, petType: "cat" },
+                }}
+              />
+            )}
+          </Stack.Screen>
+          <Stack.Screen name="BreedDetectionDog">
+            {(props) => (
+              <BreedDetectionScreen
+                {...props}
+                route={{
+                  ...props.route,
+                  params: { ...props.route?.params, petType: "dog" },
+                }}
+              />
+            )}
+          </Stack.Screen>
         </>
       )}
 

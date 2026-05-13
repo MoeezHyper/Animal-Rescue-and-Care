@@ -8,6 +8,8 @@ const {
   detectDogEyeDisease,
   detectEyeDisease,
   detectBreed,
+  detectCatBreed,
+  detectDogBreed,
   getAIPredictions,
 } = require("../controllers/aiController");
 const { verifyToken } = require("../middleware/auth");
@@ -21,6 +23,8 @@ router.post("/emotion/dog", upload.single("audio"), detectDogEmotion);
 router.post("/eye-disease/cat", upload.single("image"), detectCatEyeDisease);
 router.post("/eye-disease/dog", upload.single("image"), detectDogEyeDisease);
 router.post("/eye-disease", upload.single("image"), detectEyeDisease);
+router.post("/breed/cat", upload.single("image"), detectCatBreed);
+router.post("/breed/dog", upload.single("image"), detectDogBreed);
 router.post("/breed", upload.single("image"), detectBreed);
 
 module.exports = router;
