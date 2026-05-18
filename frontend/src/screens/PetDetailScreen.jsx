@@ -99,6 +99,35 @@ export default function PetDetailScreen({ navigation, route }) {
     return r.emotion || r.disease || r.breed || "See result";
   };
 
+  // Compute health status from latest AI predictions
+  const getHealthStatus = () => {
+    // Check last eye disease scan
+    const lastEyeScan = history.find((h) =>
+      h.prediction_type?.startsWith("eye_disease")
+    );
+    if (lastEyeScan?.result?.disease) {
+      const disease = lastEyeScan.result.disease.toLowerCase();
+      if (disease !== "healthy") {
+        return { label: "Critical", color: "#fecaca", textColor: "#991b1b", emoji: "🔴" };
+      }
+    }
+
+    // Check last emotion scan
+    const lastEmotionScan = history.find((h) =>
+      h.prediction_type?.startsWith("emotion")
+    );
+    if (lastEmotionScan?.result?.emotion) {
+      const emotion = lastEmotionScan.result.emotion.toLowerCase();
+      if (emotion === "angry" || emotion === "distressed") {
+        return { label: "Needs Attention", color: "#fef3c7", textColor: "#92400e", emoji: "🟡" };
+      }
+    }
+
+    return { label: "Healthy", color: "#d1fae5", textColor: "#065f46", emoji: "🟢" };
+  };
+
+  const healthStatus = getHealthStatus();
+
   const formatDate = (dateStr) => {
     if (!dateStr) return "";
     const d = new Date(dateStr);
@@ -135,9 +164,27 @@ export default function PetDetailScreen({ navigation, route }) {
       <View style={styles.petHeader}>
         <Text style={styles.petHeaderEmoji}>{petEmoji}</Text>
         <View style={styles.petHeaderInfo}>
-          <Text style={[styles.petHeaderName, { color: theme.text }]}>
-            {petName}
-          </Text>
+          <View style={styles.nameRow}>
+            <Text style={[styles.petHeaderName, { color: theme.text }]}>
+              {petName}
+            </Text>
+            <View
+              style={[
+                styles.healthBadge,
+                { backgroundColor: healthStatus.color },
+              ]}
+            >
+              <Text style={styles.healthBadgeEmoji}>{healthStatus.emoji}</Text>
+              <Text
+                style={[
+                  styles.healthBadgeText,
+                  { color: healthStatus.textColor },
+                ]}
+              >
+                {healthStatus.label}
+              </Text>
+            </View>
+          </View>
           <View
             style={[
               styles.speciesBadge,
@@ -235,48 +282,67 @@ export default function PetDetailScreen({ navigation, route }) {
           </Text>
         </Card>
       ) : (
-        history.map((h, i) => (
-          <Card key={h.id || i} style={styles.histCard}>
-            <Text style={styles.histEmoji}>
-              {getTypeIcon(h.prediction_type)}
-            </Text>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.histType, { color: theme.text }]}>
-                {getTypeLabel(h.prediction_type)}
+        <>
+          {history.slice(0, 3).map((h, i) => (
+            <Card key={h.id || i} style={styles.histCard}>
+              <Text style={styles.histEmoji}>
+                {getTypeIcon(h.prediction_type)}
               </Text>
-              <Text
-                style={[styles.histResult, { color: theme.textSecondary }]}
-              >
-                {getResultSummary(h)}
-              </Text>
-              <Text style={[styles.histDate, { color: theme.textSecondary }]}>
-                {formatDate(h.created_at)}
-              </Text>
-            </View>
-            {h.confidence != null && (
-              <View
-                style={[
-                  styles.confBadge,
-                  {
-                    backgroundColor:
-                      h.confidence >= 80 ? "#d1fae5" : "#fef3c7",
-                  },
-                ]}
-              >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.histType, { color: theme.text }]}>
+                  {getTypeLabel(h.prediction_type)}
+                </Text>
                 <Text
+                  style={[styles.histResult, { color: theme.textSecondary }]}
+                >
+                  {getResultSummary(h)}
+                </Text>
+                <Text style={[styles.histDate, { color: theme.textSecondary }]}>
+                  {formatDate(h.created_at)}
+                </Text>
+              </View>
+              {h.confidence != null && (
+                <View
                   style={[
-                    styles.confText,
+                    styles.confBadge,
                     {
-                      color: h.confidence >= 80 ? "#065f46" : "#92400e",
+                      backgroundColor:
+                        h.confidence >= 80 ? "#d1fae5" : "#fef3c7",
                     },
                   ]}
                 >
-                  {h.confidence?.toFixed(0)}%
-                </Text>
-              </View>
-            )}
-          </Card>
-        ))
+                  <Text
+                    style={[
+                      styles.confText,
+                      {
+                        color: h.confidence >= 80 ? "#065f46" : "#92400e",
+                      },
+                    ]}
+                  >
+                    {h.confidence?.toFixed(0)}%
+                  </Text>
+                </View>
+              )}
+            </Card>
+          ))}
+          {history.length > 3 && (
+            <TouchableOpacity
+              style={[styles.showMoreBtn, { borderColor: theme.border }]}
+              onPress={() =>
+                navigation.navigate("AllPredictions", {
+                  petId,
+                  petName,
+                  petSpecies,
+                })
+              }
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.showMoreText, { color: theme.primary }]}>
+                Show All {history.length} Predictions →
+              </Text>
+            </TouchableOpacity>
+          )}
+        </>
       )}
     </ScrollView>
   );
@@ -295,7 +361,24 @@ const styles = StyleSheet.create({
   },
   petHeaderEmoji: { fontSize: 48 },
   petHeaderInfo: { flex: 1 },
-  petHeaderName: { fontSize: 26, fontWeight: "900", marginBottom: 6 },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 6,
+  },
+  petHeaderName: { fontSize: 26, fontWeight: "900" },
+  healthBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+    gap: 4,
+  },
+  healthBadgeEmoji: { fontSize: 10 },
+  healthBadgeText: { fontSize: 11, fontWeight: "700" },
   speciesBadge: {
     alignSelf: "flex-start",
     paddingHorizontal: 12,
@@ -350,4 +433,15 @@ const styles = StyleSheet.create({
   histDate: { fontSize: 10, marginTop: 2, fontStyle: "italic" },
   confBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
   confText: { fontSize: 12, fontWeight: "700" },
+
+  // Show More
+  showMoreBtn: {
+    alignItems: "center",
+    paddingVertical: 14,
+    marginTop: 8,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+  },
+  showMoreText: { fontSize: 14, fontWeight: "700" },
 });

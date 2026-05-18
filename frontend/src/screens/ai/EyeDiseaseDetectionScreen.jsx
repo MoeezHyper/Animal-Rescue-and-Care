@@ -240,7 +240,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
                 { color: isHealthy ? theme.success : theme.error },
               ]}
             >
-              {isHealthy ? "✅" : "⚠️"} {detectedDisease}
+              {isHealthy ? "" : "⚠️ "}{detectedDisease}
             </Text>
             <View
               style={[

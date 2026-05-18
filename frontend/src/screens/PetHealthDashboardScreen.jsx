@@ -121,6 +121,33 @@ export default function PetHealthDashboardScreen({ navigation }) {
     setMenuPetId(menuPetId === pet.id ? null : pet.id);
   };
 
+  // Compute health status for a pet based on its AI prediction history
+  const getHealthStatus = (petHistory) => {
+    // Check last eye disease scan
+    const lastEyeScan = petHistory.find((h) =>
+      h.prediction_type?.startsWith("eye_disease")
+    );
+    if (lastEyeScan?.result?.disease) {
+      const disease = lastEyeScan.result.disease.toLowerCase();
+      if (disease !== "healthy") {
+        return { label: "Critical", color: "#fecaca", textColor: "#991b1b", emoji: "🔴" };
+      }
+    }
+
+    // Check last emotion scan
+    const lastEmotionScan = petHistory.find((h) =>
+      h.prediction_type?.startsWith("emotion")
+    );
+    if (lastEmotionScan?.result?.emotion) {
+      const emotion = lastEmotionScan.result.emotion.toLowerCase();
+      if (emotion === "angry" || emotion === "distressed") {
+        return { label: "Needs Attention", color: "#fef3c7", textColor: "#92400e", emoji: "🟡" };
+      }
+    }
+
+    return { label: "Healthy", color: "#d1fae5", textColor: "#065f46", emoji: "🟢" };
+  };
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
@@ -289,6 +316,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
       ) : (
         pets.map((pet) => {
           const petHistory = history.filter((h) => h.pet_id === pet.id);
+          const healthStatus = getHealthStatus(petHistory);
           return (
             <TouchableOpacity
               key={pet.id}
@@ -307,9 +335,27 @@ export default function PetHealthDashboardScreen({ navigation }) {
                     {pet.species === "Dog" ? "🐶" : "🐱"}
                   </Text>
                   <View style={styles.petInfo}>
-                    <Text style={[styles.petName, { color: theme.text }]}>
-                      {pet.name}
-                    </Text>
+                    <View style={styles.petNameRow}>
+                      <Text style={[styles.petName, { color: theme.text }]}>
+                        {pet.name}
+                      </Text>
+                      <View
+                        style={[
+                          styles.healthBadge,
+                          { backgroundColor: healthStatus.color },
+                        ]}
+                      >
+                        <Text style={styles.healthBadgeEmoji}>{healthStatus.emoji}</Text>
+                        <Text
+                          style={[
+                            styles.healthBadgeText,
+                            { color: healthStatus.textColor },
+                          ]}
+                        >
+                          {healthStatus.label}
+                        </Text>
+                      </View>
+                    </View>
                     <Text
                       style={[
                         styles.petSpecies,
@@ -496,7 +542,23 @@ const styles = StyleSheet.create({
   petLeft: { flexDirection: "row", alignItems: "center", flex: 1, gap: 12 },
   petEmoji: { fontSize: 36 },
   petInfo: { flex: 1 },
+  petNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+  },
   petName: { fontSize: 16, fontWeight: "700" },
+  healthBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 20,
+    gap: 3,
+  },
+  healthBadgeEmoji: { fontSize: 8 },
+  healthBadgeText: { fontSize: 10, fontWeight: "700" },
   petSpecies: { fontSize: 12, marginTop: 2 },
   petScans: { fontSize: 11, fontWeight: "600", marginTop: 2 },
   petRight: { alignItems: "center" },
