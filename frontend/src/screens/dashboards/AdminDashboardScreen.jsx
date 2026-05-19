@@ -43,6 +43,7 @@ export default function AdminDashboardScreen({ navigation }) {
   };
 
   const ADMIN_ACTIONS = [
+    { emoji: "🏥", label: "Health Overview", screen: "HealthOverview" },
     { emoji: "📊", label: "Reports", screen: "StreetReport" },
     { emoji: "💰", label: "Donations", screen: "Donation" },
     { emoji: "🏠", label: "Adoptions", screen: "Adoption" },

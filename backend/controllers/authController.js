@@ -1,5 +1,7 @@
 const supabase = require("../config/supabase");
 
+const ALLOWED_ROLES = new Set(["user", "vet", "ngo", "admin"]);
+
 const normalizeEmail = (email) =>
   String(email || "")
     .trim()
@@ -49,4 +51,37 @@ const checkEmailAvailability = async (req, res) => {
   }
 };
 
-module.exports = { getMe, checkEmailAvailability };
+// ─── Sync Role (after Google OAuth) ──────────────────────────────────────────
+const syncRole = async (req, res) => {
+  try {
+    const role = req.body?.role;
+
+    if (!role || !ALLOWED_ROLES.has(role)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid role. Must be one of: ${[...ALLOWED_ROLES].join(", ")}`,
+      });
+    }
+
+    // req.user is populated by verifyToken middleware
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Not authenticated" });
+    }
+
+    const { error } = await supabase
+      .from("users")
+      .update({ role })
+      .eq("id", userId);
+
+    if (error) {
+      return res.status(500).json({ success: false, message: error.message });
+    }
+
+    return res.json({ success: true, role });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+module.exports = { getMe, checkEmailAvailability, syncRole };

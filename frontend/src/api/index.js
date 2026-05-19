@@ -148,3 +148,7 @@ export const aiApi = {
   detectDogBreed: (formData) => aiUpload("/ai/breed/dog", formData),
   getHistory: (params) => axiosClient.get("/ai/predictions", { params }),
 };
+
+export const adminApi = {
+  getHealthOverview: () => axiosClient.get("/admin/health-overview"),
+};

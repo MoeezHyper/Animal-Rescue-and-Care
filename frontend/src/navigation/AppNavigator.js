@@ -16,6 +16,7 @@ import RegisterScreen from "../screens/auth/RegisterScreen";
 import ForgotPasswordScreen from "../screens/auth/ForgotPasswordScreen";
 import ResetPasswordScreen from "../screens/auth/ResetPasswordScreen";
 import ConfirmEmailScreen from "../screens/auth/ConfirmEmailScreen";
+import RoleSelectionScreen from "../screens/auth/RoleSelectionScreen";
 
 // Main apps
 import MainNavigator from "./MainNavigator";
@@ -42,7 +43,7 @@ const linking = {
 };
 
 export default function AppNavigator() {
-  const { user, loading, isRecoverySession, hasSeenWelcome } = useAuth();
+  const { user, loading, isRecoverySession, hasSeenWelcome, needsRoleSelection } = useAuth();
   const { theme } = useTheme();
   const pendingResetUrlRef = useRef(null);
 
@@ -69,14 +70,16 @@ export default function AppNavigator() {
     };
   }, []);
 
-  const initialRouteName =
-    user && !isRecoverySession
-      ? "Main"
-      : isRecoverySession
-        ? "ResetPassword"
-        : hasSeenWelcome
-          ? "Login"
-          : "Welcome";
+  // Determine which screen to show first
+  const getInitialRouteName = () => {
+    if (isRecoverySession) return "ResetPassword";
+    if (user && needsRoleSelection) return "RoleSelection";
+    if (user) return "Main";
+    if (hasSeenWelcome) return "Login";
+    return "Welcome";
+  };
+
+  const initialRouteName = getInitialRouteName();
 
   if (loading) {
     return (
@@ -105,11 +108,13 @@ export default function AppNavigator() {
       }}
     >
       <Stack.Navigator
-        key={isRecoverySession ? "recovery-flow" : "default-flow"}
+        key={isRecoverySession ? "recovery-flow" : needsRoleSelection ? "role-flow" : "default-flow"}
         screenOptions={{ headerShown: false }}
         initialRouteName={initialRouteName}
       >
-        {user && !isRecoverySession ? (
+        {user && needsRoleSelection ? (
+          <Stack.Screen name="RoleSelection" component={RoleSelectionScreen} />
+        ) : user && !isRecoverySession ? (
           <Stack.Screen name="Main" component={MainNavigator} />
         ) : (
           <>

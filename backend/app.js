@@ -13,6 +13,7 @@ const donationRoutes = require('./routes/donations');
 const nutritionRoutes = require('./routes/nutrition');
 const ocrRoutes = require('./routes/ocr');
 const aiRoutes = require('./routes/ai');
+const adminRoutes = require('./routes/admin');
 
 const app = express();
 
@@ -41,6 +42,7 @@ app.use('/api/donations', donationRoutes);
 app.use('/api/nutrition', nutritionRoutes);
 app.use('/api/ocr', ocrRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/admin', adminRoutes);
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

@@ -22,6 +22,7 @@ export const AuthProvider = ({ children }) => {
   const [isRecoverySession, setIsRecoverySession] = useState(false);
   const [passwordResetCompleted, setPasswordResetCompleted] = useState(false);
   const [hasSeenWelcome, setHasSeenWelcome] = useState(false);
+  const [needsRoleSelection, setNeedsRoleSelection] = useState(false);
 
   useEffect(() => {
     let lastHandledUrl = null;
@@ -175,7 +176,20 @@ export const AuthProvider = ({ children }) => {
 
   const handleSession = (session) => {
     setSession(session);
-    setUser(session?.user || null);
+    
+    const userObj = session?.user || null;
+    if (userObj) {
+      const existingRole = userObj.user_metadata?.role;
+      if (!existingRole || existingRole === "") {
+        setNeedsRoleSelection(true);
+      } else {
+        setNeedsRoleSelection(false);
+      }
+    } else {
+      setNeedsRoleSelection(false);
+    }
+    
+    setUser(userObj);
     if (session?.access_token) {
       axiosClient.defaults.headers.common["Authorization"] =
         `Bearer ${session.access_token}`;
@@ -291,7 +305,7 @@ export const AuthProvider = ({ children }) => {
       provider: "google",
       options: {
         redirectTo: redirectUrl,
-        skipBrowserRedirect: true, // Prevents Supabase from trying to redirect Window natively
+        skipBrowserRedirect: true,
       },
     });
 
@@ -312,16 +326,63 @@ export const AuthProvider = ({ children }) => {
 
         if (access_token && refresh_token) {
           await supabase.auth.setSession({ access_token, refresh_token });
+
+          // Ensure axiosClient has the auth header immediately.
+          axiosClient.defaults.headers.common["Authorization"] =
+            `Bearer ${access_token}`;
+
+          // 5. Check if this Google user already has a role assigned.
+          //    If not, flag that they need to pick one before entering the app.
+          const {
+            data: { user: freshUser },
+          } = await supabase.auth.getUser();
+
+          const existingRole = freshUser?.user_metadata?.role;
+          if (!existingRole || existingRole === "") {
+            // New Google user — show role selection screen
+            setNeedsRoleSelection(true);
+          } else {
+            // Existing Google user who already has a role
+            setNeedsRoleSelection(false);
+          }
         }
       }
     }
     return data;
   };
 
+  // Called from RoleSelectionScreen after the user picks a role
+  const confirmGoogleRole = async (role) => {
+    const validRoles = ["user", "vet", "ngo", "admin"];
+    const safeRole = validRoles.includes(role) ? role : "user";
+
+    // 1. Persist role to Supabase user_metadata
+    await supabase.auth.updateUser({
+      data: { role: safeRole },
+    });
+
+    // 2. Sync role to public.users table
+    try {
+      await axiosClient.post("/auth/sync-role", { role: safeRole });
+    } catch (_syncErr) {
+      // Non-critical: backend middleware will auto-sync on next request.
+    }
+
+    // 3. Refresh session so the user object in state has the updated metadata
+    const {
+      data: { session: refreshedSession },
+    } = await supabase.auth.getSession();
+    handleSession(refreshedSession);
+
+    // 4. Clear the flag so the navigator proceeds to the main app
+    setNeedsRoleSelection(false);
+  };
+
   const logout = async () => {
     await AsyncStorage.removeItem(RECOVERY_FLAG_KEY);
     setIsRecoverySession(false);
     setPasswordResetCompleted(false);
+    setNeedsRoleSelection(false);
     await supabase.auth.signOut();
   };
 
@@ -334,9 +395,11 @@ export const AuthProvider = ({ children }) => {
         isRecoverySession,
         passwordResetCompleted,
         hasSeenWelcome,
+        needsRoleSelection,
         login,
         register,
         googleLogin,
+        confirmGoogleRole,
         sendPasswordResetEmail,
         completePasswordReset,
         cancelRecoverySession,

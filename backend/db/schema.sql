@@ -24,12 +24,21 @@ CREATE TABLE IF NOT EXISTS users (
 -- =============================================
 CREATE OR REPLACE FUNCTION public.handle_new_user() 
 RETURNS TRIGGER AS $$
+DECLARE
+  _role TEXT;
 BEGIN
-  INSERT INTO public.users (id, email, name, avatar_url)
+  -- Extract role from user_metadata, validate against allowed values, default to 'user'
+  _role := COALESCE(new.raw_user_meta_data->>'role', 'user');
+  IF _role NOT IN ('user', 'vet', 'ngo', 'admin') THEN
+    _role := 'user';
+  END IF;
+
+  INSERT INTO public.users (id, email, name, role, avatar_url)
   VALUES (
     new.id, 
     new.email, 
     COALESCE(new.raw_user_meta_data->>'name', new.raw_user_meta_data->>'full_name', 'User'),
+    _role,
     new.raw_user_meta_data->>'avatar_url'
   );
   RETURN new;
