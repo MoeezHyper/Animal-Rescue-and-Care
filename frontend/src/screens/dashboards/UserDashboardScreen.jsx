@@ -139,19 +139,32 @@ export default function UserDashboardScreen({ navigation }) {
             My Pets
           </Text>
           {pets.slice(0, 3).map((pet) => (
-            <Card key={pet.id} style={styles.petCard}>
-              <Text style={styles.petEmoji}>
-                {pet.species === "Cat" ? "🐱" : "🐶"}
-              </Text>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.petName, { color: theme.text }]}>
-                  {pet.name}
+            <TouchableOpacity
+              key={pet.id}
+              onPress={() =>
+                navigation.navigate("PetDetail", {
+                  petId: pet.id,
+                  petName: pet.name,
+                  petSpecies: pet.species,
+                  petBreed: pet.breed,
+                })
+              }
+              activeOpacity={0.8}
+            >
+              <Card style={styles.petCard}>
+                <Text style={styles.petEmoji}>
+                  {pet.species === "Cat" ? "🐱" : "🐶"}
                 </Text>
-                <Text style={[styles.petInfo, { color: theme.textSecondary }]}>
-                  {pet.breed} · {pet.age_years}y · {pet.gender}
-                </Text>
-              </View>
-            </Card>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.petName, { color: theme.text }]}>
+                    {pet.name}
+                  </Text>
+                  <Text style={[styles.petInfo, { color: theme.textSecondary }]}>
+                    {pet.breed || "Unknown Breed"} · {pet.age_years}y · {pet.gender}
+                  </Text>
+                </View>
+              </Card>
+            </TouchableOpacity>
           ))}
         </>
       )}

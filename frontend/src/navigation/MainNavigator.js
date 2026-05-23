@@ -9,6 +9,7 @@ import { useTheme } from "../context/ThemeContext";
 import UserDashboardScreen from "../screens/dashboards/UserDashboardScreen";
 import AdminDashboardScreen from "../screens/dashboards/AdminDashboardScreen";
 import HealthOverviewScreen from "../screens/dashboards/HealthOverviewScreen";
+import AllUploadsScreen from "../screens/dashboards/AllUploadsScreen";
 import VetDashboardScreen from "../screens/dashboards/VetDashboardScreen";
 import NGODashboardScreen from "../screens/dashboards/NGODashboardScreen";
 import PetHealthDashboardScreen from "../screens/PetHealthDashboardScreen";
@@ -195,6 +196,7 @@ function HomeStack() {
       <Stack.Screen name="PetDetail" component={PetDetailScreen} />
       <Stack.Screen name="HealthOverview" component={HealthOverviewScreen} />
       <Stack.Screen name="AllPredictions" component={AllPredictionsScreen} />
+      <Stack.Screen name="AllUploads" component={AllUploadsScreen} />
 
       {canUseAI && (
         <>

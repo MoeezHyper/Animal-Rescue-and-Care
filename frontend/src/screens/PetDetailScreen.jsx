@@ -14,7 +14,7 @@ import { Card } from "../components/Card";
 
 export default function PetDetailScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { petId, petName, petSpecies } = route.params;
+  const { petId, petName, petSpecies, petBreed } = route.params;
   const petEmoji = petSpecies === "Dog" ? "🐶" : "🐱";
 
   const [history, setHistory] = useState([]);
@@ -185,25 +185,48 @@ export default function PetDetailScreen({ navigation, route }) {
               </Text>
             </View>
           </View>
-          <View
-            style={[
-              styles.speciesBadge,
-              {
-                backgroundColor:
-                  petSpecies === "Dog" ? "#fef3c7" : "#dbeafe",
-              },
-            ]}
-          >
-            <Text
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+            <View
               style={[
-                styles.speciesBadgeText,
+                styles.speciesBadge,
                 {
-                  color: petSpecies === "Dog" ? "#b45309" : "#1d4ed8",
+                  backgroundColor:
+                    petSpecies === "Dog" ? "#fef3c7" : "#dbeafe",
                 },
               ]}
             >
-              {petSpecies || "Pet"}
-            </Text>
+              <Text
+                style={[
+                  styles.speciesBadgeText,
+                  {
+                    color: petSpecies === "Dog" ? "#b45309" : "#1d4ed8",
+                  },
+                ]}
+              >
+                {petSpecies || "Pet"}
+              </Text>
+            </View>
+            {petBreed && (
+              <View
+                style={[
+                  styles.speciesBadge,
+                  {
+                    backgroundColor: theme.primaryLight,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.speciesBadgeText,
+                    {
+                      color: theme.primary,
+                    },
+                  ]}
+                >
+                  {petBreed}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
       </View>

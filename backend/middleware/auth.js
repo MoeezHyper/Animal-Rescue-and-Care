@@ -34,17 +34,17 @@ const verifyToken = async (req, res, next) => {
       .eq("id", authUser.id)
       .single();
 
-    if (error || !user) {
-      const metadata = authUser.user_metadata || {};
-      const role = ALLOWED_ROLES.has(metadata.role) ? metadata.role : "user";
+    const metadata = authUser.user_metadata || {};
+    const expectedRole = ALLOWED_ROLES.has(metadata.role) ? metadata.role : "user";
 
+    if (error || !user) {
       // Auto-create profile when trigger sync is delayed or missing.
       const { error: createError } = await supabase.from("users").upsert(
         {
           id: authUser.id,
           email: authUser.email,
           name: metadata.name || metadata.full_name || "User",
-          role,
+          role: expectedRole,
           avatar_url: metadata.avatar_url || null,
         },
         { onConflict: "id" },
@@ -54,7 +54,7 @@ const verifyToken = async (req, res, next) => {
         req.user = {
           id: authUser.id,
           email: authUser.email,
-          role,
+          role: expectedRole,
           name: metadata.name || metadata.full_name || "User",
         };
         return next();
@@ -68,14 +68,23 @@ const verifyToken = async (req, res, next) => {
 
       user = retry.data;
       error = retry.error;
+    } else if (user.role !== expectedRole) {
+      // Auto-sync role when there is a mismatch between auth.users metadata and public.users
+      const { error: updateError } = await supabase
+        .from("users")
+        .update({ role: expectedRole })
+        .eq("id", authUser.id);
+      
+      if (!updateError) {
+        user.role = expectedRole;
+      }
     }
 
     if (error || !user) {
-      const metadata = authUser.user_metadata || {};
       req.user = {
         id: authUser.id,
         email: authUser.email,
-        role: ALLOWED_ROLES.has(metadata.role) ? metadata.role : "user",
+        role: expectedRole,
         name: metadata.name || metadata.full_name || "User",
       };
       return next();

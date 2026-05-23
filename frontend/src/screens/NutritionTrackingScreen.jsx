@@ -1,70 +1,428 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator, Animated } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
-import { nutritionApi } from '../api/index';
+import { nutritionApi, petApi } from '../api/index';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 
+const BREEDS = [
+  { id: 'cat_bengal', name: 'Bengal Cat', type: 'cat', avgWeight: 5.0, factor: 1.4 },
+  { id: 'cat_burmese', name: 'Burmese Cat', type: 'cat', avgWeight: 4.5, factor: 1.2 },
+  { id: 'cat_dragon_li', name: 'Dragon Li Cat', type: 'cat', avgWeight: 4.5, factor: 1.2 },
+  { id: 'cat_khao_manee', name: 'Khao Manee Cat', type: 'cat', avgWeight: 4.0, factor: 1.2 },
+  { id: 'cat_persian', name: 'Persian Cat', type: 'cat', avgWeight: 4.5, factor: 1.0 },
+  { id: 'cat_russian_blue', name: 'Russian Blue Cat', type: 'cat', avgWeight: 4.5, factor: 1.2 },
+  { id: 'cat_scottish_fold', name: 'Scottish Fold Cat', type: 'cat', avgWeight: 4.0, factor: 1.2 },
+  { id: 'cat_siamese', name: 'Siamese Cat', type: 'cat', avgWeight: 4.0, factor: 1.4 },
+  { id: 'cat_singapura', name: 'Singapura Cat', type: 'cat', avgWeight: 3.0, factor: 1.2 },
+  { id: 'korat-cat', name: 'Korat Cat', type: 'cat', avgWeight: 4.0, factor: 1.2 },
+  { id: 'dog_beagle', name: 'Beagle', type: 'dog', avgWeight: 11.0, factor: 1.6 },
+  { id: 'dog_chihuahua', name: 'Chihuahua', type: 'dog', avgWeight: 2.5, factor: 1.8 },
+  { id: 'dog_german_shepherd', name: 'German Shepherd', type: 'dog', avgWeight: 35.0, factor: 1.6 },
+  { id: 'dog_labrador_retriever', name: 'Labrador Retriever', type: 'dog', avgWeight: 32.0, factor: 1.4 },
+  { id: 'dog_phu_quoc_ridgeback', name: 'Phu Quoc Ridgeback', type: 'dog', avgWeight: 18.0, factor: 1.8 },
+  { id: 'dog_pomeranian', name: 'Pomeranian', type: 'dog', avgWeight: 2.5, factor: 1.6 },
+  { id: 'dog_pug', name: 'Pug', type: 'dog', avgWeight: 8.0, factor: 1.4 },
+  { id: 'dog_rottweiler', name: 'Rottweiler', type: 'dog', avgWeight: 45.0, factor: 1.6 },
+  { id: 'dog_sheltie', name: 'Shetland Sheepdog', type: 'dog', avgWeight: 9.0, factor: 1.8 },
+  { id: 'dog_shiba', name: 'Shiba Inu', type: 'dog', avgWeight: 10.0, factor: 1.6 },
+  { id: 'dog_shih_tzu', name: 'Shih Tzu', type: 'dog', avgWeight: 6.0, factor: 1.6 },
+  { id: 'dog_thai_bangkaew', name: 'Thai Bangkaew', type: 'dog', avgWeight: 18.0, factor: 1.8 },
+  { id: 'siberian-husky', name: 'Siberian Husky', type: 'dog', avgWeight: 22.0, factor: 2.0 },
+];
+
+const ACTIVITY_LEVELS = [
+  { key: 'sedentary', label: 'Sedentary (Low)', multiplier: 0.8 },
+  { key: 'normal', label: 'Normal Activity', multiplier: 1.0 },
+  { key: 'active', label: 'Active', multiplier: 1.2 },
+  { key: 'highly_active', label: 'Highly Active', multiplier: 1.4 },
+];
+
+const findMatchingBreed = (breedName, species) => {
+  if (!breedName || !species) return null;
+  const cleanInput = breedName.toLowerCase().replace(/\s*(cat|dog)\s*/g, '').trim();
+  return BREEDS.find(b => {
+    const cleanBreed = b.name.toLowerCase().replace(/\s*(cat|dog)\s*/g, '').trim();
+    return cleanBreed === cleanInput && b.type === species.toLowerCase();
+  });
+};
+
+const CAT_FOODS = [
+  { name: '🐟 Tuna in Water', caloriesPer100g: 116 },
+  { name: '🍗 Cooked Chicken Breast', caloriesPer100g: 165 },
+  { name: '🟫 Dry Cat Kibble', caloriesPer100g: 380 },
+  { name: '🥫 Wet Cat Food', caloriesPer100g: 90 },
+  { name: '🐟 Salmon Treat', caloriesPer100g: 208 },
+  { name: '⚙️ Custom Food...', caloriesPer100g: 0 }
+];
+
+const DOG_FOODS = [
+  { name: '🥩 Cooked Beef', caloriesPer100g: 250 },
+  { name: '🍗 Cooked Chicken Breast', caloriesPer100g: 165 },
+  { name: '🟫 Dry Dog Kibble', caloriesPer100g: 350 },
+  { name: '🥫 Wet Dog Food', caloriesPer100g: 85 },
+  { name: '🍠 Sweet Potato Mash', caloriesPer100g: 86 },
+  { name: '⚙️ Custom Food...', caloriesPer100g: 0 }
+];
+
+const GENERIC_FOODS = [
+  { name: '🟫 Dry Kibble', caloriesPer100g: 360 },
+  { name: '🥫 Wet Canned Food', caloriesPer100g: 88 },
+  { name: '🍗 Cooked Chicken', caloriesPer100g: 165 },
+  { name: '🥩 Cooked Meat', caloriesPer100g: 240 },
+  { name: '⚙️ Custom Food...', caloriesPer100g: 0 }
+];
+
 export default function NutritionTrackingScreen({ navigation }) {
   const { theme } = useTheme();
   const [petId, setPetId] = useState('');
-  const [searchQ, setSearchQ] = useState('');
-  const [foods, setFoods] = useState([]);
+  const [userPets, setUserPets] = useState([]);
+  const [selectedPet, setSelectedPet] = useState(null);
+
   const [logs, setLogs] = useState([]);
   const [summary, setSummary] = useState({});
   const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({ food_item: '', quantity_grams: '', calories: '', notes: '' });
+  const [selectedPopularFood, setSelectedPopularFood] = useState(null);
+  const [dropdownExpanded, setDropdownExpanded] = useState(false);
+  const [draftFoods, setDraftFoods] = useState([]);
 
-  useEffect(() => { searchFoods(''); }, []);
+  // Calorie targets states
+  const [dailyCalorieTarget, setDailyCalorieTarget] = useState(2000);
+  const [selectedPetType, setSelectedPetType] = useState('cat');
+  const [selectedBreed, setSelectedBreed] = useState(null);
+  const [customWeight, setCustomWeight] = useState('');
+  const [selectedActivity, setSelectedActivity] = useState('normal');
+  const [genericSpecies, setGenericSpecies] = useState(null);
+  const [genericBreedDropdownExpanded, setGenericBreedDropdownExpanded] = useState(false);
 
-  const searchFoods = async (q) => {
-    try {
-      const res = await nutritionApi.searchFood(q);
-      setFoods(res.data.foods || []);
-    } catch (e) {}
-  };
+  useEffect(() => {
+    initGenericPet();
+  }, []);
 
-  const loadPetData = async () => {
-    if (!petId) return Alert.alert('Error', 'Enter a Pet ID first');
+  useEffect(() => {
+    setSelectedPopularFood(null);
+    setDropdownExpanded(false);
+    setDraftFoods([]);
+    setGenericSpecies(null);
+    setGenericBreedDropdownExpanded(false);
+    if (selectedPet && selectedPet.id === 'generic') {
+      setSelectedBreed(null);
+      setDailyCalorieTarget(2000);
+    }
+  }, [selectedPet]);
+
+  useEffect(() => {
+    if (!selectedPet) return;
+    if (selectedPet.id === 'generic') return;
+    const species = (selectedPet.species || 'Cat').toLowerCase();
+    const isCat = species === 'cat';
+    const isDog = species === 'dog';
+
+    if (isCat || isDog) {
+      const breedMatch = findMatchingBreed(selectedPet.breed, species);
+      if (breedMatch) {
+        setSelectedPetType(breedMatch.type);
+        setSelectedBreed(breedMatch);
+        const weight = selectedPet.weight_kg ? String(selectedPet.weight_kg) : String(breedMatch.avgWeight);
+        setCustomWeight(weight);
+        const w = parseFloat(weight);
+        const rer = 70 * Math.pow(w, 0.75);
+        const target = Math.round(rer * breedMatch.factor);
+        setDailyCalorieTarget(target);
+      } else {
+        const fallbackBreed = isCat 
+          ? { id: 'generic_cat', name: 'Cat (Generic)', type: 'cat', avgWeight: 4.5, factor: 1.2 }
+          : { id: 'generic_dog', name: 'Dog (Generic)', type: 'dog', avgWeight: 15.0, factor: 1.5 };
+        setSelectedPetType(fallbackBreed.type);
+        setSelectedBreed(fallbackBreed);
+        const weight = selectedPet.weight_kg ? String(selectedPet.weight_kg) : String(fallbackBreed.avgWeight);
+        setCustomWeight(weight);
+        const w = parseFloat(weight);
+        const rer = 70 * Math.pow(w, 0.75);
+        const target = Math.round(rer * fallbackBreed.factor);
+        setDailyCalorieTarget(target);
+      }
+    } else {
+      setSelectedBreed(null);
+      setDailyCalorieTarget(2000);
+    }
+  }, [selectedPet]);
+
+  const initGenericPet = async () => {
     setLoading(true);
     try {
-      const [logsRes, summaryRes] = await Promise.all([nutritionApi.getLogs(petId), nutritionApi.getSummary(petId)]);
+      const res = await petApi.getAll();
+      const petsList = res.data.pets || [];
+      
+      // Clean up any old "Generic Tracker" database pets to keep the user's pets list pristine
+      const databaseGenericPets = petsList.filter(p => p.name === 'Generic Tracker');
+      for (const p of databaseGenericPets) {
+        try {
+          await petApi.delete(p.id);
+        } catch (delErr) {
+          console.log('Error deleting residual generic pet:', delErr);
+        }
+      }
+
+      const realPets = petsList.filter(p => p.name !== 'Generic Tracker');
+      
+      // Define a completely virtual (client-side only) generic pet profile
+      const virtualGenericPet = { id: 'generic', name: 'Generic Tracker', species: 'Other' };
+      setUserPets([virtualGenericPet, ...realPets]);
+      
+      setSelectedPet(virtualGenericPet);
+      setPetId(virtualGenericPet.id);
+      
+      // Since it's a virtual generic profile, we don't need to load any database logs for it
+      setLogs([]);
+      setSummary({});
+    } catch (err) {
+      console.log('Error initializing generic pet:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+
+
+  const loadPetData = async (targetId) => {
+    const activeId = targetId || petId;
+    if (!activeId) return;
+    
+    if (activeId === 'generic') {
+      setLogs([]);
+      setSummary({});
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const [logsRes, summaryRes] = await Promise.all([
+        nutritionApi.getLogs(activeId),
+        nutritionApi.getSummary(activeId)
+      ]);
       setLogs(logsRes.data.logs || []);
       setSummary(summaryRes.data.summary || {});
-    } catch (e) {} finally { setLoading(false); }
+    } catch (e) {
+      console.log('Error loading pet data:', e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getActiveFoodList = () => {
+    if (!selectedPet) return GENERIC_FOODS;
+    if (selectedPet.id === 'generic') {
+      if (genericSpecies === 'cat') return CAT_FOODS;
+      if (genericSpecies === 'dog') return DOG_FOODS;
+      return GENERIC_FOODS;
+    }
+    const species = (selectedPet.species || 'Cat').toLowerCase();
+    if (species === 'cat') return CAT_FOODS;
+    if (species === 'dog') return DOG_FOODS;
+    return GENERIC_FOODS;
+  };
+
+  const getCalculatedFoodCalories = () => {
+    const qty = parseFloat(form.quantity_grams);
+    if (isNaN(qty) || qty <= 0) return 0;
+    if (selectedPopularFood && selectedPopularFood.caloriesPer100g > 0) {
+      return Math.round((qty * selectedPopularFood.caloriesPer100g) / 100);
+    }
+    const manualCal = parseFloat(form.calories);
+    return isNaN(manualCal) ? 0 : Math.round(manualCal);
+  };
+
+  const getTodayConsumedCalories = () => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    return logs
+      .filter(l => l.log_date === todayStr)
+      .reduce((sum, l) => sum + parseFloat(l.calories || 0), 0);
+  };
+
+  const getIntakeFeedback = () => {
+    const current = getTodayConsumedCalories();
+    const draftCal = draftFoods.reduce((sum, item) => sum + parseFloat(item.calories || 0), 0);
+    const incoming = draftCal + getCalculatedFoodCalories();
+    const projected = current + incoming;
+    const target = dailyCalorieTarget;
+    
+    if (projected === 0) return null;
+    
+    const diff = target - projected;
+    
+    if (projected < target * 0.9) {
+      return {
+        status: 'under',
+        text: `Below Target: Your pet needs more calories. Needs about ${Math.round(diff)} more kcal today.`,
+        color: '#b45309',
+        bg: '#fef3c7',
+        emoji: '⚠️'
+      };
+    } else if (projected > target * 1.1) {
+      return {
+        status: 'over',
+        text: `Over Limit: Intake exceeds the daily recommended target by ${Math.round(-diff)} kcal. Consider reducing the portion.`,
+        color: '#b91c1c',
+        bg: '#fee2e2',
+        emoji: '🚨'
+      };
+    } else {
+      return {
+        status: 'good',
+        text: `Optimal Intake: This portion size is perfect! The projected total (${projected} kcal) is good enough and matches their daily recommended limit.`,
+        color: '#15803d',
+        bg: '#d1fae5',
+        emoji: ''
+      };
+    }
+  };
+
+  const addFoodToMeal = () => {
+    const calculatedCalories = getCalculatedFoodCalories();
+    const foodItemName = form.food_item || (selectedPopularFood ? selectedPopularFood.name.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF]/g, '').trim() : '');
+    const quantityGrams = parseFloat(form.quantity_grams);
+
+    if (!foodItemName) return Alert.alert('Missing Info', 'Food item name required.');
+    if (isNaN(quantityGrams) || quantityGrams <= 0) return Alert.alert('Missing Info', 'Quantity in grams is required.');
+    if (calculatedCalories <= 0) return Alert.alert('Missing Info', 'Calories must be greater than 0.');
+
+    const newItem = {
+      id: Date.now().toString(),
+      food_item: foodItemName,
+      quantity_grams: String(quantityGrams),
+      calories: String(calculatedCalories)
+    };
+
+    setDraftFoods([...draftFoods, newItem]);
+    setForm({ food_item: '', quantity_grams: '', calories: '', notes: '' });
+    setSelectedPopularFood(null);
+  };
+
+  const removeDraftFood = (id) => {
+    setDraftFoods(draftFoods.filter(item => item.id !== id));
   };
 
   const addLog = async () => {
-    if (!petId || !form.food_item) return Alert.alert('Missing Info', 'Pet ID and food item required.');
+    if (!petId) return Alert.alert('Missing Info', 'Profile is required.');
+    
+    if (petId === 'generic') {
+      return Alert.alert(
+        'Profile Required',
+        'To log food and track daily intake history, please select a registered pet profile or add a new pet in the Pets section!'
+      );
+    }
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    let itemsToLog = [...draftFoods];
+
+    const calculatedCalories = getCalculatedFoodCalories();
+    const foodItemName = form.food_item || (selectedPopularFood ? selectedPopularFood.name.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF]/g, '').trim() : '');
+    const quantityGrams = parseFloat(form.quantity_grams);
+
+    const formIsFilled = foodItemName && !isNaN(quantityGrams) && quantityGrams > 0 && calculatedCalories > 0;
+
+    if (formIsFilled) {
+      itemsToLog.push({
+        food_item: foodItemName,
+        quantity_grams: String(quantityGrams),
+        calories: String(calculatedCalories)
+      });
+    }
+
+    if (itemsToLog.length === 0) {
+      return Alert.alert('Missing Info', 'Please select a food type and enter portion size, or add items to your meal first.');
+    }
+
     setLoading(true);
     try {
-      await nutritionApi.addLog({ pet_id: petId, log_date: new Date().toISOString().split('T')[0], ...form });
-      Alert.alert('✅ Logged!', 'Food intake recorded.');
+      for (const item of itemsToLog) {
+        await nutritionApi.addLog({
+          pet_id: petId,
+          log_date: todayStr,
+          food_item: item.food_item,
+          quantity_grams: item.quantity_grams,
+          calories: item.calories,
+          notes: ''
+        });
+      }
+      Alert.alert('Meal Logged!', itemsToLog.length > 1 
+        ? `Successfully logged ${itemsToLog.length} food items.` 
+        : `Food intake recorded successfully!`);
       setForm({ food_item: '', quantity_grams: '', calories: '', notes: '' });
-      loadPetData();
+      setSelectedPopularFood(null);
+      setDraftFoods([]);
+      await loadPetData(petId);
     } catch (err) { Alert.alert('Error', err.message); }
     finally { setLoading(false); }
   };
 
-  const selectFood = (food) => {
-    setForm(f => ({
-      ...f,
-      food_item: food.name,
-      calories: String(food.calories_per_100g),
-    }));
-    setSearchQ(food.name);
+
+
+  const handleBreedSelect = (breed) => {
+    setSelectedBreed(breed);
+    setCustomWeight(breed.avgWeight.toString());
   };
 
-  const totalCaloriesToday = Object.values(summary).reduce((a, b) => a + b, 0);
+  const getCalculatedTarget = () => {
+    if (!selectedBreed) return 0;
+    const w = parseFloat(customWeight);
+    if (isNaN(w) || w <= 0) return 0;
+    // RER formula: 70 * (Weight_kg)^0.75
+    const rer = 70 * Math.pow(w, 0.75);
+    const actObj = ACTIVITY_LEVELS.find(a => a.key === selectedActivity);
+    const mult = selectedBreed.factor * (actObj ? actObj.multiplier : 1.0);
+    return Math.round(rer * mult);
+  };
+
+  if (loading && !petId) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.background, justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color={theme.primary} />
+        <Text style={{ marginTop: 12, color: theme.textSecondary, fontWeight: '600' }}>Setting up your nutrition dashboard...</Text>
+      </View>
+    );
+  }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container}>
+    <ScrollView 
+      style={{ flex: 1, backgroundColor: theme.background }} 
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <TouchableOpacity onPress={() => navigation.goBack()}><Text style={[styles.back, { color: theme.primary }]}>← Back</Text></TouchableOpacity>
       <Text style={[styles.title, { color: theme.text }]}>🥗 Nutrition Tracking</Text>
 
-      <Input label="Pet ID" placeholder="Enter your pet's ID" value={petId} onChangeText={setPetId} />
-      <Button title="Load Pet Data" onPress={loadPetData} variant="secondary" style={{ marginBottom: 16 }} />
+      {/* Pet Selector Chips */}
+      <Text style={[styles.fieldLabel, { color: theme.text, marginTop: 0, marginBottom: 8 }]}>Select Profile</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.petChipScroll}>
+        {userPets.map(p => {
+          const isSelected = selectedPet?.id === p.id;
+          return (
+            <TouchableOpacity
+              key={p.id}
+              onPress={async () => {
+                setSelectedPet(p);
+                setPetId(p.id);
+                await loadPetData(p.id);
+              }}
+              style={[
+                styles.petSelectChip,
+                {
+                  backgroundColor: isSelected ? theme.primary : theme.card,
+                  borderColor: isSelected ? theme.primary : theme.border,
+                }
+              ]}
+            >
+              <Text style={[styles.petChipText, { color: isSelected ? '#fff' : theme.text, fontWeight: isSelected ? '700' : '500' }]}>
+                {p.name === 'Generic Tracker' ? '🌍 Generic Tracker' : `${p.species?.toLowerCase() === 'cat' ? '🐱' : p.species?.toLowerCase() === 'dog' ? '🐶' : '🐾'} ${p.name}`}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
       {/* Calorie Summary Card */}
       {Object.keys(summary).length > 0 && (
@@ -74,36 +432,354 @@ export default function NutritionTrackingScreen({ navigation }) {
             <View key={date} style={styles.calRow}>
               <Text style={[styles.calDate, { color: theme.textSecondary }]}>{date}</Text>
               <View style={[styles.calTrack, { backgroundColor: theme.border }]}>
-                <View style={[styles.calFill, { width: `${Math.min((cal / 2000) * 100, 100)}%`, backgroundColor: theme.primary }]} />
+                <View style={[styles.calFill, { width: `${Math.min((cal / dailyCalorieTarget) * 100, 100)}%`, backgroundColor: theme.primary }]} />
               </View>
-              <Text style={[styles.calNum, { color: theme.text }]}>{cal.toFixed(0)} kcal</Text>
+              <Text style={[styles.calNum, { color: theme.text }]}>{cal.toFixed(0)} / {dailyCalorieTarget} kcal</Text>
             </View>
           ))}
         </Card>
       )}
 
-      {/* Food Search */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>🔍 Search Food Database</Text>
-      <Input placeholder="Search e.g. chicken, rice..." value={searchQ} onChangeText={q => { setSearchQ(q); searchFoods(q); }} />
-      <View style={styles.foodGrid}>
-        {foods.slice(0, 6).map((f, i) => (
-          <TouchableOpacity key={i} onPress={() => selectFood(f)}
-            style={[styles.foodChip, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}>
-            <Text style={[styles.foodChipText, { color: theme.primary }]}>{f.name.split(' ').slice(0, 3).join(' ')}</Text>
-            <Text style={[styles.foodCalText, { color: theme.textSecondary }]}>{f.calories_per_100g} kcal/100g</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      {/* ── Auto-Calculated Calorie Plan ────────────────────────────── */}
+      {selectedPet?.id !== 'generic' ? (
+        <>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>🧮 Calorie Plan</Text>
+          <Card style={[styles.calculatorCard, { borderColor: theme.primary, borderWidth: 1.5 }]}>
+            {selectedBreed ? (
+              <View>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <Text style={[styles.planTitle, { color: theme.text }]}>⚡ Auto-Calculated Target</Text>
+                  <View style={[styles.activeBadge, { backgroundColor: theme.primaryLight }]}>
+                    <Text style={[styles.activeBadgeText, { color: theme.primary }]}>Active</Text>
+                  </View>
+                </View>
+
+                <Text style={[styles.calcSubtitle, { color: theme.textSecondary }]}>
+                  Optimal daily calorie intake tailored specifically for <Text style={{ fontWeight: '700', color: theme.text }}>{selectedPet.name}</Text>.
+                </Text>
+
+                <View style={[styles.planInfoContainer, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
+                  <View style={styles.planInfoRow}>
+                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Species</Text>
+                    <Text style={[styles.planInfoValue, { color: theme.text }]}>
+                      {selectedPet.species === 'Cat' ? '🐱 Cat' : '🐶 Dog'}
+                    </Text>
+                  </View>
+                  <View style={styles.planInfoRow}>
+                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Breed</Text>
+                    <Text style={[styles.planInfoValue, { color: theme.text, fontWeight: '600' }]}>
+                      {selectedBreed.name}
+                    </Text>
+                  </View>
+                  <View style={styles.planInfoRow}>
+                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Weight Source</Text>
+                    <Text style={[styles.planInfoValue, { color: theme.text }]}>
+                      {selectedPet.weight_kg ? `Profile (${selectedPet.weight_kg} kg)` : `Breed Avg (${selectedBreed.avgWeight} kg)`}
+                    </Text>
+                  </View>
+                  <View style={styles.planInfoRow}>
+                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Calculation Formula</Text>
+                    <Text style={[styles.planInfoValue, { color: theme.textSecondary, fontSize: 11, fontStyle: 'italic' }]}>
+                      70 × W⁰.⁷⁵ × {selectedBreed.factor}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.premiumTargetBanner, { backgroundColor: theme.primaryLight, borderColor: theme.primary + "30" }]}>
+                  <Text style={[styles.premiumTargetLabel, { color: theme.primary }]}>DAILY ENERGY REQUIREMENT</Text>
+                  <Text style={[styles.premiumTargetVal, { color: theme.primary }]}>{dailyCalorieTarget} <Text style={{ fontSize: 16, fontWeight: '600' }}>kcal / day</Text></Text>
+                </View>
+              </View>
+            ) : (
+              <Text style={{ color: theme.textSecondary }}>No plan calculated.</Text>
+            )}
+          </Card>
+        </>
+      ) : (
+        /* Generic Tracker Mode Custom Render */
+        <View style={{ marginBottom: 20 }}>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>🧮 Calorie Calculator</Text>
+          <Card style={{ borderColor: theme.border, borderWidth: 1 }}>
+            {/* Species Selector */}
+            <Text style={[styles.genericOptionLabel, { color: theme.text, marginBottom: 8 }]}>Select Species:</Text>
+            <View style={styles.genericSpeciesRow}>
+              <TouchableOpacity
+                style={[
+                  styles.genericSpeciesBtn,
+                  {
+                    borderColor: genericSpecies === 'cat' ? theme.primary : theme.border,
+                    backgroundColor: genericSpecies === 'cat' ? theme.primaryLight : theme.card,
+                  }
+                ]}
+                onPress={() => {
+                  setGenericSpecies('cat');
+                  setSelectedBreed(null);
+                  setGenericBreedDropdownExpanded(false);
+                }}
+              >
+                <Text style={{ fontSize: 20 }}>🐱</Text>
+                <Text style={[styles.genericSpeciesBtnText, { color: theme.text, fontWeight: genericSpecies === 'cat' ? '700' : '500' }]}>Cat</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.genericSpeciesBtn,
+                  {
+                    borderColor: genericSpecies === 'dog' ? theme.primary : theme.border,
+                    backgroundColor: genericSpecies === 'dog' ? theme.primaryLight : theme.card,
+                  }
+                ]}
+                onPress={() => {
+                  setGenericSpecies('dog');
+                  setSelectedBreed(null);
+                  setGenericBreedDropdownExpanded(false);
+                }}
+              >
+                <Text style={{ fontSize: 20 }}>🐶</Text>
+                <Text style={[styles.genericSpeciesBtnText, { color: theme.text, fontWeight: genericSpecies === 'dog' ? '700' : '500' }]}>Dog</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Filtered Breed Dropdown Selector */}
+            {genericSpecies && (
+              <View style={{ marginTop: 12 }}>
+                <Text style={[styles.genericOptionLabel, { color: theme.text, marginBottom: 6 }]}>Select Breed:</Text>
+                <View style={styles.dropdownContainer}>
+                  <TouchableOpacity
+                    style={[styles.dropdownHeader, { borderColor: theme.border, backgroundColor: theme.card }]}
+                    onPress={() => setGenericBreedDropdownExpanded(!genericBreedDropdownExpanded)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={{ color: selectedBreed ? theme.text : theme.textSecondary, fontWeight: selectedBreed ? '600' : '400', fontSize: 13 }}>
+                      {selectedBreed ? selectedBreed.name : 'Select breed...'}
+                    </Text>
+                    <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{genericBreedDropdownExpanded ? '▲' : '▼'}</Text>
+                  </TouchableOpacity>
+                  
+                  {genericBreedDropdownExpanded && (
+                    <ScrollView 
+                      style={[styles.dropdownList, { borderColor: theme.border, backgroundColor: theme.card }]}
+                      nestedScrollEnabled={true}
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {BREEDS.filter(b => b.type === genericSpecies).map((b) => (
+                        <TouchableOpacity
+                          key={b.id}
+                          style={[styles.dropdownItem, { borderBottomColor: theme.border }]}
+                          onPress={() => {
+                            setSelectedBreed(b);
+                            setGenericBreedDropdownExpanded(false);
+                            const rer = 70 * Math.pow(b.avgWeight, 0.75);
+                            const target = Math.round(rer * b.factor);
+                            setDailyCalorieTarget(target);
+                          }}
+                        >
+                          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '500' }}>{b.name}</Text>
+                          <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>
+                            Avg Wt: {b.avgWeight}kg · Factor: {b.factor}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  )}
+                </View>
+              </View>
+            )}
+          </Card>
+
+          {/* New Card Below Showing Results */}
+          {genericSpecies && selectedBreed && (
+            <Card style={[styles.calculatorCard, { borderColor: theme.primary, borderWidth: 1.5, marginTop: 16 }]}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <Text style={[styles.planTitle, { color: theme.text }]}>⚡ Temp Auto-Calculated Target</Text>
+                <View style={[styles.activeBadge, { backgroundColor: theme.primaryLight }]}>
+                  <Text style={[styles.activeBadgeText, { color: theme.primary }]}>Active</Text>
+                </View>
+              </View>
+
+              <Text style={[styles.calcSubtitle, { color: theme.textSecondary, marginBottom: 12 }]}>
+                Optimal daily calorie intake tailored for a generic {genericSpecies === 'cat' ? 'cat' : 'dog'}.
+              </Text>
+
+              <View style={[styles.planInfoContainer, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
+                <View style={styles.planInfoRow}>
+                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Species</Text>
+                  <Text style={[styles.planInfoValue, { color: theme.text }]}>
+                    {genericSpecies === 'cat' ? '🐱 Cat' : '🐶 Dog'}
+                  </Text>
+                </View>
+                <View style={styles.planInfoRow}>
+                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Breed</Text>
+                  <Text style={[styles.planInfoValue, { color: theme.text, fontWeight: '600' }]}>
+                    {selectedBreed.name}
+                  </Text>
+                </View>
+                <View style={styles.planInfoRow}>
+                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Weight Source</Text>
+                  <Text style={[styles.planInfoValue, { color: theme.text }]}>
+                    Breed Avg ({selectedBreed.avgWeight} kg)
+                  </Text>
+                </View>
+                <View style={styles.planInfoRow}>
+                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Calculation Formula</Text>
+                  <Text style={[styles.planInfoValue, { color: theme.textSecondary, fontSize: 11, fontStyle: 'italic' }]}>
+                    70 × W⁰.⁷⁵ × {selectedBreed.factor}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.premiumTargetBanner, { backgroundColor: theme.primaryLight, borderColor: theme.primary + "30" }]}>
+                <Text style={[styles.premiumTargetLabel, { color: theme.primary }]}>DAILY ENERGY REQUIREMENT</Text>
+                <Text style={[styles.premiumTargetVal, { color: theme.primary }]}>{dailyCalorieTarget} <Text style={{ fontSize: 16, fontWeight: '600' }}>kcal / day</Text></Text>
+              </View>
+            </Card>
+          )}
+        </View>
+      )}
+
+
 
       {/* Log Entry Form */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>Add Food Intake</Text>
-      <Card>
-        <Input label="Food Item" placeholder="e.g. Chicken breast" value={form.food_item} onChangeText={v => setForm(f => ({ ...f, food_item: v }))} />
-        <Input label="Quantity (grams)" placeholder="e.g. 150" value={form.quantity_grams} onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))} keyboardType="numeric" />
-        <Input label="Calories" placeholder="Auto-calculated" value={form.calories} onChangeText={v => setForm(f => ({ ...f, calories: v }))} keyboardType="numeric" />
-        <Input label="Notes" placeholder="Optional notes" value={form.notes} onChangeText={v => setForm(f => ({ ...f, notes: v }))} />
-        <Button title="✅ Log Food" onPress={addLog} loading={loading} />
-      </Card>
+      {selectedBreed && (
+        <>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Add Food Intake</Text>
+          <Card>
+            {/* Dropdown Selector */}
+            <Text style={[styles.fieldLabel, { color: theme.text, marginTop: 0 }]}>Select Food Type</Text>
+            <View style={styles.dropdownContainer}>
+              <TouchableOpacity
+                style={[styles.dropdownHeader, { borderColor: theme.border, backgroundColor: theme.card }]}
+                onPress={() => setDropdownExpanded(!dropdownExpanded)}
+                activeOpacity={0.7}
+              >
+                <Text style={{ color: selectedPopularFood ? theme.text : theme.textSecondary, fontWeight: selectedPopularFood ? '600' : '400', fontSize: 13 }}>
+                  {selectedPopularFood ? selectedPopularFood.name : 'Select popular food...'}
+                </Text>
+                <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{dropdownExpanded ? '▲' : '▼'}</Text>
+              </TouchableOpacity>
+              
+              {dropdownExpanded && (
+                <ScrollView 
+                  style={[styles.dropdownList, { borderColor: theme.border, backgroundColor: theme.card }]}
+                  nestedScrollEnabled={true}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {getActiveFoodList().map((food, idx) => (
+                    <TouchableOpacity
+                      key={idx}
+                      style={[styles.dropdownItem, { borderBottomColor: theme.border }]}
+                      onPress={() => {
+                        setSelectedPopularFood(food);
+                        setDropdownExpanded(false);
+                        if (food.name.includes('Custom')) {
+                          setForm({ food_item: '', quantity_grams: '', calories: '', notes: '' });
+                        } else {
+                          // Strip emojis for database entry
+                          const cleanName = food.name.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF]/g, '').trim();
+                          setForm(f => ({ ...f, food_item: cleanName, quantity_grams: '', calories: '', notes: '' }));
+                        }
+                      }}
+                    >
+                      <Text style={{ color: theme.text, fontSize: 13, fontWeight: '500' }}>{food.name}</Text>
+                      {food.caloriesPer100g > 0 && (
+                        <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>{food.caloriesPer100g} kcal / 100g</Text>
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+
+            {selectedPopularFood && (
+              <View style={{ marginTop: 12 }}>
+                {selectedPopularFood.name.includes('Custom') ? (
+                  <View>
+                    <Input
+                      label="Custom Food Name"
+                      placeholder="e.g. Salmon bits"
+                      value={form.food_item}
+                      onChangeText={v => setForm(f => ({ ...f, food_item: v }))}
+                    />
+                    <Input
+                      label="Quantity (grams)"
+                      placeholder="e.g. 100"
+                      value={form.quantity_grams}
+                      onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))}
+                      keyboardType="number-pad"
+                    />
+                    <Input
+                      label="Total Calories (kcal)"
+                      placeholder="e.g. 180"
+                      value={form.calories}
+                      onChangeText={v => setForm(f => ({ ...f, calories: v }))}
+                      keyboardType="number-pad"
+                    />
+                  </View>
+                ) : (
+                  <View>
+                    <Input
+                      label={`Quantity of ${form.food_item} (grams)`}
+                      placeholder="e.g. 150"
+                      value={form.quantity_grams}
+                      onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))}
+                      keyboardType="number-pad"
+                    />
+                    <View style={[styles.autoCalcRow, { backgroundColor: theme.primaryLight, borderColor: theme.primary + '20' }]}>
+                      <Text style={[styles.autoCalcLabel, { color: theme.textSecondary }]}>Auto-Calculated Energy:</Text>
+                      <Text style={[styles.autoCalcValue, { color: theme.primary }]}>{getCalculatedFoodCalories()} kcal</Text>
+                    </View>
+                  </View>
+                )}
+
+                <Button
+                  title="➕ Add to Meal List"
+                  onPress={addFoodToMeal}
+                  variant="secondary"
+                  style={{ marginVertical: 8 }}
+                />
+              </View>
+            )}
+
+            {/* Draft Items List - Rendered outside of selectedPopularFood conditional block */}
+            {draftFoods.length > 0 && (
+              <View style={[styles.draftContainer, { borderColor: theme.border }]}>
+                <Text style={[styles.draftTitle, { color: theme.text }]}>🍽️ Current Meal Items ({draftFoods.length})</Text>
+                {draftFoods.map((item) => (
+                  <View key={item.id} style={[styles.draftItemRow, { borderBottomColor: theme.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.draftFoodName, { color: theme.text }]}>{item.food_item}</Text>
+                      <Text style={[styles.draftFoodSub, { color: theme.textSecondary }]}>{item.quantity_grams}g</Text>
+                    </View>
+                    <Text style={[styles.draftFoodCal, { color: theme.primary }]}>{item.calories} kcal</Text>
+                    <TouchableOpacity onPress={() => removeDraftFood(item.id)} style={styles.draftRemoveBtn}>
+                      <Text style={{ color: '#ef4444', fontSize: 16, fontWeight: '700' }}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* Live Recommendation & Comparison */}
+            {getIntakeFeedback() && (
+              <View style={[styles.feedbackBanner, { backgroundColor: getIntakeFeedback().bg, borderColor: getIntakeFeedback().color + '30' }]}>
+                {getIntakeFeedback().emoji ? (
+                  <Text style={{ fontSize: 18, marginRight: 10 }}>{getIntakeFeedback().emoji}</Text>
+                ) : null}
+                <Text style={[styles.feedbackText, { color: getIntakeFeedback().color }]}>{getIntakeFeedback().text}</Text>
+              </View>
+            )}
+
+            {/* Log button */}
+            {selectedPet?.id !== 'generic' && (draftFoods.length > 0 || selectedPopularFood) && (
+              <Button
+                title={draftFoods.length > 0 ? `Log Meal (${draftFoods.length + (form.food_item && parseFloat(form.quantity_grams) > 0 ? 1 : 0)} Items)` : "Log Food Intake"}
+                onPress={addLog}
+                loading={loading}
+                style={{ marginTop: 12 }}
+              />
+            )}
+          </Card>
+        </>
+      )}
 
       {/* Logs List */}
       {logs.length > 0 && (
@@ -132,14 +808,231 @@ const styles = StyleSheet.create({
   calDate: { width: 80, fontSize: 11 },
   calTrack: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },
   calFill: { height: '100%', borderRadius: 4 },
-  calNum: { width: 70, fontSize: 11, textAlign: 'right' },
+  calNum: { width: 100, fontSize: 11, textAlign: 'right' },
   sectionTitle: { fontSize: 16, fontWeight: '700', marginBottom: 12, marginTop: 8 },
-  foodGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  foodChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
-  foodChipText: { fontSize: 12, fontWeight: '600' },
-  foodCalText: { fontSize: 10, marginTop: 2 },
   logCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   logDate: { fontSize: 11 },
   logFood: { flex: 1, fontSize: 14, fontWeight: '600', marginHorizontal: 10 },
   logCal: { fontSize: 12, fontWeight: '600' },
+
+  /* Calculator styles */
+  calculatorCard: {
+    padding: 16,
+    marginBottom: 20,
+  },
+  calcSubtitle: {
+    fontSize: 13,
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  planTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  activeBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  activeBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  planInfoContainer: {
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    gap: 8,
+  },
+  planInfoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  planInfoLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  planInfoValue: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  premiumTargetBanner: {
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  premiumTargetLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+  },
+  premiumTargetVal: {
+    fontSize: 32,
+    fontWeight: '900',
+  },
+  planTip: {
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+  },
+  petChipScroll: {
+    flexDirection: 'row',
+    marginBottom: 20,
+    marginTop: 4,
+  },
+  petSelectChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    marginRight: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  petChipText: {
+    fontSize: 13,
+  },
+  fieldLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  dropdownContainer: {
+    marginBottom: 16,
+  },
+  dropdownHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  dropdownList: {
+    borderWidth: 1.5,
+    borderRadius: 12,
+    marginTop: 8,
+    maxHeight: 180,
+  },
+  dropdownItem: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  autoCalcRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderRadius: 10,
+    padding: 12,
+    borderWidth: 1,
+    marginVertical: 12,
+  },
+  autoCalcLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  autoCalcValue: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 14,
+    marginVertical: 12,
+  },
+  feedbackText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  draftContainer: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginVertical: 12,
+    backgroundColor: 'rgba(0, 0, 0, 0.02)',
+  },
+  draftTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  draftItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  draftFoodName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  draftFoodSub: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  draftFoodCal: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginHorizontal: 12,
+  },
+  draftRemoveBtn: {
+    padding: 6,
+    borderRadius: 6,
+  },
+  genericOptionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  genericSpeciesRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 8,
+  },
+  genericSpeciesBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingVertical: 10,
+  },
+  genericSpeciesBtnText: {
+    fontSize: 13,
+  },
+  genericBreedScroll: {
+    flexDirection: 'row',
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  genericBreedChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

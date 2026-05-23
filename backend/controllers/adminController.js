@@ -17,6 +17,16 @@ const getHealthOverview = async (req, res) => {
       supabase.from('ai_predictions').select('*').order('created_at', { ascending: false }),
     ]);
 
+    if (usersRes.error) {
+      console.error("Supabase Error fetching total users:", usersRes.error);
+    }
+    if (petsRes.error) {
+      console.error("Supabase Error fetching total pets:", petsRes.error);
+    }
+    if (predictionsRes.error) {
+      console.error("Supabase Error fetching predictions:", predictionsRes.error);
+    }
+
     const totalUsers = usersRes.count || 0;
     const totalPets = petsRes.count || 0;
 
@@ -49,22 +59,46 @@ const getHealthOverview = async (req, res) => {
       };
     });
 
-    // ── Most common detected conditions ────────────────────────────────────────
-    const conditionCounts = {};
+    // ── Most common detected conditions (separated) ────────────────────────────
+    const diseaseCounts = {};
+    const breedCounts = {};
+    const emotionCounts = {};
+
     predictions.forEach((p) => {
       const result = typeof p.result === 'string' ? JSON.parse(p.result) : p.result;
-      const condition =
-        result?.disease || result?.emotion || result?.breed || result?.predicted_class;
-      if (condition) {
-        const key = condition.charAt(0).toUpperCase() + condition.slice(1);
-        conditionCounts[key] = (conditionCounts[key] || 0) + 1;
+      const type = p.prediction_type || "";
+
+      if (type.startsWith("eye_disease")) {
+        const disease = result?.disease || result?.predicted_class;
+        if (disease && disease.toLowerCase() !== "healthy") {
+          const key = disease.charAt(0).toUpperCase() + disease.slice(1);
+          diseaseCounts[key] = (diseaseCounts[key] || 0) + 1;
+        }
+      } else if (type.startsWith("breed")) {
+        const breed = result?.breed || result?.predicted_class;
+        if (breed) {
+          const key = breed.charAt(0).toUpperCase() + breed.slice(1);
+          breedCounts[key] = (breedCounts[key] || 0) + 1;
+        }
+      } else if (type.startsWith("emotion")) {
+        const emotion = result?.emotion || result?.predicted_class;
+        if (emotion) {
+          const key = emotion.charAt(0).toUpperCase() + emotion.slice(1);
+          emotionCounts[key] = (emotionCounts[key] || 0) + 1;
+        }
       }
     });
 
-    const commonConditions = Object.entries(conditionCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([condition, count]) => ({ condition, count }));
+    const getTopList = (countsObj, limit = 5) => {
+      return Object.entries(countsObj)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, limit)
+        .map(([name, count]) => ({ name, count }));
+    };
+
+    const commonDiseases = getTopList(diseaseCounts, 5);
+    const commonBreeds = getTopList(breedCounts, 5);
+    const commonEmotions = getTopList(emotionCounts, 5);
 
     // ── AI Prediction Statistics by type ────────────────────────────────────────
     const typeCounts = {};
@@ -93,7 +127,10 @@ const getHealthOverview = async (req, res) => {
         totalHealthChecks,
         criticalCases: criticalCases.length,
         recentUploads,
-        commonConditions,
+        commonConditions: [],
+        commonDiseases,
+        commonBreeds,
+        commonEmotions,
         predictionStats,
       },
     });

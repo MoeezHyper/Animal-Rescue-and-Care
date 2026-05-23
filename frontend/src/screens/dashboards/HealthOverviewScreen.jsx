@@ -131,6 +131,64 @@ const ConditionBar = ({ condition, count, maxCount }) => {
   );
 };
 
+const MostCommonRow = ({ icon, category, name, count, maxCount }) => {
+  const { theme } = useTheme();
+  const widthAnim = React.useRef(new Animated.Value(0)).current;
+  const fraction = maxCount > 0 ? count / maxCount : 0;
+
+  React.useEffect(() => {
+    Animated.timing(widthAnim, {
+      toValue: fraction,
+      duration: 800,
+      delay: 200,
+      useNativeDriver: false,
+    }).start();
+  }, [fraction]);
+
+  const barWidth = widthAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+  });
+
+  const getBgColor = () => {
+    if (category === "Disease") return "#ef444415";
+    if (category === "Breed") return "#22c55e15";
+    return "#3b82f615";
+  };
+
+  return (
+    <View style={styles.mcRow}>
+      <View style={[styles.mcIconCol, { backgroundColor: getBgColor() }]}>
+        <Text style={styles.mcIcon}>{icon}</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <View style={styles.mcMetaRow}>
+          <Text style={[styles.mcCategory, { color: theme.textSecondary }]}>
+            {category}
+          </Text>
+          <Text style={[styles.mcCount, { color: theme.primary }]}>
+            {count} check{count !== 1 ? "s" : ""}
+          </Text>
+        </View>
+        <Text style={[styles.mcName, { color: theme.text }]} numberOfLines={1}>
+          {name}
+        </Text>
+        <View style={[styles.mcBarBg, { backgroundColor: theme.border }]}>
+          <Animated.View
+            style={[
+              styles.mcBarFill,
+              {
+                width: barWidth,
+                backgroundColor: theme.primary,
+              },
+            ]}
+          />
+        </View>
+      </View>
+    </View>
+  );
+};
+
 export default function HealthOverviewScreen({ navigation }) {
   const { theme } = useTheme();
   const [data, setData] = useState(null);
@@ -208,14 +266,28 @@ export default function HealthOverviewScreen({ navigation }) {
     totalHealthChecks = 0,
     criticalCases = 0,
     recentUploads = [],
-    commonConditions = [],
+    commonDiseases = [],
+    commonBreeds = [],
+    commonEmotions = [],
     predictionStats = {},
   } = data || {};
 
-  const maxConditionCount =
-    commonConditions.length > 0
-      ? Math.max(...commonConditions.map((c) => c.count))
+  const maxDiseaseCount =
+    commonDiseases.length > 0
+      ? Math.max(...commonDiseases.map((c) => c.count))
       : 1;
+
+  const maxBreedCount =
+    commonBreeds.length > 0
+      ? Math.max(...commonBreeds.map((c) => c.count))
+      : 1;
+
+  const maxEmotionCount =
+    commonEmotions.length > 0
+      ? Math.max(...commonEmotions.map((c) => c.count))
+      : 1;
+
+  const displayedUploads = recentUploads.slice(0, 3);
 
   return (
     <ScrollView
@@ -333,59 +405,86 @@ export default function HealthOverviewScreen({ navigation }) {
         )}
       </Card>
 
-      {/* ── Most Common Conditions ─────────────────────────────── */}
-      {commonConditions.length > 0 && (
+      {/* ── Most Common Trends ─────────────────────────────────── */}
+      {(commonDiseases.length > 0 || commonBreeds.length > 0 || commonEmotions.length > 0) && (
         <>
           <Text style={[styles.sectionTitle, { color: theme.text }]}>
-            Most Common Detected Conditions
+            Most Common
           </Text>
-          <Card>
-            {commonConditions.map((c, i) => (
-              <ConditionBar
-                key={i}
-                condition={c.condition}
-                count={c.count}
-                maxCount={maxConditionCount}
+          <Card style={styles.mcCardContainer}>
+            {commonDiseases.length > 0 && (
+              <MostCommonRow
+                icon="👁️"
+                category="Disease"
+                name={commonDiseases[0].name}
+                count={commonDiseases[0].count}
+                maxCount={totalHealthChecks || 1}
               />
-            ))}
+            )}
+
+            {commonBreeds.length > 0 && (
+              <View style={[styles.mcDivider, { borderTopColor: theme.border }]}>
+                <MostCommonRow
+                  icon="🐾"
+                  category="Breed"
+                  name={commonBreeds[0].name}
+                  count={commonBreeds[0].count}
+                  maxCount={totalHealthChecks || 1}
+                />
+              </View>
+            )}
+
+            {commonEmotions.length > 0 && (
+              <View style={[styles.mcDivider, { borderTopColor: theme.border }]}>
+                <MostCommonRow
+                  icon="😺"
+                  category="Emotion"
+                  name={commonEmotions[0].name}
+                  count={commonEmotions[0].count}
+                  maxCount={totalHealthChecks || 1}
+                />
+              </View>
+            )}
           </Card>
         </>
       )}
 
       {/* ── Recent Uploads ─────────────────────────────────────── */}
-      {recentUploads.length > 0 && (
+      {displayedUploads.length > 0 && (
         <>
           <Text style={[styles.sectionTitle, { color: theme.text }]}>
             Recent Uploads
           </Text>
-          {recentUploads.map((u) => (
+          {displayedUploads.map((u) => (
             <Card key={u.id} style={styles.uploadCard}>
               <View style={styles.uploadTop}>
                 <View
                   style={[
                     styles.uploadTypeBadge,
-                    { backgroundColor: "#6366f118" },
+                    { backgroundColor: theme.primaryLight || "#6366f118" },
                   ]}
                 >
-                  <Text style={[styles.uploadTypeText, { color: "#6366f1" }]}>
+                  <Text style={[styles.uploadTypeText, { color: theme.primary }]}>
                     {formatType(u.prediction_type)}
                   </Text>
                 </View>
-                <Text
-                  style={[
-                    styles.uploadConfidence,
-                    {
-                      color:
-                        u.confidence >= 70
-                          ? "#22c55e"
-                          : u.confidence >= 40
-                          ? "#f59e0b"
-                          : "#ef4444",
-                    },
-                  ]}
-                >
-                  {u.confidence?.toFixed(1)}%
-                </Text>
+                {u.confidence != null && (
+                  <Text
+                    style={[
+                      styles.uploadConfidence,
+                      {
+                        color:
+                          u.confidence >= 70
+                            ? "#22c55e"
+                            : u.confidence >= 40
+                            ? "#f59e0b"
+                            : "#ef4444",
+                      },
+                    ]}
+                  >
+                    {u.confidence?.toFixed(1)}%
+                  </Text>
+                )}
               </View>
               <Text style={[styles.uploadResult, { color: theme.text }]}>
                 {u.result_summary}
@@ -403,6 +502,22 @@ export default function HealthOverviewScreen({ navigation }) {
               </Text>
             </Card>
           ))}
+          {recentUploads.length > 3 && (
+            <TouchableOpacity
+              onPress={() => navigation.navigate("AllUploads", { uploads: recentUploads })}
+              style={[
+                styles.showMoreBtn,
+                {
+                  borderColor: theme.primary,
+                  backgroundColor: theme.primaryLight || theme.primary + "12",
+                },
+              ]}
+            >
+              <Text style={[styles.showMoreText, { color: theme.primary }]}>
+                Show More ({recentUploads.length})
+              </Text>
+            </TouchableOpacity>
+          )}
         </>
       )}
 
@@ -415,6 +530,19 @@ const styles = StyleSheet.create({
   container: { padding: 20, paddingTop: 56, paddingBottom: 40 },
   center: { alignItems: "center", justifyContent: "center" },
   loadingText: { marginTop: 12, fontSize: 14 },
+  showMoreBtn: {
+    marginTop: 12,
+    marginHorizontal: 4,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  showMoreText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
   retryBtn: {
     paddingHorizontal: 24,
     paddingVertical: 10,
@@ -535,4 +663,67 @@ const styles = StyleSheet.create({
   uploadConfidence: { fontSize: 15, fontWeight: "800" },
   uploadResult: { fontSize: 15, fontWeight: "700", marginBottom: 4 },
   uploadDate: { fontSize: 11 },
+
+  /* Most Common Section */
+  mcCardContainer: {
+    padding: 16,
+    borderRadius: 18,
+    elevation: 3,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    marginBottom: 8,
+  },
+  mcRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+    paddingVertical: 4,
+  },
+  mcIconCol: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mcIcon: {
+    fontSize: 22,
+  },
+  mcMetaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 2,
+  },
+  mcCategory: {
+    fontSize: 11,
+    fontWeight: "800",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  mcCount: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  mcName: {
+    fontSize: 16,
+    fontWeight: "800",
+    marginBottom: 8,
+  },
+  mcBarBg: {
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  mcBarFill: {
+    height: 6,
+    borderRadius: 3,
+  },
+  mcDivider: {
+    borderTopWidth: 1,
+    marginTop: 12,
+    paddingTop: 12,
+  },
 });

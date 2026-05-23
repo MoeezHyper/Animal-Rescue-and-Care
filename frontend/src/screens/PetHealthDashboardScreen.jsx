@@ -25,10 +25,12 @@ export default function PetHealthDashboardScreen({ navigation }) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [newPetName, setNewPetName] = useState("");
   const [newPetSpecies, setNewPetSpecies] = useState("Cat");
+  const [newPetBreed, setNewPetBreed] = useState("");
   const [addingPet, setAddingPet] = useState(false);
   const [menuPetId, setMenuPetId] = useState(null);
   const [editingPet, setEditingPet] = useState(null);
   const [editName, setEditName] = useState("");
+  const [editBreed, setEditBreed] = useState("");
 
   // Reload data every time this screen comes into focus (e.g. after AI scan).
   useFocusEffect(
@@ -61,9 +63,14 @@ export default function PetHealthDashboardScreen({ navigation }) {
     }
     setAddingPet(true);
     try {
-      await petApi.create({ name: trimmed, species: newPetSpecies });
+      await petApi.create({
+        name: trimmed,
+        species: newPetSpecies,
+        breed: newPetBreed.trim() || null,
+      });
       setNewPetName("");
       setNewPetSpecies("Cat");
+      setNewPetBreed("");
       setShowAddForm(false);
       await load();
     } catch (err) {
@@ -100,6 +107,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
     setMenuPetId(null);
     setEditingPet(pet);
     setEditName(pet.name);
+    setEditBreed(pet.breed || "");
   };
 
   const handleRenamePet = async () => {
@@ -108,12 +116,16 @@ export default function PetHealthDashboardScreen({ navigation }) {
       return Alert.alert("Name Required", "Please enter a name for your pet.");
     }
     try {
-      await petApi.update(editingPet.id, { name: trimmed });
+      await petApi.update(editingPet.id, {
+        name: trimmed,
+        breed: editBreed.trim() || null,
+      });
       setEditingPet(null);
       setEditName("");
+      setEditBreed("");
       await load();
     } catch (err) {
-      Alert.alert("Error", err?.message || "Failed to rename pet.");
+      Alert.alert("Error", err?.message || "Failed to update pet details.");
     }
   };
 
@@ -325,6 +337,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
                   petId: pet.id,
                   petName: pet.name,
                   petSpecies: pet.species,
+                  petBreed: pet.breed,
                 })
               }
               activeOpacity={0.8}
@@ -432,7 +445,31 @@ export default function PetHealthDashboardScreen({ navigation }) {
               onStartShouldSetResponder={() => true}
             >
               <Text style={[styles.modalTitle, { color: theme.text }]}>
-                ✏️ Rename Pet
+                ✏️ Edit Pet Details
+              </Text>
+
+              <Text style={[styles.formLabel, { color: theme.text, marginBottom: 6 }]}>
+                Pet Name
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    color: theme.text,
+                    borderColor: theme.border,
+                    backgroundColor: theme.surface || theme.background,
+                    marginBottom: 12,
+                  },
+                ]}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="New name"
+                placeholderTextColor={theme.textSecondary}
+                autoFocus
+              />
+
+              <Text style={[styles.formLabel, { color: theme.text, marginBottom: 6 }]}>
+                Breed
               </Text>
               <TextInput
                 style={[
@@ -443,11 +480,10 @@ export default function PetHealthDashboardScreen({ navigation }) {
                     backgroundColor: theme.surface || theme.background,
                   },
                 ]}
-                value={editName}
-                onChangeText={setEditName}
-                placeholder="New name"
+                value={editBreed}
+                onChangeText={setEditBreed}
+                placeholder="Breed"
                 placeholderTextColor={theme.textSecondary}
-                autoFocus
               />
               <View style={styles.modalBtnRow}>
                 <Button

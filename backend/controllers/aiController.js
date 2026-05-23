@@ -442,6 +442,18 @@ const detectBreedByType = async (req, res, species) => {
       confidence: result.confidence * 100,
     });
 
+    // Automatically update the pet's breed column in the database with the breed test result
+    if (pet_id && pet_id !== "null" && pet_id !== "undefined" && result && result.breed) {
+      try {
+        await supabase
+          .from("pets")
+          .update({ breed: result.breed })
+          .eq("id", pet_id);
+      } catch (dbErr) {
+        console.error("Failed to automatically update pet breed column:", dbErr);
+      }
+    }
+
     if (!saveResult.data) {
       return res.json({
         success: true,
