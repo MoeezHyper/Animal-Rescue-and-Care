@@ -1,11 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+
 import { useTheme } from '../context/ThemeContext';
 import { vaccinationApi } from '../api/index';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Badge } from '../components/Badge';
+import {
+  getCachedVaccinations,
+  setCachedVaccinations,
+  invalidateVaccinationsCache,
+} from '../utils/petHealthCache';
+
 
 export default function VaccinationManagementScreen({ navigation }) {
   const { theme } = useTheme();
@@ -13,28 +20,48 @@ export default function VaccinationManagementScreen({ navigation }) {
   const [upcoming, setUpcoming] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [fetchLoading, setFetchLoading] = useState(true);
   const [form, setForm] = useState({ pet_id: '', vaccine_name: '', administered_date: '', next_due_date: '', batch_number: '', notes: '' });
+
 
   useEffect(() => { loadData(); }, []);
 
-  const loadData = async () => {
+  const loadData = async ({ forceRefresh = false } = {}) => {
+    // ── 1. Try cache first ────────────────────────────────────────────
+    if (!forceRefresh) {
+      const cached = await getCachedVaccinations();
+      if (cached !== null) {
+        setUpcoming(cached);
+        setFetchLoading(false);
+        return;
+      }
+    }
+
+    // ── 2. Cache miss / force — fetch from backend ────────────────────
     try {
       const res = await vaccinationApi.getUpcoming();
-      setUpcoming(res.data.vaccinations || []);
+      const fresh = res.data.vaccinations || [];
+      setUpcoming(fresh);
+      setCachedVaccinations(fresh);
     } catch (e) {}
+    setFetchLoading(false);
   };
+
 
   const submit = async () => {
     if (!form.vaccine_name || !form.administered_date) return Alert.alert('Missing Info');
     setLoading(true);
     try {
       await vaccinationApi.add(form);
-      Alert.alert('✅ Saved', 'Vaccination record added!');
+      Alert.alert('\u2705 Saved', 'Vaccination record added!');
       setShowForm(false);
-      loadData();
+      // Invalidate cache then reload fresh
+      await invalidateVaccinationsCache();
+      loadData({ forceRefresh: true });
     } catch (err) { Alert.alert('Error', err.message); }
     finally { setLoading(false); }
   };
+
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container}>
@@ -57,7 +84,15 @@ export default function VaccinationManagementScreen({ navigation }) {
       )}
 
       <Text style={[styles.sectionTitle, { color: theme.warning || theme.error }]}>⏰ Upcoming Due Dates</Text>
-      {upcoming.length === 0 ? (
+
+      {fetchLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={theme.primary} />
+          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
+            Loading vaccinations...
+          </Text>
+        </View>
+      ) : upcoming.length === 0 ? (
         <Card style={styles.emptyCard}><Text style={[styles.emptyText, { color: theme.textSecondary }]}>🎉 No upcoming vaccinations</Text></Card>
       ) : upcoming.map(v => (
         <Card key={v.id} style={[styles.vaccCard, { borderLeftColor: theme.warning, borderLeftWidth: 4 }]}>
@@ -76,6 +111,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: '800', marginBottom: 20 },
   formTitle: { fontSize: 16, fontWeight: '700', marginBottom: 16 },
   sectionTitle: { fontSize: 17, fontWeight: '700', marginTop: 16, marginBottom: 12 },
+  loadingContainer: { alignItems: 'center', paddingVertical: 40, gap: 12 },
+  loadingText: { fontSize: 13, fontWeight: '600' },
   emptyCard: { alignItems: 'center', padding: 20 },
   emptyText: { fontSize: 14 },
   vaccCard: { marginBottom: 8, paddingLeft: 16 },

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { petApi, vaccinationApi, appointmentApi } from "../../api/index";
@@ -19,18 +20,24 @@ export default function UserDashboardScreen({ navigation }) {
   const [upcoming, setUpcoming] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [])
+  );
 
   const loadData = async () => {
     try {
-      const [petsRes, vaccRes] = await Promise.all([
+      const [petsRes, vaccRes] = await Promise.allSettled([
         petApi.getAll(),
         vaccinationApi.getUpcoming(),
       ]);
-      setPets(petsRes.data.pets || []);
-      setUpcoming(vaccRes.data.vaccinations || []);
+      if (petsRes.status === "fulfilled") {
+        setPets(petsRes.value.data.pets || []);
+      }
+      if (vaccRes.status === "fulfilled") {
+        setUpcoming(vaccRes.value.data.vaccinations || []);
+      }
     } catch (e) {}
   };
 
@@ -42,9 +49,9 @@ export default function UserDashboardScreen({ navigation }) {
 
   const QUICK_ACTIONS = [
     { emoji: "🐾", label: "Pet Health", screen: "PetHealth" },
-    { emoji: "😺", label: "Emotion AI", screen: "EmotionDetection" },
-    { emoji: "👁️", label: "Eye Scan", screen: "EyeDisease" },
-    { emoji: "🐶", label: "Breed ID", screen: "BreedDetection" },
+    { emoji: "😺", label: "Emotion Detection", screen: "EmotionDetection" },
+    { emoji: "👁️", label: "Eye Disease Detection", screen: "EyeDisease" },
+    { emoji: "🐶", label: "Breed Detection", screen: "BreedDetection" },
     { emoji: "🥗", label: "Nutrition", screen: "Nutrition" },
     { emoji: "📄", label: "Records", screen: "MedicalRecords" },
     { emoji: "📍", label: "Report", screen: "StreetReport" },
@@ -84,31 +91,41 @@ export default function UserDashboardScreen({ navigation }) {
 
       {/* Stats Row */}
       <View style={styles.statsRow}>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>🐾</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {pets.length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            My Pets
-          </Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>💉</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {upcoming.length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Due Vaccines
-          </Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>🏠</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>Active</Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Adoptions
-          </Text>
-        </Card>
+        <TouchableOpacity
+          onPress={() => navigation.navigate("PetHealth")}
+          activeOpacity={0.8}
+          style={{ flex: 1 }}
+        >
+          <Card style={styles.statCard}>
+            <Text style={[styles.statEmoji, { color: theme.primary }]}>✦</Text>
+            <Text style={[styles.statNum, { color: theme.text }]}>
+              {pets.length}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              My Pets
+            </Text>
+          </Card>
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Card style={styles.statCard}>
+            <Text style={styles.statEmoji}>💉</Text>
+            <Text style={[styles.statNum, { color: theme.text }]}>
+              {upcoming.length}
+            </Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              Due Vaccines
+            </Text>
+          </Card>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Card style={styles.statCard}>
+            <Text style={styles.statEmoji}>🏠</Text>
+            <Text style={[styles.statNum, { color: theme.text }]}>Active</Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              Adoptions
+            </Text>
+          </Card>
+        </View>
       </View>
 
       {/* Quick Actions */}
@@ -131,43 +148,6 @@ export default function UserDashboardScreen({ navigation }) {
           </View>
         ))}
       </View>
-
-      {/* My Pets */}
-      {pets.length > 0 && (
-        <>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>
-            My Pets
-          </Text>
-          {pets.slice(0, 3).map((pet) => (
-            <TouchableOpacity
-              key={pet.id}
-              onPress={() =>
-                navigation.navigate("PetDetail", {
-                  petId: pet.id,
-                  petName: pet.name,
-                  petSpecies: pet.species,
-                  petBreed: pet.breed,
-                })
-              }
-              activeOpacity={0.8}
-            >
-              <Card style={styles.petCard}>
-                <Text style={styles.petEmoji}>
-                  {pet.species === "Cat" ? "🐱" : "🐶"}
-                </Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.petName, { color: theme.text }]}>
-                    {pet.name}
-                  </Text>
-                  <Text style={[styles.petInfo, { color: theme.textSecondary }]}>
-                    {pet.breed || "Unknown Breed"} · {pet.age_years}y · {pet.gender}
-                  </Text>
-                </View>
-              </Card>
-            </TouchableOpacity>
-          ))}
-        </>
-      )}
 
       {/* Upcoming Vaccinations */}
       {upcoming.length > 0 && (
@@ -239,10 +219,6 @@ const styles = StyleSheet.create({
   },
   actionEmoji: { fontSize: 30, marginBottom: 4 },
   actionLabel: { fontSize: 12, fontWeight: "700", textAlign: "center" },
-  petCard: { flexDirection: "row", alignItems: "center", gap: 12 },
-  petEmoji: { fontSize: 32 },
-  petName: { fontSize: 16, fontWeight: "700" },
-  petInfo: { fontSize: 12, marginTop: 2 },
   vaccCard: { borderLeftWidth: 4, paddingLeft: 12 },
   vaccName: { fontSize: 15, fontWeight: "600" },
   vaccDate: { fontSize: 12, fontWeight: "600", marginTop: 2 },

@@ -6,11 +6,14 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
+  ActivityIndicator,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi } from "../api/index";
 import { Card } from "../components/Card";
+import { getCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
+
 
 export default function PetDetailScreen({ navigation, route }) {
   const { theme } = useTheme();
@@ -20,6 +23,7 @@ export default function PetDetailScreen({ navigation, route }) {
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [isCacheMiss, setIsCacheMiss] = useState(false);
 
   // Reload predictions every time this screen is focused (after AI scans).
   useFocusEffect(
@@ -28,19 +32,39 @@ export default function PetDetailScreen({ navigation, route }) {
     }, [petId])
   );
 
-  const loadHistory = async () => {
+  const loadHistory = async ({ forceRefresh = false } = {}) => {
+    // ── 1. Try per-pet cache first ────────────────────────────────────
+    if (!forceRefresh) {
+      const cached = await getCachedAIPet(petId);
+      if (cached !== null) {
+        setHistory(cached);
+        setLoadingHistory(false);
+        setIsCacheMiss(false);
+        return;
+      }
+    }
+
+    // ── 2. Cache miss / forceRefresh — fetch from backend ──────────────
+    setIsCacheMiss(true);
+    if (!refreshing) {
+      setLoadingHistory(true);
+    }
     try {
       const res = await aiApi.getHistory({ pet_id: petId });
-      setHistory(res.data.predictions || []);
+      const fresh = res.data.predictions || [];
+      setHistory(fresh);
+      setCachedAIPet(petId, fresh);
     } catch (e) {}
     setLoadingHistory(false);
   };
 
+
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadHistory();
+    await loadHistory({ forceRefresh: true });
     setRefreshing(false);
   };
+
 
   const isCat = petSpecies === "Cat";
   const AI_MODULES = [
@@ -143,6 +167,22 @@ export default function PetDetailScreen({ navigation, route }) {
     return d.toLocaleDateString();
   };
 
+  if (loadingHistory && isCacheMiss) {
+    return (
+      <View
+        style={[
+          styles.loadingContainer,
+          { backgroundColor: theme.background },
+        ]}
+      >
+        <ActivityIndicator size="large" color={theme.primary} />
+        <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
+          Loading pet details...
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
@@ -234,7 +274,7 @@ export default function PetDetailScreen({ navigation, route }) {
       {/* Stats */}
       <View style={styles.statsRow}>
         <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>🤖</Text>
+          <Text style={[styles.statEmoji, { color: theme.primary }]}>⛶</Text>
           <Text style={[styles.statNum, { color: theme.text }]}>
             {history.length}
           </Text>
@@ -243,7 +283,7 @@ export default function PetDetailScreen({ navigation, route }) {
           </Text>
         </Card>
         <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>✅</Text>
+          <Text style={[styles.statEmoji, { color: theme.primary }]}>✓</Text>
           <Text style={[styles.statNum, { color: theme.text }]}>
             {history.filter((h) => h.confidence >= 80).length}
           </Text>
@@ -290,6 +330,13 @@ export default function PetDetailScreen({ navigation, route }) {
       </Text>
       {loadingHistory ? (
         <Card style={styles.emptyCard}>
+          {isCacheMiss && (
+            <ActivityIndicator
+              size="small"
+              color={theme.primary}
+              style={{ marginBottom: 12 }}
+            />
+          )}
           <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
             Loading predictions...
           </Text>
@@ -305,9 +352,20 @@ export default function PetDetailScreen({ navigation, route }) {
           </Text>
         </Card>
       ) : (
-        <>
+        <Card style={styles.predictionsCard}>
           {history.slice(0, 3).map((h, i) => (
-            <Card key={h.id || i} style={styles.histCard}>
+            <View
+              key={h.id || i}
+              style={[
+                styles.histRow,
+                i > 0 && {
+                  borderTopWidth: 1,
+                  borderTopColor: theme.border,
+                  paddingTop: 12,
+                  marginTop: 12,
+                },
+              ]}
+            >
               <Text style={styles.histEmoji}>
                 {getTypeIcon(h.prediction_type)}
               </Text>
@@ -346,11 +404,19 @@ export default function PetDetailScreen({ navigation, route }) {
                   </Text>
                 </View>
               )}
-            </Card>
+            </View>
           ))}
           {history.length > 3 && (
             <TouchableOpacity
-              style={[styles.showMoreBtn, { borderColor: theme.border }]}
+              style={[
+                styles.showMoreInlineBtn,
+                {
+                  borderTopWidth: 1,
+                  borderTopColor: theme.border,
+                  paddingTop: 12,
+                  marginTop: 12,
+                },
+              ]}
               onPress={() =>
                 navigation.navigate("AllPredictions", {
                   petId,
@@ -360,12 +426,12 @@ export default function PetDetailScreen({ navigation, route }) {
               }
               activeOpacity={0.7}
             >
-              <Text style={[styles.showMoreText, { color: theme.primary }]}>
+              <Text style={[styles.showMoreText, { color: theme.primary, textAlign: "center" }]}>
                 Show All {history.length} Predictions →
               </Text>
             </TouchableOpacity>
           )}
-        </>
+        </Card>
       )}
     </ScrollView>
   );
@@ -444,11 +510,13 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, textAlign: "center" },
 
   // History
-  histCard: {
+  predictionsCard: {
+    padding: 16,
+  },
+  histRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    marginBottom: 4,
   },
   histEmoji: { fontSize: 26 },
   histType: { fontSize: 13, fontWeight: "700" },
@@ -458,13 +526,21 @@ const styles = StyleSheet.create({
   confText: { fontSize: 12, fontWeight: "700" },
 
   // Show More
-  showMoreBtn: {
+  showMoreInlineBtn: {
     alignItems: "center",
-    paddingVertical: 14,
-    marginTop: 8,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderStyle: "dashed",
+    justifyContent: "center",
   },
   showMoreText: { fontSize: 14, fontWeight: "700" },
+  loadingContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "transparent",
+    gap: 14,
+  },
+  loadingText: {
+    fontSize: 14,
+    fontWeight: "600",
+    marginTop: 8,
+  },
 });

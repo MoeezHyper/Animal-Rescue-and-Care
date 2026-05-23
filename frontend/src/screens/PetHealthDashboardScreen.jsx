@@ -16,12 +16,22 @@ import { useTheme } from "../context/ThemeContext";
 import { petApi, aiApi } from "../api/index";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
+import {
+  getCachedPets,
+  setCachedPets,
+  getCachedAIAll,
+  setCachedAIAll,
+  invalidatePetsCache,
+  invalidateAICache,
+} from "../utils/petHealthCache";
+
 
 export default function PetHealthDashboardScreen({ navigation }) {
   const { theme } = useTheme();
   const [pets, setPets] = useState([]);
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newPetName, setNewPetName] = useState("");
   const [newPetSpecies, setNewPetSpecies] = useState("Cat");
@@ -39,22 +49,53 @@ export default function PetHealthDashboardScreen({ navigation }) {
     }, [])
   );
 
-  const load = async () => {
+  const load = async ({ forceRefresh = false } = {}) => {
     try {
+      // ── 1. Try AsyncStorage cache first ────────────────────────────────
+      if (!forceRefresh) {
+        const [cachedPets, cachedHistory] = await Promise.all([
+          getCachedPets(),
+          getCachedAIAll(),
+        ]);
+        if (cachedPets !== null && cachedHistory !== null) {
+          setPets(cachedPets);
+          setHistory(cachedHistory);
+          setInitialLoading(false);
+          return;
+        }
+      }
+
+      // ── 2. Cache miss / forceRefresh — fetch from backend ──────────────
+      if (!refreshing) {
+        setInitialLoading(true);
+      }
       const [petsRes, histRes] = await Promise.allSettled([
         petApi.getAll(),
         aiApi.getHistory({}),
       ]);
-      if (petsRes.status === "fulfilled") setPets(petsRes.value.data.pets || []);
-      if (histRes.status === "fulfilled") setHistory(histRes.value.data.predictions || []);
+
+      if (petsRes.status === "fulfilled") {
+        const freshPets = petsRes.value.data.pets || [];
+        setPets(freshPets);
+        setCachedPets(freshPets);
+      }
+      if (histRes.status === "fulfilled") {
+        const freshHistory = histRes.value.data.predictions || [];
+        setHistory(freshHistory);
+        setCachedAIAll(freshHistory);
+      }
     } catch (e) {}
+    setInitialLoading(false);
   };
+
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load();
+    // Pull-to-refresh always bypasses cache for fresh data
+    await load({ forceRefresh: true });
     setRefreshing(false);
   };
+
 
   const handleAddPet = async () => {
     const trimmed = newPetName.trim();
@@ -72,13 +113,16 @@ export default function PetHealthDashboardScreen({ navigation }) {
       setNewPetSpecies("Cat");
       setNewPetBreed("");
       setShowAddForm(false);
-      await load();
+      // Invalidate pets cache then force a fresh load
+      await invalidatePetsCache();
+      await load({ forceRefresh: true });
     } catch (err) {
       Alert.alert("Error", err?.message || "Failed to add pet.");
     } finally {
       setAddingPet(false);
     }
   };
+
 
   const handleDeletePet = (pet) => {
     setMenuPetId(null);
@@ -93,7 +137,12 @@ export default function PetHealthDashboardScreen({ navigation }) {
           onPress: async () => {
             try {
               await petApi.delete(pet.id);
-              await load();
+              // Invalidate pets + AI caches for this pet, then reload fresh
+              await Promise.all([
+                invalidatePetsCache(),
+                invalidateAICache(pet.id),
+              ]);
+              await load({ forceRefresh: true });
             } catch (err) {
               Alert.alert("Error", err?.message || "Failed to delete pet.");
             }
@@ -102,6 +151,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
       ]
     );
   };
+
 
   const handleEditPet = (pet) => {
     setMenuPetId(null);
@@ -123,11 +173,14 @@ export default function PetHealthDashboardScreen({ navigation }) {
       setEditingPet(null);
       setEditName("");
       setEditBreed("");
-      await load();
+      // Invalidate pets cache then force a fresh load
+      await invalidatePetsCache();
+      await load({ forceRefresh: true });
     } catch (err) {
       Alert.alert("Error", err?.message || "Failed to update pet details.");
     }
   };
+
 
   const showPetMenu = (pet) => {
     setMenuPetId(menuPetId === pet.id ? null : pet.id);
@@ -184,10 +237,20 @@ export default function PetHealthDashboardScreen({ navigation }) {
         Manage your pets and track AI-powered health analysis
       </Text>
 
-      {/* Summary Stats — 2 cards only */}
+      {/* First-load spinner — shown only until initial data arrives */}
+      {initialLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={theme.primary} />
+          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
+            Loading your pets...
+          </Text>
+        </View>
+      ) : (
+        <>
+
       <View style={styles.statsRow}>
         <Card style={styles.statCard}>
-          <Text style={styles.emoji}>🐾</Text>
+          <Text style={[styles.emoji, { color: theme.primary }]}>✦</Text>
           <Text style={[styles.statNum, { color: theme.text }]}>
             {pets.length}
           </Text>
@@ -196,7 +259,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
           </Text>
         </Card>
         <Card style={styles.statCard}>
-          <Text style={styles.emoji}>🤖</Text>
+          <Text style={[styles.emoji, { color: theme.primary }]}>⛶</Text>
           <Text style={[styles.statNum, { color: theme.text }]}>
             {history.length}
           </Text>
@@ -505,6 +568,8 @@ export default function PetHealthDashboardScreen({ navigation }) {
           </TouchableOpacity>
         </Modal>
       )}
+      </>
+      )}
     </ScrollView>
   );
 }
@@ -514,6 +579,16 @@ const styles = StyleSheet.create({
   back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
   title: { fontSize: 24, fontWeight: "800", marginBottom: 6 },
   subtitle: { fontSize: 13, lineHeight: 20, marginBottom: 20 },
+
+  // First-load spinner
+  loadingContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 60,
+    gap: 14,
+  },
+  loadingText: { fontSize: 13, fontWeight: "600" },
 
   // Stats
   statsRow: { flexDirection: "row", gap: 10, marginBottom: 24 },

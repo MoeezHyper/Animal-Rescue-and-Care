@@ -2,6 +2,15 @@ const axios = require("axios");
 const FormData = require("form-data");
 const supabase = require("../config/supabase");
 const { uploadFile } = require("../utils/storageUpload");
+const cache = require("../utils/cache");
+
+const AI_TTL = 60; // 1 minute
+
+// Cache key helpers
+const aiAllKey    = (userId) => `ai_predictions_all_${userId}`;
+const aiPetKey    = (userId, petId) => `ai_predictions_pet_${petId}_user_${userId}`;
+const aiTypeKey   = (userId, type) => `ai_predictions_type_${type}_user_${userId}`;
+
 
 const FLASK_URL = process.env.FLASK_AI_URL || "http://localhost:5001";
 
@@ -18,8 +27,20 @@ const savePrediction = async (payload) => {
     return { data: null, error };
   }
 
+  // Invalidate all AI prediction cache keys for this user + pet so the
+  // next history fetch always returns fresh data including this new scan.
+  if (payload.user_id) {
+    cache.invalidate(aiAllKey(payload.user_id));
+    if (payload.pet_id) {
+      cache.invalidate(aiPetKey(payload.user_id, payload.pet_id));
+    }
+    // Invalidate type-scoped keys — simpler to just wipe all user-scoped patterns
+    cache.invalidatePattern(`ai_predictions_type_`);
+  }
+
   return { data, error: null };
 };
+
 
 // Generic function to call Flask AI
 const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
@@ -485,6 +506,22 @@ const detectDogBreed = async (req, res) => {
 const getAIPredictions = async (req, res) => {
   try {
     const { pet_id, type } = req.query;
+
+    // Build a deterministic cache key based on the query parameters
+    let cacheKey;
+    if (pet_id) {
+      cacheKey = aiPetKey(req.user.id, pet_id);
+    } else if (type) {
+      cacheKey = aiTypeKey(req.user.id, type);
+    } else {
+      cacheKey = aiAllKey(req.user.id);
+    }
+
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      return res.json({ success: true, predictions: cached, cached: true });
+    }
+
     let query = supabase
       .from("ai_predictions")
       .select("*")
@@ -494,11 +531,14 @@ const getAIPredictions = async (req, res) => {
     if (type) query = query.eq("prediction_type", type);
     const { data, error } = await query;
     if (error) throw error;
+
+    cache.set(cacheKey, data, AI_TTL);
     res.json({ success: true, predictions: data });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
+
 
 module.exports = {
   detectEmotion,

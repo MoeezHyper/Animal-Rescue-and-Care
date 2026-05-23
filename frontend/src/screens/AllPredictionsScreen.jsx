@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
+  ActivityIndicator,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../context/ThemeContext";
@@ -227,6 +228,11 @@ export default function AllPredictionsScreen({ navigation, route }) {
       {/* Predictions List */}
       {loading ? (
         <Card style={styles.emptyCard}>
+          <ActivityIndicator
+            size="small"
+            color={theme.primary}
+            style={{ marginBottom: 12 }}
+          />
           <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
             Loading predictions...
           </Text>

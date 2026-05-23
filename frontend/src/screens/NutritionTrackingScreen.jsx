@@ -5,6 +5,14 @@ import { nutritionApi, petApi } from '../api/index';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import {
+  getCachedLogs,
+  setCachedLogs,
+  getCachedSummary,
+  setCachedSummary,
+  invalidateCache,
+} from '../utils/nutritionCache';
+import { getCachedPets, setCachedPets } from '../utils/petHealthCache';
 
 const BREEDS = [
   { id: 'cat_bengal', name: 'Bengal Cat', type: 'cat', avgWeight: 5.0, factor: 1.4 },
@@ -152,6 +160,24 @@ export default function NutritionTrackingScreen({ navigation }) {
   }, [selectedPet]);
 
   const initGenericPet = async () => {
+    // ── 1. Try cache first ────────────────────────────────────────────
+    try {
+      const cachedPets = await getCachedPets();
+      if (cachedPets !== null) {
+        const realPets = cachedPets.filter(p => p.name !== 'Generic Tracker');
+        const virtualGenericPet = { id: 'generic', name: 'Generic Tracker', species: 'Other' };
+        setUserPets([virtualGenericPet, ...realPets]);
+        setSelectedPet(virtualGenericPet);
+        setPetId(virtualGenericPet.id);
+        setLogs([]);
+        setSummary({});
+        return;
+      }
+    } catch (err) {
+      console.log('Error checking pet cache:', err);
+    }
+
+    // ── 2. Cache miss — fetch from backend ────────────────────────────
     setLoading(true);
     try {
       const res = await petApi.getAll();
@@ -168,6 +194,11 @@ export default function NutritionTrackingScreen({ navigation }) {
       }
 
       const realPets = petsList.filter(p => p.name !== 'Generic Tracker');
+      try {
+        await setCachedPets(realPets);
+      } catch (cacheErr) {
+        console.log('Error caching pets list:', cacheErr);
+      }
       
       // Define a completely virtual (client-side only) generic pet profile
       const virtualGenericPet = { id: 'generic', name: 'Generic Tracker', species: 'Other' };
@@ -188,25 +219,48 @@ export default function NutritionTrackingScreen({ navigation }) {
 
 
 
-  const loadPetData = async (targetId) => {
+  const loadPetData = async (targetId, { forceRefresh = false } = {}) => {
     const activeId = targetId || petId;
     if (!activeId) return;
-    
+
     if (activeId === 'generic') {
       setLogs([]);
       setSummary({});
       return;
     }
 
+    // ── 1. Try AsyncStorage cache first (skip on forced refresh) ──────────
+    if (!forceRefresh) {
+      const [cachedLogs, cachedSummary] = await Promise.all([
+        getCachedLogs(activeId),
+        getCachedSummary(activeId),
+      ]);
+
+      if (cachedLogs !== null && cachedSummary !== null) {
+        // Both slices are fresh — populate state without hitting the network
+        setLogs(cachedLogs);
+        setSummary(cachedSummary);
+        return;
+      }
+    }
+
+    // ── 2. Cache miss / stale — fetch from backend ────────────────────────
     setPetLoadingId(activeId);
     setLoading(true);
     try {
       const [logsRes, summaryRes] = await Promise.all([
         nutritionApi.getLogs(activeId),
-        nutritionApi.getSummary(activeId)
+        nutritionApi.getSummary(activeId),
       ]);
-      setLogs(logsRes.data.logs || []);
-      setSummary(summaryRes.data.summary || {});
+      const freshLogs    = logsRes.data.logs || [];
+      const freshSummary = summaryRes.data.summary || {};
+
+      setLogs(freshLogs);
+      setSummary(freshSummary);
+
+      // Persist to AsyncStorage for subsequent fast loads
+      setCachedLogs(activeId, freshLogs);
+      setCachedSummary(activeId, freshSummary);
     } catch (e) {
       console.log('Error loading pet data:', e);
     } finally {
@@ -351,13 +405,16 @@ export default function NutritionTrackingScreen({ navigation }) {
           notes: ''
         });
       }
-      Alert.alert('Meal Logged!', itemsToLog.length > 1 
-        ? `Successfully logged ${itemsToLog.length} food items.` 
+      Alert.alert('Meal Logged!', itemsToLog.length > 1
+        ? `Successfully logged ${itemsToLog.length} food items.`
         : `Food intake recorded successfully!`);
       setForm({ food_item: '', quantity_grams: '', calories: '', notes: '' });
       setSelectedPopularFood(null);
       setDraftFoods([]);
-      await loadPetData(petId);
+
+      // Invalidate AsyncStorage cache so the reload always fetches fresh data
+      await invalidateCache(petId);
+      await loadPetData(petId, { forceRefresh: true });
     } catch (err) { Alert.alert('Error', err.message); }
     finally { setLoading(false); }
   };
@@ -486,6 +543,17 @@ export default function NutritionTrackingScreen({ navigation }) {
 
   const insight7Day = get7DayInsight();
 
+
+  if (loading && !selectedPet) {
+    return (
+      <View style={[styles.loadingContainer, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.primary} />
+        <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
+          Loading tracker...
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <ScrollView 
@@ -1277,5 +1345,17 @@ const styles = StyleSheet.create({
     marginRight: 8,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+    gap: 14,
+  },
+  loadingText: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 8,
   },
 });
