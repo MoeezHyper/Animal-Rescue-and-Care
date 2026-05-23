@@ -23,6 +23,9 @@ import EyeDiseaseDetectionScreen from "../screens/ai/EyeDiseaseDetectionScreen";
 import BreedSelectionScreen from "../screens/ai/BreedSelectionScreen";
 import BreedDetectionScreen from "../screens/ai/BreedDetectionScreen";
 import NutritionTrackingScreen from "../screens/NutritionTrackingScreen";
+import NutritionLogsScreen from "../screens/NutritionLogsScreen";
+import NutritionWeeklyDetailScreen from "../screens/NutritionWeeklyDetailScreen";
+import NutritionCaloriePlanDetailScreen from "../screens/NutritionCaloriePlanDetailScreen";
 import OCRMedicalRecordsScreen from "../screens/OCRMedicalRecordsScreen";
 import StreetAnimalReportingScreen from "../screens/StreetAnimalReportingScreen";
 import VetAppointmentsScreen from "../screens/VetAppointmentsScreen";
@@ -268,6 +271,9 @@ function HomeStack() {
       )}
 
       <Stack.Screen name="Nutrition" component={NutritionTrackingScreen} />
+      <Stack.Screen name="NutritionLogs" component={NutritionLogsScreen} />
+      <Stack.Screen name="NutritionWeeklyDetail" component={NutritionWeeklyDetailScreen} />
+      <Stack.Screen name="NutritionCaloriePlanDetail" component={NutritionCaloriePlanDetailScreen} />
       <Stack.Screen name="MedicalRecords" component={OCRMedicalRecordsScreen} />
       <Stack.Screen
         name="StreetReport"

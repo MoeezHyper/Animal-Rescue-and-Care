@@ -96,6 +96,7 @@ export default function NutritionTrackingScreen({ navigation }) {
   const [selectedActivity, setSelectedActivity] = useState('normal');
   const [genericSpecies, setGenericSpecies] = useState(null);
   const [genericBreedDropdownExpanded, setGenericBreedDropdownExpanded] = useState(false);
+  const [petLoadingId, setPetLoadingId] = useState(null);
 
   useEffect(() => {
     initGenericPet();
@@ -197,6 +198,7 @@ export default function NutritionTrackingScreen({ navigation }) {
       return;
     }
 
+    setPetLoadingId(activeId);
     setLoading(true);
     try {
       const [logsRes, summaryRes] = await Promise.all([
@@ -209,6 +211,7 @@ export default function NutritionTrackingScreen({ navigation }) {
       console.log('Error loading pet data:', e);
     } finally {
       setLoading(false);
+      setPetLoadingId(null);
     }
   };
 
@@ -377,14 +380,112 @@ export default function NutritionTrackingScreen({ navigation }) {
     return Math.round(rer * mult);
   };
 
-  if (loading && !petId) {
-    return (
-      <View style={{ flex: 1, backgroundColor: theme.background, justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" color={theme.primary} />
-        <Text style={{ marginTop: 12, color: theme.textSecondary, fontWeight: '600' }}>Setting up your nutrition dashboard...</Text>
-      </View>
-    );
-  }
+
+
+  // 7-day analytics — fixed 7-day window: today = Day 7, 6 days ago = Day 1
+  const buildFullDateRange = () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const range = [];
+    for (let i = 6; i >= 0; i--) {
+      const cursor = new Date(today);
+      cursor.setDate(today.getDate() - i);
+      const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+      const cal = summary[key];
+      range.push({
+        date: key,
+        cal: cal != null ? parseFloat(cal) : null,
+        dayNum: 7 - i, // Day 1 = 6 days ago, Day 7 = today
+        missed: cal == null,
+      });
+    }
+    return range;
+  };
+
+  const fullDateRange = buildFullDateRange();
+  const totalSpanDays = 7; // always a fixed 7-day window ending today
+  const total7DayConsumed = fullDateRange.reduce((sum, d) => sum + (d.cal || 0), 0);
+  // Target includes every span day — missed days count against the pet's goal
+  const target7Day = dailyCalorieTarget * totalSpanDays;
+  const progressPercent7Day = target7Day > 0 ? Math.min((total7DayConsumed / target7Day) * 100, 100) : 0;
+  const daysTracked = fullDateRange.filter(d => !d.missed).length;
+  // Average over all span days (not just tracked ones) — penalises missed days
+  const avgDailyConsumed = totalSpanDays > 0 ? total7DayConsumed / totalSpanDays : 0;
+  const calorieDiff = avgDailyConsumed - dailyCalorieTarget;
+  const missedDays = fullDateRange.filter(d => d.missed).length;
+
+  const get7DayInsight = () => {
+    if (totalSpanDays === 0 || dailyCalorieTarget === 0) return null;
+
+    const loggedDays = fullDateRange.filter(d => !d.missed);
+    const overDays   = loggedDays.filter(d => (d.cal / dailyCalorieTarget) > 1.10); // >110% = "over"
+    const underDays  = loggedDays.filter(d => (d.cal / dailyCalorieTarget) < 0.90); // <90%  = "low"
+    const worstDay   = loggedDays.reduce((max, d) => (!max || d.cal > max.cal ? d : max), null);
+
+    const trackedNote = `${loggedDays.length} of 7 days tracked`;
+    const missedNote  = missedDays > 0 ? `, ${missedDays} day${missedDays > 1 ? 's' : ''} missed` : '';
+    const weekSummary = `7-day total: ${total7DayConsumed.toFixed(0)} / ${target7Day} kcal (${trackedNote}${missedNote}).`;
+
+    // Priority 1: any day over 110% of daily target
+    if (overDays.length > 0) {
+      const worstExcess = Math.round(worstDay.cal - dailyCalorieTarget);
+      return {
+        status: 'over',
+        emoji: '↑',
+        heading: overDays.length === 1
+          ? '7-Day Summary · Daily Limit Exceeded'
+          : `7-Day Summary · ${overDays.length} Days Over Limit`,
+        text: `${worstDay.cal.toFixed(0)} kcal on ${worstDay.date} — ${worstExcess} kcal over the ${dailyCalorieTarget} kcal/day limit. ${weekSummary}`,
+        color: '#b91c1c',
+        bg: '#fee2e2',
+        border: '#fca5a5',
+      };
+    }
+
+    // Priority 2: all logged days under target
+    if (loggedDays.length > 0 && underDays.length === loggedDays.length) {
+      const deficit = Math.round(dailyCalorieTarget - (total7DayConsumed / loggedDays.length));
+      return {
+        status: 'under',
+        emoji: '↓',
+        heading: '7-Day Summary · Consistently Below Target',
+        text: `Every logged day was under the ${dailyCalorieTarget} kcal/day goal — avg ${deficit} kcal/day short. Add a snack or increase portions. ${weekSummary}`,
+        color: '#b45309',
+        bg: '#fef3c7',
+        border: '#fde68a',
+      };
+    }
+
+    // Priority 3: nothing logged
+    if (loggedDays.length === 0) {
+      return {
+        status: 'under',
+        emoji: '↓',
+        heading: '7-Day Summary · No Intake Logged',
+        text: `No meals were logged in the last 7 days. Start tracking daily to see your pet's nutrition health.`,
+        color: '#b45309',
+        bg: '#fef3c7',
+        border: '#fde68a',
+      };
+    }
+
+    // Priority 4: on track
+    const avgLogged = total7DayConsumed / loggedDays.length;
+    return {
+      status: 'ok',
+      emoji: '✓',
+      heading: '7-Day Summary · On Track',
+      text: `Avg ${avgLogged.toFixed(0)} kcal/day across logged days — within the ${dailyCalorieTarget} kcal/day target. ${weekSummary}`,
+      color: '#15803d',
+      bg: '#d1fae5',
+      border: '#86efac',
+    };
+  };
+
+
+  const insight7Day = get7DayInsight();
+
 
   return (
     <ScrollView 
@@ -404,6 +505,7 @@ export default function NutritionTrackingScreen({ navigation }) {
             <TouchableOpacity
               key={p.id}
               onPress={async () => {
+                if (petLoadingId) return;
                 setSelectedPet(p);
                 setPetId(p.id);
                 await loadPetData(p.id);
@@ -413,385 +515,482 @@ export default function NutritionTrackingScreen({ navigation }) {
                 {
                   backgroundColor: isSelected ? theme.primary : theme.card,
                   borderColor: isSelected ? theme.primary : theme.border,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
                 }
               ]}
             >
               <Text style={[styles.petChipText, { color: isSelected ? '#fff' : theme.text, fontWeight: isSelected ? '700' : '500' }]}>
-                {p.name === 'Generic Tracker' ? '🌍 Generic Tracker' : `${p.species?.toLowerCase() === 'cat' ? '🐱' : p.species?.toLowerCase() === 'dog' ? '🐶' : '🐾'} ${p.name}`}
+                {p.name === 'Generic Tracker' ? 'Generic Tracker' : `${p.species?.toLowerCase() === 'cat' ? '🐱' : p.species?.toLowerCase() === 'dog' ? '🐶' : '🐾'} ${p.name}`}
               </Text>
+              {petLoadingId === p.id && (
+                <ActivityIndicator size="small" color={isSelected ? '#fff' : theme.primary} />
+              )}
             </TouchableOpacity>
           );
         })}
       </ScrollView>
 
-      {/* Calorie Summary Card */}
-      {Object.keys(summary).length > 0 && (
-        <Card style={[styles.summaryCard, { borderColor: theme.primary }]}>
-          <Text style={[styles.summaryTitle, { color: theme.text }]}>📊 Last 7 Days Calories</Text>
-          {Object.entries(summary).map(([date, cal]) => (
-            <View key={date} style={styles.calRow}>
-              <Text style={[styles.calDate, { color: theme.textSecondary }]}>{date}</Text>
-              <View style={[styles.calTrack, { backgroundColor: theme.border }]}>
-                <View style={[styles.calFill, { width: `${Math.min((cal / dailyCalorieTarget) * 100, 100)}%`, backgroundColor: theme.primary }]} />
-              </View>
-              <Text style={[styles.calNum, { color: theme.text }]}>{cal.toFixed(0)} / {dailyCalorieTarget} kcal</Text>
-            </View>
-          ))}
+      {/* Dynamic Content Area */}
+      {selectedPet?.id !== 'generic' && petLoadingId === selectedPet?.id ? (
+        <Card style={{ marginVertical: 20, padding: 40, alignItems: 'center', justifyContent: 'center', borderColor: theme.border, borderWidth: 1 }}>
+          <ActivityIndicator size="large" color={theme.primary} style={{ marginBottom: 12 }} />
+          <Text style={{ fontSize: 13, color: theme.textSecondary, fontWeight: '600' }}>
+            Loading pet nutrition details...
+          </Text>
         </Card>
-      )}
-
-      {/* ── Auto-Calculated Calorie Plan ────────────────────────────── */}
-      {selectedPet?.id !== 'generic' ? (
-        <>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>🧮 Calorie Plan</Text>
-          <Card style={[styles.calculatorCard, { borderColor: theme.primary, borderWidth: 1.5 }]}>
-            {selectedBreed ? (
-              <View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <Text style={[styles.planTitle, { color: theme.text }]}>⚡ Auto-Calculated Target</Text>
-                  <View style={[styles.activeBadge, { backgroundColor: theme.primaryLight }]}>
-                    <Text style={[styles.activeBadgeText, { color: theme.primary }]}>Active</Text>
-                  </View>
-                </View>
-
-                <Text style={[styles.calcSubtitle, { color: theme.textSecondary }]}>
-                  Optimal daily calorie intake tailored specifically for <Text style={{ fontWeight: '700', color: theme.text }}>{selectedPet.name}</Text>.
-                </Text>
-
-                <View style={[styles.planInfoContainer, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
-                  <View style={styles.planInfoRow}>
-                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Species</Text>
-                    <Text style={[styles.planInfoValue, { color: theme.text }]}>
-                      {selectedPet.species === 'Cat' ? '🐱 Cat' : '🐶 Dog'}
-                    </Text>
-                  </View>
-                  <View style={styles.planInfoRow}>
-                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Breed</Text>
-                    <Text style={[styles.planInfoValue, { color: theme.text, fontWeight: '600' }]}>
-                      {selectedBreed.name}
-                    </Text>
-                  </View>
-                  <View style={styles.planInfoRow}>
-                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Weight Source</Text>
-                    <Text style={[styles.planInfoValue, { color: theme.text }]}>
-                      {selectedPet.weight_kg ? `Profile (${selectedPet.weight_kg} kg)` : `Breed Avg (${selectedBreed.avgWeight} kg)`}
-                    </Text>
-                  </View>
-                  <View style={styles.planInfoRow}>
-                    <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Calculation Formula</Text>
-                    <Text style={[styles.planInfoValue, { color: theme.textSecondary, fontSize: 11, fontStyle: 'italic' }]}>
-                      70 × W⁰.⁷⁵ × {selectedBreed.factor}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={[styles.premiumTargetBanner, { backgroundColor: theme.primaryLight, borderColor: theme.primary + "30" }]}>
-                  <Text style={[styles.premiumTargetLabel, { color: theme.primary }]}>DAILY ENERGY REQUIREMENT</Text>
-                  <Text style={[styles.premiumTargetVal, { color: theme.primary }]}>{dailyCalorieTarget} <Text style={{ fontSize: 16, fontWeight: '600' }}>kcal / day</Text></Text>
-                </View>
-              </View>
-            ) : (
-              <Text style={{ color: theme.textSecondary }}>No plan calculated.</Text>
-            )}
-          </Card>
-        </>
       ) : (
-        /* Generic Tracker Mode Custom Render */
-        <View style={{ marginBottom: 20 }}>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>🧮 Calorie Calculator</Text>
-          <Card style={{ borderColor: theme.border, borderWidth: 1 }}>
-            {/* Species Selector */}
-            <Text style={[styles.genericOptionLabel, { color: theme.text, marginBottom: 8 }]}>Select Species:</Text>
-            <View style={styles.genericSpeciesRow}>
+        <>
+          {/* Calorie Summary Card — slim tappable version */}
+          {Object.keys(summary).length > 0 && (
+            <>
+              <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 8 }]}>Last 7 Days Calories</Text>
               <TouchableOpacity
-                style={[
-                  styles.genericSpeciesBtn,
-                  {
-                    borderColor: genericSpecies === 'cat' ? theme.primary : theme.border,
-                    backgroundColor: genericSpecies === 'cat' ? theme.primaryLight : theme.card,
-                  }
-                ]}
-                onPress={() => {
-                  setGenericSpecies('cat');
-                  setSelectedBreed(null);
-                  setGenericBreedDropdownExpanded(false);
-                }}
+                activeOpacity={0.85}
+                onPress={() =>
+                  navigation.navigate('NutritionWeeklyDetail', {
+                    fullDateRange,
+                    dailyCalorieTarget,
+                    total7DayConsumed,
+                    target7Day,
+                    progressPercent7Day,
+                    insight7Day,
+                    petName: selectedPet?.name || '',
+                    daysTracked,
+                    missedDays,
+                  })
+                }
               >
-                <Text style={{ fontSize: 20 }}>🐱</Text>
-                <Text style={[styles.genericSpeciesBtnText, { color: theme.text, fontWeight: genericSpecies === 'cat' ? '700' : '500' }]}>Cat</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.genericSpeciesBtn,
-                  {
-                    borderColor: genericSpecies === 'dog' ? theme.primary : theme.border,
-                    backgroundColor: genericSpecies === 'dog' ? theme.primaryLight : theme.card,
-                  }
-                ]}
-                onPress={() => {
-                  setGenericSpecies('dog');
-                  setSelectedBreed(null);
-                  setGenericBreedDropdownExpanded(false);
-                }}
-              >
-                <Text style={{ fontSize: 20 }}>🐶</Text>
-                <Text style={[styles.genericSpeciesBtnText, { color: theme.text, fontWeight: genericSpecies === 'dog' ? '700' : '500' }]}>Dog</Text>
-              </TouchableOpacity>
-            </View>
+              <Card style={[styles.summaryCard, { borderColor: theme.primary }]}>
+                {/* Cumulative label row + Details hint — same vertical level */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <Text style={[styles.cumulativeLabel, { color: theme.textSecondary }]}>7-Day Cumulative Intake</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 10, color: theme.textSecondary, fontWeight: '600' }}>Details</Text>
+                    <Text style={{ fontSize: 12, color: theme.primary, fontWeight: '700', marginLeft: 3 }}>›</Text>
+                  </View>
+                </View>
 
-            {/* Filtered Breed Dropdown Selector */}
-            {genericSpecies && (
-              <View style={{ marginTop: 12 }}>
-                <Text style={[styles.genericOptionLabel, { color: theme.text, marginBottom: 6 }]}>Select Breed:</Text>
+                {/* Big value + percentage */}
+                <View style={[styles.cumulativeHeader, { marginBottom: 10 }]}>
+                  <Text style={[styles.cumulativeVal, { color: theme.primary }]}>
+                    {total7DayConsumed.toFixed(0)}{' '}
+                    <Text style={{ fontSize: 13, color: theme.textSecondary, fontWeight: '500' }}>
+                      / {target7Day} kcal
+                    </Text>
+                  </Text>
+                  <Text style={[styles.cumulativePercent, { color: theme.text, fontWeight: '800' }]}>
+                    {target7Day > 0 ? Math.round((total7DayConsumed / target7Day) * 100) : 0}%
+                  </Text>
+                </View>
+
+                {/* Progress bar */}
+                <View style={[styles.cumulativeTrack, { backgroundColor: theme.border, marginBottom: 14 }]}>
+                  <View
+                    style={[styles.cumulativeFill, {
+                      width: `${progressPercent7Day}%`,
+                      backgroundColor:
+                        progressPercent7Day > 110
+                          ? '#dc2626'
+                          : progressPercent7Day < 90
+                          ? '#d97706'
+                          : '#16a34a',
+                    }]}
+                  />
+                </View>
+
+                {/* Tracked / missed quick stats */}
+                <View style={{ flexDirection: 'row', gap: 12, marginBottom: 14 }}>
+                  <View style={[styles.miniStat, { backgroundColor: '#d1fae5' }]}>
+                    <Text style={[styles.miniStatVal, { color: '#15803d' }]}>{daysTracked}</Text>
+                    <Text style={[styles.miniStatLabel, { color: '#15803d' }]}>Tracked</Text>
+                  </View>
+                  <View style={[styles.miniStat, { backgroundColor: missedDays > 0 ? '#fef3c7' : theme.card, borderColor: theme.border }]}>
+                    <Text style={[styles.miniStatVal, { color: missedDays > 0 ? '#b45309' : theme.textSecondary }]}>{missedDays}</Text>
+                    <Text style={[styles.miniStatLabel, { color: missedDays > 0 ? '#b45309' : theme.textSecondary }]}>Missed</Text>
+                  </View>
+                </View>
+
+                {/* 7-Day insight banner */}
+                {insight7Day && (
+                  <View style={[styles.insightBanner, { backgroundColor: insight7Day.bg, borderColor: insight7Day.border }]}>
+                    <View style={[styles.insightIconBox, { backgroundColor: insight7Day.color }]}>
+                      <Text style={styles.insightEmoji}>{insight7Day.emoji}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.insightHeading, { color: insight7Day.color }]}>{insight7Day.heading}</Text>
+                      <Text style={[styles.insightText, { color: insight7Day.color }]}>{insight7Day.text}</Text>
+                    </View>
+                  </View>
+                )}
+
+                {/* Tap hint */}
+                <Text style={{ fontSize: 10, color: theme.textSecondary, textAlign: 'center', marginTop: 12, fontStyle: 'italic' }}>
+                  Tap to view per-day breakdown →
+                </Text>
+              </Card>
+              </TouchableOpacity>
+            </>
+          )}
+
+
+          {/* ── Auto-Calculated Calorie Plan ────────────────────────────── */}
+          {selectedPet?.id !== 'generic' ? (
+            <>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>Calorie Plan</Text>
+              {selectedBreed ? (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() =>
+                    navigation.navigate('NutritionCaloriePlanDetail', {
+                      petName: selectedPet?.name || '',
+                      species: selectedPet?.species || '',
+                      breedName: selectedBreed?.name || '',
+                      avgWeight: selectedBreed?.avgWeight || 0,
+                      weight_kg: selectedPet?.weight_kg || null,
+                      factor: selectedBreed?.factor || 1.0,
+                      dailyCalorieTarget: dailyCalorieTarget,
+                      isGeneric: false,
+                    })
+                  }
+                >
+                  <Card style={[styles.calculatorCard, { borderColor: theme.primary, borderWidth: 1.5 }]}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <Text style={[styles.planTitle, { color: theme.text }]}>Auto-Calculated Target</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 10, color: theme.textSecondary, fontWeight: '600' }}>Details</Text>
+                        <Text style={{ fontSize: 12, color: theme.primary, fontWeight: '700', marginLeft: 3 }}>›</Text>
+                      </View>
+                    </View>
+
+                    <Text style={[styles.calcSubtitle, { color: theme.textSecondary, marginBottom: 12 }]}>
+                      Optimal daily calorie intake tailored specifically for <Text style={{ fontWeight: '700', color: theme.text }}>{selectedPet.name}</Text>.
+                    </Text>
+
+                    <View style={[styles.premiumTargetBanner, { backgroundColor: theme.primaryLight, borderColor: theme.primary + "30" }]}>
+                      <Text style={[styles.premiumTargetLabel, { color: theme.primary }]}>DAILY ENERGY REQUIREMENT</Text>
+                      <Text style={[styles.premiumTargetVal, { color: theme.primary }]}>{dailyCalorieTarget} <Text style={{ fontSize: 16, fontWeight: '600' }}>kcal / day</Text></Text>
+                    </View>
+
+                    <Text style={{ fontSize: 10, color: theme.textSecondary, textAlign: 'center', marginTop: 12, fontStyle: 'italic' }}>
+                      Tap to view formula & details →
+                    </Text>
+                  </Card>
+                </TouchableOpacity>
+              ) : (
+                <Card style={[styles.calculatorCard, { borderColor: theme.border, borderWidth: 1.5 }]}>
+                  <Text style={{ color: theme.textSecondary }}>No plan calculated.</Text>
+                </Card>
+              )}
+            </>
+          ) : (
+            /* Generic Tracker Mode Custom Render */
+            <View style={{ marginBottom: 20 }}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>Calorie Calculator</Text>
+              <Card style={{ borderColor: theme.border, borderWidth: 1 }}>
+                {/* Species Selector */}
+                <Text style={[styles.genericOptionLabel, { color: theme.text, marginBottom: 8 }]}>Select Species:</Text>
+                <View style={styles.genericSpeciesRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.genericSpeciesBtn,
+                      {
+                        borderColor: genericSpecies === 'cat' ? theme.primary : theme.border,
+                        backgroundColor: genericSpecies === 'cat' ? theme.primaryLight : theme.card,
+                      }
+                    ]}
+                    onPress={() => {
+                      setGenericSpecies('cat');
+                      setSelectedBreed(null);
+                      setGenericBreedDropdownExpanded(false);
+                    }}
+                  >
+                    <Text style={{ fontSize: 20 }}>🐱</Text>
+                    <Text style={[styles.genericSpeciesBtnText, { color: theme.text, fontWeight: genericSpecies === 'cat' ? '700' : '500' }]}>Cat</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.genericSpeciesBtn,
+                      {
+                        borderColor: genericSpecies === 'dog' ? theme.primary : theme.border,
+                        backgroundColor: genericSpecies === 'dog' ? theme.primaryLight : theme.card,
+                      }
+                    ]}
+                    onPress={() => {
+                      setGenericSpecies('dog');
+                      setSelectedBreed(null);
+                      setGenericBreedDropdownExpanded(false);
+                    }}
+                  >
+                    <Text style={{ fontSize: 20 }}>🐶</Text>
+                    <Text style={[styles.genericSpeciesBtnText, { color: theme.text, fontWeight: genericSpecies === 'dog' ? '700' : '500' }]}>Dog</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Filtered Breed Dropdown Selector */}
+                {genericSpecies && (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={[styles.genericOptionLabel, { color: theme.text, marginBottom: 6 }]}>Select Breed:</Text>
+                    <View style={styles.dropdownContainer}>
+                      <TouchableOpacity
+                        style={[styles.dropdownHeader, { borderColor: theme.border, backgroundColor: theme.card }]}
+                        onPress={() => setGenericBreedDropdownExpanded(!genericBreedDropdownExpanded)}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={{ color: selectedBreed ? theme.text : theme.textSecondary, fontWeight: selectedBreed ? '600' : '400', fontSize: 13 }}>
+                          {selectedBreed ? selectedBreed.name : 'Select breed...'}
+                        </Text>
+                        <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{genericBreedDropdownExpanded ? '▲' : '▼'}</Text>
+                      </TouchableOpacity>
+                      
+                      {genericBreedDropdownExpanded && (
+                        <ScrollView 
+                          style={[styles.dropdownList, { borderColor: theme.border, backgroundColor: theme.card }]}
+                          nestedScrollEnabled={true}
+                          keyboardShouldPersistTaps="handled"
+                        >
+                          {BREEDS.filter(b => b.type === genericSpecies).map((b) => (
+                            <TouchableOpacity
+                              key={b.id}
+                              style={[styles.dropdownItem, { borderBottomColor: theme.border }]}
+                              onPress={() => {
+                                setSelectedBreed(b);
+                                setGenericBreedDropdownExpanded(false);
+                                const rer = 70 * Math.pow(b.avgWeight, 0.75);
+                                const target = Math.round(rer * b.factor);
+                                setDailyCalorieTarget(target);
+                              }}
+                            >
+                              <Text style={{ color: theme.text, fontSize: 13, fontWeight: '500' }}>{b.name}</Text>
+                              <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>
+                                Avg Wt: {b.avgWeight}kg · Factor: {b.factor}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
+                        </ScrollView>
+                      )}
+                    </View>
+                  </View>
+                )}
+              </Card>
+
+              {/* New Card Below Showing Results */}
+              {genericSpecies && selectedBreed && (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() =>
+                    navigation.navigate('NutritionCaloriePlanDetail', {
+                      petName: 'Generic Tracker',
+                      species: genericSpecies,
+                      breedName: selectedBreed.name,
+                      avgWeight: selectedBreed.avgWeight,
+                      weight_kg: null,
+                      factor: selectedBreed.factor,
+                      dailyCalorieTarget: dailyCalorieTarget,
+                      isGeneric: true,
+                    })
+                  }
+                >
+                  <Card style={[styles.calculatorCard, { borderColor: theme.primary, borderWidth: 1.5, marginTop: 16 }]}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <Text style={[styles.planTitle, { color: theme.text }]}>Temp Auto-Calculated Target</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 10, color: theme.textSecondary, fontWeight: '600' }}>Details</Text>
+                        <Text style={{ fontSize: 12, color: theme.primary, fontWeight: '700', marginLeft: 3 }}>›</Text>
+                      </View>
+                    </View>
+
+                    <Text style={[styles.calcSubtitle, { color: theme.textSecondary, marginBottom: 12 }]}>
+                      Optimal daily calorie intake tailored for a generic {genericSpecies === 'cat' ? 'cat' : 'dog'}.
+                    </Text>
+
+                    <View style={[styles.premiumTargetBanner, { backgroundColor: theme.primaryLight, borderColor: theme.primary + "30" }]}>
+                      <Text style={[styles.premiumTargetLabel, { color: theme.primary }]}>DAILY ENERGY REQUIREMENT</Text>
+                      <Text style={[styles.premiumTargetVal, { color: theme.primary }]}>{dailyCalorieTarget} <Text style={{ fontSize: 16, fontWeight: '600' }}>kcal / day</Text></Text>
+                    </View>
+
+                    <Text style={{ fontSize: 10, color: theme.textSecondary, textAlign: 'center', marginTop: 12, fontStyle: 'italic' }}>
+                      Tap to view formula & details →
+                    </Text>
+                  </Card>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+
+
+          {/* Log Entry Form */}
+          {selectedBreed && (
+            <>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>Add Food Intake</Text>
+              <Card>
+                {/* Dropdown Selector */}
+                <Text style={[styles.fieldLabel, { color: theme.text, marginTop: 0 }]}>Select Food Type</Text>
                 <View style={styles.dropdownContainer}>
                   <TouchableOpacity
                     style={[styles.dropdownHeader, { borderColor: theme.border, backgroundColor: theme.card }]}
-                    onPress={() => setGenericBreedDropdownExpanded(!genericBreedDropdownExpanded)}
+                    onPress={() => setDropdownExpanded(!dropdownExpanded)}
                     activeOpacity={0.7}
                   >
-                    <Text style={{ color: selectedBreed ? theme.text : theme.textSecondary, fontWeight: selectedBreed ? '600' : '400', fontSize: 13 }}>
-                      {selectedBreed ? selectedBreed.name : 'Select breed...'}
+                    <Text style={{ color: selectedPopularFood ? theme.text : theme.textSecondary, fontWeight: selectedPopularFood ? '600' : '400', fontSize: 13 }}>
+                      {selectedPopularFood ? selectedPopularFood.name : 'Select popular food...'}
                     </Text>
-                    <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{genericBreedDropdownExpanded ? '▲' : '▼'}</Text>
+                    <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{dropdownExpanded ? '▲' : '▼'}</Text>
                   </TouchableOpacity>
                   
-                  {genericBreedDropdownExpanded && (
+                  {dropdownExpanded && (
                     <ScrollView 
                       style={[styles.dropdownList, { borderColor: theme.border, backgroundColor: theme.card }]}
                       nestedScrollEnabled={true}
                       keyboardShouldPersistTaps="handled"
                     >
-                      {BREEDS.filter(b => b.type === genericSpecies).map((b) => (
+                      {getActiveFoodList().map((food, idx) => (
                         <TouchableOpacity
-                          key={b.id}
+                          key={idx}
                           style={[styles.dropdownItem, { borderBottomColor: theme.border }]}
                           onPress={() => {
-                            setSelectedBreed(b);
-                            setGenericBreedDropdownExpanded(false);
-                            const rer = 70 * Math.pow(b.avgWeight, 0.75);
-                            const target = Math.round(rer * b.factor);
-                            setDailyCalorieTarget(target);
+                            setSelectedPopularFood(food);
+                            setDropdownExpanded(false);
+                            if (food.name.includes('Custom')) {
+                              setForm({ food_item: '', quantity_grams: '', calories: '', notes: '' });
+                            } else {
+                              // Strip emojis for database entry
+                              const cleanName = food.name.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF]/g, '').trim();
+                              setForm(f => ({ ...f, food_item: cleanName, quantity_grams: '', calories: '', notes: '' }));
+                            }
                           }}
                         >
-                          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '500' }}>{b.name}</Text>
-                          <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>
-                            Avg Wt: {b.avgWeight}kg · Factor: {b.factor}
-                          </Text>
+                          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '500' }}>{food.name}</Text>
+                          {food.caloriesPer100g > 0 && (
+                            <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>{food.caloriesPer100g} kcal / 100g</Text>
+                          )}
                         </TouchableOpacity>
                       ))}
                     </ScrollView>
                   )}
                 </View>
-              </View>
-            )}
-          </Card>
 
-          {/* New Card Below Showing Results */}
-          {genericSpecies && selectedBreed && (
-            <Card style={[styles.calculatorCard, { borderColor: theme.primary, borderWidth: 1.5, marginTop: 16 }]}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <Text style={[styles.planTitle, { color: theme.text }]}>⚡ Temp Auto-Calculated Target</Text>
-                <View style={[styles.activeBadge, { backgroundColor: theme.primaryLight }]}>
-                  <Text style={[styles.activeBadgeText, { color: theme.primary }]}>Active</Text>
-                </View>
-              </View>
+                {selectedPopularFood && (
+                  <View style={{ marginTop: 12 }}>
+                    {selectedPopularFood.name.includes('Custom') ? (
+                      <View>
+                        <Input
+                          label="Custom Food Name"
+                          placeholder="e.g. Salmon bits"
+                          value={form.food_item}
+                          onChangeText={v => setForm(f => ({ ...f, food_item: v }))}
+                        />
+                        <Input
+                          label="Quantity (grams)"
+                          placeholder="e.g. 100"
+                          value={form.quantity_grams}
+                          onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))}
+                          keyboardType="number-pad"
+                        />
+                        <Input
+                          label="Total Calories (kcal)"
+                          placeholder="e.g. 180"
+                          value={form.calories}
+                          onChangeText={v => setForm(f => ({ ...f, calories: v }))}
+                          keyboardType="number-pad"
+                        />
+                      </View>
+                    ) : (
+                      <View>
+                        <Input
+                          label={`Quantity of ${form.food_item} (grams)`}
+                          placeholder="e.g. 150"
+                          value={form.quantity_grams}
+                          onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))}
+                          keyboardType="number-pad"
+                        />
+                        <View style={[styles.autoCalcRow, { backgroundColor: theme.primaryLight, borderColor: theme.primary + '20' }]}>
+                          <Text style={[styles.autoCalcLabel, { color: theme.textSecondary }]}>Auto-Calculated Energy:</Text>
+                          <Text style={[styles.autoCalcValue, { color: theme.primary }]}>{getCalculatedFoodCalories()} kcal</Text>
+                        </View>
+                      </View>
+                    )}
 
-              <Text style={[styles.calcSubtitle, { color: theme.textSecondary, marginBottom: 12 }]}>
-                Optimal daily calorie intake tailored for a generic {genericSpecies === 'cat' ? 'cat' : 'dog'}.
-              </Text>
-
-              <View style={[styles.planInfoContainer, { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1 }]}>
-                <View style={styles.planInfoRow}>
-                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Species</Text>
-                  <Text style={[styles.planInfoValue, { color: theme.text }]}>
-                    {genericSpecies === 'cat' ? '🐱 Cat' : '🐶 Dog'}
-                  </Text>
-                </View>
-                <View style={styles.planInfoRow}>
-                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Breed</Text>
-                  <Text style={[styles.planInfoValue, { color: theme.text, fontWeight: '600' }]}>
-                    {selectedBreed.name}
-                  </Text>
-                </View>
-                <View style={styles.planInfoRow}>
-                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Weight Source</Text>
-                  <Text style={[styles.planInfoValue, { color: theme.text }]}>
-                    Breed Avg ({selectedBreed.avgWeight} kg)
-                  </Text>
-                </View>
-                <View style={styles.planInfoRow}>
-                  <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Calculation Formula</Text>
-                  <Text style={[styles.planInfoValue, { color: theme.textSecondary, fontSize: 11, fontStyle: 'italic' }]}>
-                    70 × W⁰.⁷⁵ × {selectedBreed.factor}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={[styles.premiumTargetBanner, { backgroundColor: theme.primaryLight, borderColor: theme.primary + "30" }]}>
-                <Text style={[styles.premiumTargetLabel, { color: theme.primary }]}>DAILY ENERGY REQUIREMENT</Text>
-                <Text style={[styles.premiumTargetVal, { color: theme.primary }]}>{dailyCalorieTarget} <Text style={{ fontSize: 16, fontWeight: '600' }}>kcal / day</Text></Text>
-              </View>
-            </Card>
-          )}
-        </View>
-      )}
-
-
-
-      {/* Log Entry Form */}
-      {selectedBreed && (
-        <>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>Add Food Intake</Text>
-          <Card>
-            {/* Dropdown Selector */}
-            <Text style={[styles.fieldLabel, { color: theme.text, marginTop: 0 }]}>Select Food Type</Text>
-            <View style={styles.dropdownContainer}>
-              <TouchableOpacity
-                style={[styles.dropdownHeader, { borderColor: theme.border, backgroundColor: theme.card }]}
-                onPress={() => setDropdownExpanded(!dropdownExpanded)}
-                activeOpacity={0.7}
-              >
-                <Text style={{ color: selectedPopularFood ? theme.text : theme.textSecondary, fontWeight: selectedPopularFood ? '600' : '400', fontSize: 13 }}>
-                  {selectedPopularFood ? selectedPopularFood.name : 'Select popular food...'}
-                </Text>
-                <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{dropdownExpanded ? '▲' : '▼'}</Text>
-              </TouchableOpacity>
-              
-              {dropdownExpanded && (
-                <ScrollView 
-                  style={[styles.dropdownList, { borderColor: theme.border, backgroundColor: theme.card }]}
-                  nestedScrollEnabled={true}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {getActiveFoodList().map((food, idx) => (
-                    <TouchableOpacity
-                      key={idx}
-                      style={[styles.dropdownItem, { borderBottomColor: theme.border }]}
-                      onPress={() => {
-                        setSelectedPopularFood(food);
-                        setDropdownExpanded(false);
-                        if (food.name.includes('Custom')) {
-                          setForm({ food_item: '', quantity_grams: '', calories: '', notes: '' });
-                        } else {
-                          // Strip emojis for database entry
-                          const cleanName = food.name.replace(/[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF]/g, '').trim();
-                          setForm(f => ({ ...f, food_item: cleanName, quantity_grams: '', calories: '', notes: '' }));
-                        }
-                      }}
-                    >
-                      <Text style={{ color: theme.text, fontSize: 13, fontWeight: '500' }}>{food.name}</Text>
-                      {food.caloriesPer100g > 0 && (
-                        <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 2 }}>{food.caloriesPer100g} kcal / 100g</Text>
-                      )}
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              )}
-            </View>
-
-            {selectedPopularFood && (
-              <View style={{ marginTop: 12 }}>
-                {selectedPopularFood.name.includes('Custom') ? (
-                  <View>
-                    <Input
-                      label="Custom Food Name"
-                      placeholder="e.g. Salmon bits"
-                      value={form.food_item}
-                      onChangeText={v => setForm(f => ({ ...f, food_item: v }))}
+                    <Button
+                      title="➕ Add to Meal List"
+                      onPress={addFoodToMeal}
+                      variant="secondary"
+                      style={{ marginVertical: 8 }}
                     />
-                    <Input
-                      label="Quantity (grams)"
-                      placeholder="e.g. 100"
-                      value={form.quantity_grams}
-                      onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))}
-                      keyboardType="number-pad"
-                    />
-                    <Input
-                      label="Total Calories (kcal)"
-                      placeholder="e.g. 180"
-                      value={form.calories}
-                      onChangeText={v => setForm(f => ({ ...f, calories: v }))}
-                      keyboardType="number-pad"
-                    />
-                  </View>
-                ) : (
-                  <View>
-                    <Input
-                      label={`Quantity of ${form.food_item} (grams)`}
-                      placeholder="e.g. 150"
-                      value={form.quantity_grams}
-                      onChangeText={v => setForm(f => ({ ...f, quantity_grams: v }))}
-                      keyboardType="number-pad"
-                    />
-                    <View style={[styles.autoCalcRow, { backgroundColor: theme.primaryLight, borderColor: theme.primary + '20' }]}>
-                      <Text style={[styles.autoCalcLabel, { color: theme.textSecondary }]}>Auto-Calculated Energy:</Text>
-                      <Text style={[styles.autoCalcValue, { color: theme.primary }]}>{getCalculatedFoodCalories()} kcal</Text>
-                    </View>
                   </View>
                 )}
 
-                <Button
-                  title="➕ Add to Meal List"
-                  onPress={addFoodToMeal}
-                  variant="secondary"
-                  style={{ marginVertical: 8 }}
-                />
-              </View>
-            )}
+                {/* Draft Items List - Rendered outside of selectedPopularFood conditional block */}
+                {draftFoods.length > 0 && (
+                  <View style={[styles.draftContainer, { borderColor: theme.border }]}>
+                    <Text style={[styles.draftTitle, { color: theme.text }]}>🍽️ Current Meal Items ({draftFoods.length})</Text>
+                    {draftFoods.map((item) => (
+                      <View key={item.id} style={[styles.draftItemRow, { borderBottomColor: theme.border }]}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.draftFoodName, { color: theme.text }]}>{item.food_item}</Text>
+                          <Text style={[styles.draftFoodSub, { color: theme.textSecondary }]}>{item.quantity_grams}g</Text>
+                        </View>
+                        <Text style={[styles.draftFoodCal, { color: theme.primary }]}>{item.calories} kcal</Text>
+                        <TouchableOpacity onPress={() => removeDraftFood(item.id)} style={styles.draftRemoveBtn}>
+                          <Text style={{ color: '#ef4444', fontSize: 16, fontWeight: '700' }}>✕</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </View>
+                )}
 
-            {/* Draft Items List - Rendered outside of selectedPopularFood conditional block */}
-            {draftFoods.length > 0 && (
-              <View style={[styles.draftContainer, { borderColor: theme.border }]}>
-                <Text style={[styles.draftTitle, { color: theme.text }]}>🍽️ Current Meal Items ({draftFoods.length})</Text>
-                {draftFoods.map((item) => (
-                  <View key={item.id} style={[styles.draftItemRow, { borderBottomColor: theme.border }]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.draftFoodName, { color: theme.text }]}>{item.food_item}</Text>
-                      <Text style={[styles.draftFoodSub, { color: theme.textSecondary }]}>{item.quantity_grams}g</Text>
-                    </View>
-                    <Text style={[styles.draftFoodCal, { color: theme.primary }]}>{item.calories} kcal</Text>
-                    <TouchableOpacity onPress={() => removeDraftFood(item.id)} style={styles.draftRemoveBtn}>
-                      <Text style={{ color: '#ef4444', fontSize: 16, fontWeight: '700' }}>✕</Text>
-                    </TouchableOpacity>
+                {/* Live Recommendation & Comparison */}
+                {getIntakeFeedback() && (
+                  <View style={[styles.feedbackBanner, { backgroundColor: getIntakeFeedback().bg, borderColor: getIntakeFeedback().color + '30' }]}>
+                    {getIntakeFeedback().emoji ? (
+                      <Text style={{ fontSize: 18, marginRight: 10 }}>{getIntakeFeedback().emoji}</Text>
+                    ) : null}
+                    <Text style={[styles.feedbackText, { color: getIntakeFeedback().color }]}>{getIntakeFeedback().text}</Text>
+                  </View>
+                )}
+
+                {/* Log button */}
+                {selectedPet?.id !== 'generic' && (draftFoods.length > 0 || selectedPopularFood) && (
+                  <Button
+                    title={draftFoods.length > 0 ? `Log Meal (${draftFoods.length + (form.food_item && parseFloat(form.quantity_grams) > 0 ? 1 : 0)} Items)` : "Log Food Intake"}
+                    onPress={addLog}
+                    loading={loading}
+                    style={{ marginTop: 12 }}
+                  />
+                )}
+              </Card>
+            </>
+          )}
+
+          {/* Logs List */}
+          {logs.length > 0 && (
+            <>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>Recent Logs</Text>
+              <Card style={{ marginBottom: 20 }}>
+                {logs.slice(0, 3).map((l, index) => (
+                  <View 
+                    key={l.id} 
+                    style={[
+                      styles.logItemRow, 
+                      { borderBottomColor: theme.border },
+                      index === Math.min(logs.length, 3) - 1 && { borderBottomWidth: 0, paddingBottom: 0 }
+                    ]}
+                  >
+                    <Text style={[styles.logDate, { color: theme.textSecondary }]}>{l.log_date}</Text>
+                    <Text style={[styles.logFood, { color: theme.text }]}>{l.food_item}</Text>
+                    <Text style={[styles.logCal, { color: theme.primary }]}>{l.quantity_grams}g · {l.calories} kcal</Text>
                   </View>
                 ))}
-              </View>
-            )}
-
-            {/* Live Recommendation & Comparison */}
-            {getIntakeFeedback() && (
-              <View style={[styles.feedbackBanner, { backgroundColor: getIntakeFeedback().bg, borderColor: getIntakeFeedback().color + '30' }]}>
-                {getIntakeFeedback().emoji ? (
-                  <Text style={{ fontSize: 18, marginRight: 10 }}>{getIntakeFeedback().emoji}</Text>
-                ) : null}
-                <Text style={[styles.feedbackText, { color: getIntakeFeedback().color }]}>{getIntakeFeedback().text}</Text>
-              </View>
-            )}
-
-            {/* Log button */}
-            {selectedPet?.id !== 'generic' && (draftFoods.length > 0 || selectedPopularFood) && (
-              <Button
-                title={draftFoods.length > 0 ? `Log Meal (${draftFoods.length + (form.food_item && parseFloat(form.quantity_grams) > 0 ? 1 : 0)} Items)` : "Log Food Intake"}
-                onPress={addLog}
-                loading={loading}
-                style={{ marginTop: 12 }}
-              />
-            )}
-          </Card>
-        </>
-      )}
-
-      {/* Logs List */}
-      {logs.length > 0 && (
-        <>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>Recent Logs</Text>
-          {logs.slice(0, 6).map(l => (
-            <Card key={l.id} style={styles.logCard}>
-              <Text style={[styles.logDate, { color: theme.textSecondary }]}>{l.log_date}</Text>
-              <Text style={[styles.logFood, { color: theme.text }]}>{l.food_item}</Text>
-              <Text style={[styles.logCal, { color: theme.primary }]}>{l.quantity_grams}g · {l.calories} kcal</Text>
-            </Card>
-          ))}
+                <Button
+                  title="Show More"
+                  variant="secondary"
+                  onPress={() => navigation.navigate('NutritionLogs', { petId: selectedPet?.id, petName: selectedPet?.name })}
+                  style={{ marginTop: 16 }}
+                />
+              </Card>
+            </>
+          )}
         </>
       )}
     </ScrollView>
@@ -804,13 +1003,57 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: '800', marginBottom: 20 },
   summaryCard: { borderWidth: 2, marginBottom: 20 },
   summaryTitle: { fontSize: 15, fontWeight: '700', marginBottom: 12 },
+  cumulativeHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 8 },
+  cumulativeLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
+  cumulativeVal: { fontSize: 20, fontWeight: '900' },
+  cumulativePercent: { fontSize: 15, fontWeight: '800' },
+  cumulativeTrack: { height: 10, borderRadius: 5, overflow: 'hidden' },
+  cumulativeFill: { height: '100%', borderRadius: 5 },
+  miniStat: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  miniStatVal: { fontSize: 18, fontWeight: '900' },
+  miniStatLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', marginTop: 2 },
   calRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
-  calDate: { width: 80, fontSize: 11 },
+  calDate: { width: 135, fontSize: 10 },
   calTrack: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },
   calFill: { height: '100%', borderRadius: 4 },
   calNum: { width: 100, fontSize: 11, textAlign: 'right' },
+  insightBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 14,
+  },
+  insightIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  insightEmoji: { fontSize: 14, color: '#fff', fontWeight: '900' },
+  insightHeading: { fontSize: 12, fontWeight: '800', marginBottom: 3 },
+  insightText: { fontSize: 11, lineHeight: 16, fontWeight: '500' },
   sectionTitle: { fontSize: 16, fontWeight: '700', marginBottom: 12, marginTop: 8 },
   logCard: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  logItemRow: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    justifyContent: 'space-between', 
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
   logDate: { fontSize: 11 },
   logFood: { flex: 1, fontSize: 14, fontWeight: '600', marginHorizontal: 10 },
   logCal: { fontSize: 12, fontWeight: '600' },
