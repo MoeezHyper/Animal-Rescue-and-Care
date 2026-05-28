@@ -95,8 +95,9 @@ Backend health check: http://localhost:5000/health
 
 ```bash
 cd ai-services
-.\.venv-cpython\Scripts\activate
-pip install -r requirements.txt # or python -m pip install -r requirements.txt
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 python app.py
 ```
 
