@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -8,11 +8,10 @@ import {
   RefreshControl,
   ActivityIndicator,
 } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi } from "../api/index";
 import { Card } from "../components/Card";
-import { getCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
+import { getCachedAIPet, setCachedAIPet, invalidateAICache } from "../utils/petHealthCache";
 
 
 export default function PetDetailScreen({ navigation, route }) {
@@ -25,15 +24,24 @@ export default function PetDetailScreen({ navigation, route }) {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [isCacheMiss, setIsCacheMiss] = useState(false);
 
-  // Reload predictions every time this screen is focused (after AI scans).
-  useFocusEffect(
-    useCallback(() => {
-      loadHistory();
-    }, [petId])
-  );
+  // Use a ref so the listener always calls the latest version of loadHistory
+  // without needing to re-register on every render.
+  const loadHistoryRef = useRef(null);
+
+  // Register a 'focus' listener — fires every time this screen becomes active,
+  // including when the user presses Back from any scan screen in the same stack.
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      invalidateAICache(petId);
+      if (loadHistoryRef.current) {
+        loadHistoryRef.current({ forceRefresh: true });
+      }
+    });
+    return unsubscribe;
+  }, [navigation, petId]);
 
   const loadHistory = async ({ forceRefresh = false } = {}) => {
-    // ── 1. Try per-pet cache first ────────────────────────────────────
+    // ── 1. Try per-pet cache first (only when NOT force-refreshing) ────
     if (!forceRefresh) {
       const cached = await getCachedAIPet(petId);
       if (cached !== null) {
@@ -44,11 +52,9 @@ export default function PetDetailScreen({ navigation, route }) {
       }
     }
 
-    // ── 2. Cache miss / forceRefresh — fetch from backend ──────────────
+    // ── 2. forceRefresh — show spinner & fetch fresh data from backend ─
     setIsCacheMiss(true);
-    if (!refreshing) {
-      setLoadingHistory(true);
-    }
+    setLoadingHistory(true);
     try {
       const res = await aiApi.getHistory({ pet_id: petId });
       const fresh = res.data.predictions || [];
@@ -57,6 +63,9 @@ export default function PetDetailScreen({ navigation, route }) {
     } catch (e) {}
     setLoadingHistory(false);
   };
+
+  // Keep the ref in sync with the latest closure on every render.
+  loadHistoryRef.current = loadHistory;
 
 
   const onRefresh = async () => {

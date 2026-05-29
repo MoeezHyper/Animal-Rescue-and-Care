@@ -6,6 +6,20 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from io import BytesIO
 from threading import Lock
 
+# ── Load .env and apply TFHUB_CACHE_DIR BEFORE importing tensorflow_hub ───────
+# TFHub reads the cache directory at import time; setting the var after import
+# has no effect and leads to stale/corrupt Temp-folder cache being used.
+from dotenv import load_dotenv
+load_dotenv()
+
+_tfhub_cache = os.environ.get('TFHUB_CACHE_DIR')
+if _tfhub_cache:
+    _tfhub_cache = os.path.abspath(_tfhub_cache)
+    os.makedirs(_tfhub_cache, exist_ok=True)
+    os.environ['TFHUB_CACHE_DIR'] = _tfhub_cache
+    print(f'TFHub cache directory set to: {_tfhub_cache}')
+# ─────────────────────────────────────────────────────────────────────────────
+
 import joblib
 import librosa
 import numpy as np
@@ -13,7 +27,6 @@ import tensorflow as tf
 import tensorflow_hub as hub
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from dotenv import load_dotenv
 from PIL import Image
 from ultralytics import YOLO
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -22,8 +35,6 @@ try:
     import imageio_ffmpeg
 except Exception:
     imageio_ffmpeg = None
-
-load_dotenv()
 
 app = Flask(__name__)
 CORS(app)

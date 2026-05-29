@@ -3,6 +3,7 @@
 # ------------------------------
 ai-services/venv/       
 ai-services/__pycache__/  
+ai-services/models/tfhub_cache   
 
 # ------------------------------
 # Node.js / React / Expo (Frontend & Backend)
