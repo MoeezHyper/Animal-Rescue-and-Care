@@ -39,3 +39,9 @@ yarn-error.*
 
 # TypeScript
 *.tsbuildinfo
+
+
+frontend/.env
+backend/.env
+ai-services/.env
+database_schema.sql

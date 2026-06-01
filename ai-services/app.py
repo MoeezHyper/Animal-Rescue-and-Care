@@ -698,7 +698,7 @@ def get_emotion_advice(emotion, pet_type='cat'):
 
 def get_eye_severity(disease):
     severity_map = {
-        'Healthy': 'Low',
+        'Healthy': 'Normal',
         'Conjunctivitis': 'Mild',
         'conjunctivitis': 'Mild',
         'Cataracts': 'Moderate',

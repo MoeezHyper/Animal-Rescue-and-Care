@@ -22,6 +22,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
     petName = '',
     daysTracked = 0,
     missedDays = 0,
+    weekNumber = 1,
   } = route.params || {};
 
   const insightColor = insight7Day?.color || theme.primary;
@@ -40,16 +41,16 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
         </TouchableOpacity>
 
         {/* Header */}
-        <Text style={[styles.title, { color: theme.text }]}>📊 Weekly Calorie Report</Text>
+        <Text style={[styles.title, { color: theme.text }]}>📊 Week {weekNumber} · Calorie Report</Text>
         {petName ? (
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-            Last 7 days · <Text style={{ fontWeight: '700', color: theme.text }}>{petName}</Text>
+            Week {weekNumber} · <Text style={{ fontWeight: '700', color: theme.text }}>{petName}</Text>
           </Text>
         ) : null}
 
-        {/* ── 7-Day Cumulative Section ─────────────────────────────── */}
+        {/* ── Weekly Cumulative Section ───────────────────────────────── */}
         <Card style={[styles.cumulativeCard, { borderColor: theme.primary }]}>
-          <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>7-DAY CUMULATIVE INTAKE</Text>
+          <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>WEEK {weekNumber} INTAKE</Text>
 
           <View style={styles.cumulativeRow}>
             <View style={{ flex: 1 }}>
@@ -60,7 +61,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
                 </Text>
               </Text>
               <Text style={[styles.cumulativeSub, { color: theme.textSecondary }]}>
-                {daysTracked} of 7 days tracked · {missedDays > 0 ? `${missedDays} missed` : 'No gaps'}
+                {daysTracked} of {fullDateRange.filter(d => !d.upcoming).length} day{fullDateRange.filter(d => !d.upcoming).length > 1 ? 's' : ''} tracked{missedDays > 0 ? ` · ${missedDays} missed` : ''}{fullDateRange.filter(d => d.upcoming).length > 0 ? ` · ${fullDateRange.filter(d => d.upcoming).length} upcoming` : ''}
               </Text>
             </View>
             <Text style={[styles.cumulativePct, { color: theme.text }]}>
@@ -109,28 +110,34 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
 
         {fullDateRange.map((entry) => {
           const dayPct =
-            !entry.missed && dailyCalorieTarget > 0
+            !entry.missed && !entry.upcoming && dailyCalorieTarget > 0
               ? ((entry.cal || 0) / dailyCalorieTarget) * 100
               : null;
           const isOver  = dayPct !== null && dayPct > 110;
           const isUnder = dayPct !== null && dayPct < 90;
           const isGood  = dayPct !== null && !isOver && !isUnder;
 
-          const tagColor = entry.missed
+          const tagColor = entry.upcoming
+            ? '#2563eb'
+            : entry.missed
             ? theme.textSecondary
             : isOver
             ? '#b91c1c'
             : isUnder
             ? '#b45309'
             : '#15803d';
-          const tagBg = entry.missed
+          const tagBg = entry.upcoming
+            ? '#dbeafe'
+            : entry.missed
             ? theme.border
             : isOver
             ? '#fee2e2'
             : isUnder
             ? '#fef3c7'
             : '#d1fae5';
-          const tagLabel = entry.missed
+          const tagLabel = entry.upcoming
+            ? '⏳ Upcoming'
+            : entry.missed
             ? '— Missed'
             : isOver
             ? '↑ Over'
@@ -138,7 +145,9 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             ? '↓ Low'
             : '✓ Good';
 
-          const comment = entry.missed
+          const comment = entry.upcoming
+            ? 'This day hasn\'t arrived yet — log meals when the day comes.'
+            : entry.missed
             ? 'No meal was logged on this day.'
             : isOver
             ? `${Math.round((entry.cal || 0) - dailyCalorieTarget)} kcal above the ${dailyCalorieTarget} kcal/day limit — consider reducing the portion.`
@@ -151,14 +160,14 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
               key={entry.date}
               style={[
                 styles.dayCard,
-                { borderLeftColor: tagColor, opacity: entry.missed ? 0.7 : 1 },
+                { borderLeftColor: tagColor, opacity: entry.upcoming ? 0.55 : entry.missed ? 0.7 : 1 },
               ]}
             >
               {/* Top row: Day label + badge */}
               <View style={styles.dayTopRow}>
                 <View>
                   <Text style={[styles.dayLabel, { color: theme.text }]}>
-                    Day {entry.dayNum}
+                    Day {entry.dayNum}{entry.isToday ? ' (Today)' : ''}
                   </Text>
                   <Text style={[styles.dayDate, { color: theme.textSecondary }]}>
                     {entry.date}
@@ -171,7 +180,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
 
               {/* Progress bar */}
               <View style={[styles.dayTrack, { backgroundColor: theme.border, marginVertical: 10 }]}>
-                {entry.missed ? (
+                {(entry.missed || entry.upcoming) ? (
                   <View style={{ flex: 1, flexDirection: 'row', gap: 2, paddingHorizontal: 2 }}>
                     {[...Array(8)].map((_, i) => (
                       <View
@@ -179,7 +188,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
                         style={{
                           flex: 1,
                           height: '100%',
-                          backgroundColor: theme.border,
+                          backgroundColor: entry.upcoming ? '#93c5fd' : theme.border,
                           borderRadius: 2,
                           opacity: 0.5,
                         }}
@@ -200,7 +209,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
               </View>
 
               {/* Calories figure */}
-              {!entry.missed && (
+              {!entry.missed && !entry.upcoming && (
                 <Text style={[styles.dayCalText, { color: theme.text }]}>
                   <Text style={{ fontWeight: '800', color: tagColor }}>
                     {(entry.cal || 0).toFixed(0)} kcal

@@ -14,6 +14,7 @@ import { useTheme } from "../../context/ThemeContext";
 import { aiApi } from "../../api/index";
 import { Card } from "../../components/Card";
 import { Button } from "../../components/Button";
+import { invalidatePetsCache } from "../../utils/petHealthCache";
 
 export default function BreedDetectionScreen({ navigation, route }) {
   const { theme } = useTheme();
@@ -67,6 +68,11 @@ export default function BreedDetectionScreen({ navigation, route }) {
       const response = await apiFn(formData);
       const data = response.data?.prediction?.result || response.data;
       setResult(data);
+      // Breed was saved to the pet record on the backend — invalidate the
+      // frontend pets cache so Dashboard & Nutrition screens pick it up.
+      if (data?.breed) {
+        await invalidatePetsCache();
+      }
     } catch (err) {
       const msg = err?.message || "Something went wrong";
       if (
@@ -111,6 +117,13 @@ export default function BreedDetectionScreen({ navigation, route }) {
     if (conf >= 0.8) return CONFIDENCE_COLORS.high;
     if (conf >= 0.6) return CONFIDENCE_COLORS.medium;
     return CONFIDENCE_COLORS.low;
+  };
+
+  const getConfLabel = (conf) => {
+    const val = conf <= 1.0 ? conf * 100 : conf;
+    if (val >= 80) return "High";
+    if (val >= 60) return "Medium";
+    return "Low";
   };
 
   return (
@@ -208,8 +221,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
               style={[
                 styles.speciesBadge,
                 {
-                  backgroundColor:
-                    petType === "cat" ? "#dbeafe" : "#fef3c7",
+                  backgroundColor: getConfColor(result.confidence),
                 },
               ]}
             >
@@ -217,11 +229,11 @@ export default function BreedDetectionScreen({ navigation, route }) {
                 style={[
                   styles.speciesBadgeText,
                   {
-                    color: petType === "cat" ? "#1d4ed8" : "#b45309",
+                    color: "#ffffff",
                   },
                 ]}
               >
-                {result.species || petLabel}
+                {getConfLabel(result.confidence)}
               </Text>
             </View>
           </View>

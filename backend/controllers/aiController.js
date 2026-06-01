@@ -470,6 +470,8 @@ const detectBreedByType = async (req, res, species) => {
           .from("pets")
           .update({ breed: result.breed })
           .eq("id", pet_id);
+        // Invalidate the server-side pets cache so the next pet list fetch includes the new breed
+        cache.invalidate(`pets_${req.user.id}`);
       } catch (dbErr) {
         console.error("Failed to automatically update pet breed column:", dbErr);
       }

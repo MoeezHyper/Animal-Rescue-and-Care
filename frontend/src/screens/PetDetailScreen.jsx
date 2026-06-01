@@ -23,6 +23,8 @@ export default function PetDetailScreen({ navigation, route }) {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [isCacheMiss, setIsCacheMiss] = useState(false);
+  // petBreed can be updated live after a breed scan — start from route params
+  const [livePetBreed, setLivePetBreed] = useState(petBreed || null);
 
   // Use a ref so the listener always calls the latest version of loadHistory
   // without needing to re-register on every render.
@@ -60,6 +62,12 @@ export default function PetDetailScreen({ navigation, route }) {
       const fresh = res.data.predictions || [];
       setHistory(fresh);
       setCachedAIPet(petId, fresh);
+
+      // Auto-update breed from latest breed prediction so it appears immediately
+      const latestBreed = fresh.find(p => p.prediction_type?.startsWith('breed'));
+      if (latestBreed?.result?.breed) {
+        setLivePetBreed(latestBreed.result.breed);
+      }
     } catch (e) {}
     setLoadingHistory(false);
   };
@@ -255,7 +263,7 @@ export default function PetDetailScreen({ navigation, route }) {
                 {petSpecies || "Pet"}
               </Text>
             </View>
-            {petBreed && (
+            {livePetBreed && (
               <View
                 style={[
                   styles.speciesBadge,
@@ -272,7 +280,7 @@ export default function PetDetailScreen({ navigation, route }) {
                     },
                   ]}
                 >
-                  {petBreed}
+                  {livePetBreed}
                 </Text>
               </View>
             )}
@@ -415,7 +423,7 @@ export default function PetDetailScreen({ navigation, route }) {
               )}
             </View>
           ))}
-          {history.length > 3 && (
+          {history.length >= 1 && (
             <TouchableOpacity
               style={[
                 styles.showMoreInlineBtn,
@@ -436,7 +444,7 @@ export default function PetDetailScreen({ navigation, route }) {
               activeOpacity={0.7}
             >
               <Text style={[styles.showMoreText, { color: theme.primary, textAlign: "center" }]}>
-                Show All {history.length} Predictions →
+                View Details →
               </Text>
             </TouchableOpacity>
           )}

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator, Animated } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { nutritionApi, petApi } from '../api/index';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   getCachedLogs,
   setCachedLogs,
@@ -109,6 +110,33 @@ export default function NutritionTrackingScreen({ navigation }) {
   useEffect(() => {
     initGenericPet();
   }, []);
+
+  // Re-fetch pet list on focus so breed updates (from AI scans) appear immediately
+  useFocusEffect(
+    useCallback(() => {
+      // Skip the very first mount — initGenericPet already handles that
+      if (userPets.length === 0) return;
+      (async () => {
+        try {
+          const res = await petApi.getAll();
+          const petsList = (res.data.pets || []).filter(p => p.name !== 'Generic Tracker');
+          const virtualGenericPet = { id: 'generic', name: 'Generic Tracker', species: 'Other' };
+          setUserPets([virtualGenericPet, ...petsList]);
+          await setCachedPets(petsList);
+
+          // If a pet is currently selected, refresh its data from the new list
+          if (selectedPet && selectedPet.id !== 'generic') {
+            const updated = petsList.find(p => p.id === selectedPet.id);
+            if (updated && JSON.stringify(updated) !== JSON.stringify(selectedPet)) {
+              setSelectedPet(updated);
+            }
+          }
+        } catch (e) {
+          // Non-fatal — keep existing data
+        }
+      })();
+    }, [selectedPet?.id])
+  );
 
   useEffect(() => {
     setSelectedPopularFood(null);
@@ -439,60 +467,99 @@ export default function NutritionTrackingScreen({ navigation }) {
 
 
 
-  // 7-day analytics — fixed 7-day window: today = Day 7, 6 days ago = Day 1
+  // ── Week-anchored analytics ─────────────────────────────────────────────
+  // Week 1 starts from the pet's very first log date.
+  // Week 2 = Day 8-14, Week 3 = Day 15-21, etc.
+  // We always display the CURRENT week the pet is in.
+  const getFirstLogDate = () => {
+    if (logs.length === 0) return null;
+    const dates = logs.map(l => l.log_date).filter(Boolean);
+    if (dates.length === 0) return null;
+    dates.sort(); // ascending — earliest first
+    return dates[0];
+  };
+
   const buildFullDateRange = () => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const firstLog = getFirstLogDate();
+    if (!firstLog) return [];
+
+    // Parse first log date as local midnight
+    const [fy, fm, fd] = firstLog.split('-').map(Number);
+    const firstLogDate = new Date(fy, fm - 1, fd);
+    firstLogDate.setHours(0, 0, 0, 0);
+
+    // Days elapsed since first log (0-indexed)
+    const daysSinceFirst = Math.floor((today - firstLogDate) / (1000 * 60 * 60 * 24));
+
+    // Current week index (0-based) and its start date
+    const currentWeekIndex = Math.floor(daysSinceFirst / 7);
+    const weekStartDate = new Date(firstLogDate);
+    weekStartDate.setDate(firstLogDate.getDate() + currentWeekIndex * 7);
 
     const range = [];
-    for (let i = 6; i >= 0; i--) {
-      const cursor = new Date(today);
-      cursor.setDate(today.getDate() - i);
+    for (let i = 0; i < 7; i++) {
+      const cursor = new Date(weekStartDate);
+      cursor.setDate(weekStartDate.getDate() + i);
       const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
       const cal = summary[key];
+      const hasData = cal != null;
+      const isFuture = cursor.getTime() > today.getTime();
+      const isToday = cursor.getTime() === today.getTime();
+
       range.push({
         date: key,
-        cal: cal != null ? parseFloat(cal) : null,
-        dayNum: 7 - i, // Day 1 = 6 days ago, Day 7 = today
-        missed: cal == null,
+        cal: hasData ? parseFloat(cal) : null,
+        dayNum: i + 1, // Day 1 – 7 within this week
+        globalDay: currentWeekIndex * 7 + i + 1, // overall day count since first log
+        missed: !isFuture && !isToday && !hasData, // only strictly past days can be missed
+        upcoming: isFuture,
+        isToday,
       });
     }
     return range;
   };
 
   const fullDateRange = buildFullDateRange();
-  const totalSpanDays = 7; // always a fixed 7-day window ending today
+  const firstLogDateStr = getFirstLogDate();
+  const weekNumber = fullDateRange.length > 0
+    ? Math.floor((fullDateRange[0].globalDay - 1) / 7) + 1
+    : 1;
+
+  // Elapsed days = past days + today (not future/upcoming)
+  const elapsedDays = fullDateRange.filter(d => !d.upcoming).length;
   const total7DayConsumed = fullDateRange.reduce((sum, d) => sum + (d.cal || 0), 0);
-  // Target includes every span day — missed days count against the pet's goal
-  const target7Day = dailyCalorieTarget * totalSpanDays;
+  // Target only counts elapsed days — future days aren't penalised
+  const target7Day = dailyCalorieTarget * elapsedDays;
   const progressPercent7Day = target7Day > 0 ? Math.min((total7DayConsumed / target7Day) * 100, 100) : 0;
-  const daysTracked = fullDateRange.filter(d => !d.missed).length;
-  // Average over all span days (not just tracked ones) — penalises missed days
-  const avgDailyConsumed = totalSpanDays > 0 ? total7DayConsumed / totalSpanDays : 0;
+  const daysTracked = fullDateRange.filter(d => !d.missed && !d.upcoming).length;
+  const avgDailyConsumed = elapsedDays > 0 ? total7DayConsumed / elapsedDays : 0;
   const calorieDiff = avgDailyConsumed - dailyCalorieTarget;
   const missedDays = fullDateRange.filter(d => d.missed).length;
+  const upcomingDays = fullDateRange.filter(d => d.upcoming).length;
 
   const get7DayInsight = () => {
-    if (totalSpanDays === 0 || dailyCalorieTarget === 0) return null;
+    if (elapsedDays === 0 || dailyCalorieTarget === 0) return null;
 
-    const loggedDays = fullDateRange.filter(d => !d.missed);
-    const overDays   = loggedDays.filter(d => (d.cal / dailyCalorieTarget) > 1.10); // >110% = "over"
-    const underDays  = loggedDays.filter(d => (d.cal / dailyCalorieTarget) < 0.90); // <90%  = "low"
+    const elapsedRange = fullDateRange.filter(d => !d.upcoming);
+    const loggedDays = elapsedRange.filter(d => !d.missed);
+    const overDays   = loggedDays.filter(d => (d.cal / dailyCalorieTarget) > 1.10);
+    const underDays  = loggedDays.filter(d => (d.cal / dailyCalorieTarget) < 0.90);
     const worstDay   = loggedDays.reduce((max, d) => (!max || d.cal > max.cal ? d : max), null);
 
-    const trackedNote = `${loggedDays.length} of 7 days tracked`;
-    const missedNote  = missedDays > 0 ? `, ${missedDays} day${missedDays > 1 ? 's' : ''} missed` : '';
-    const weekSummary = `7-day total: ${total7DayConsumed.toFixed(0)} / ${target7Day} kcal (${trackedNote}${missedNote}).`;
+    const trackedNote = `${loggedDays.length} of ${elapsedDays} day${elapsedDays > 1 ? 's' : ''} tracked`;
+    const missedNote  = missedDays > 0 ? `, ${missedDays} missed` : '';
+    const upcomingNote = upcomingDays > 0 ? `, ${upcomingDays} upcoming` : '';
+    const weekSummary = `Week ${weekNumber}: ${total7DayConsumed.toFixed(0)} / ${target7Day} kcal (${trackedNote}${missedNote}${upcomingNote}).`;
 
-    // Priority 1: any day over 110% of daily target
+    // Priority 1: any day over 110%
     if (overDays.length > 0) {
       const worstExcess = Math.round(worstDay.cal - dailyCalorieTarget);
       return {
         status: 'over',
         emoji: '↑',
-        heading: overDays.length === 1
-          ? '7-Day Summary · Daily Limit Exceeded'
-          : `7-Day Summary · ${overDays.length} Days Over Limit`,
+        heading: `Week ${weekNumber} · Daily Limit Exceeded`,
         text: `${worstDay.cal.toFixed(0)} kcal on ${worstDay.date} — ${worstExcess} kcal over the ${dailyCalorieTarget} kcal/day limit. ${weekSummary}`,
         color: '#b91c1c',
         bg: '#fee2e2',
@@ -506,21 +573,21 @@ export default function NutritionTrackingScreen({ navigation }) {
       return {
         status: 'under',
         emoji: '↓',
-        heading: '7-Day Summary · Consistently Below Target',
-        text: `Every logged day was under the ${dailyCalorieTarget} kcal/day goal — avg ${deficit} kcal/day short. Add a snack or increase portions. ${weekSummary}`,
+        heading: `Week ${weekNumber} · Consistently Below Target`,
+        text: `Every logged day was under the ${dailyCalorieTarget} kcal/day goal — avg ${deficit} kcal/day short. ${weekSummary}`,
         color: '#b45309',
         bg: '#fef3c7',
         border: '#fde68a',
       };
     }
 
-    // Priority 3: nothing logged
+    // Priority 3: nothing logged yet this week
     if (loggedDays.length === 0) {
       return {
         status: 'under',
         emoji: '↓',
-        heading: '7-Day Summary · No Intake Logged',
-        text: `No meals were logged in the last 7 days. Start tracking daily to see your pet's nutrition health.`,
+        heading: `Week ${weekNumber} · No Intake Logged Yet`,
+        text: `No meals have been logged this week yet. Start tracking daily to build your pet's nutrition history.`,
         color: '#b45309',
         bg: '#fef3c7',
         border: '#fde68a',
@@ -532,7 +599,7 @@ export default function NutritionTrackingScreen({ navigation }) {
     return {
       status: 'ok',
       emoji: '✓',
-      heading: '7-Day Summary · On Track',
+      heading: `Week ${weekNumber} · On Track`,
       text: `Avg ${avgLogged.toFixed(0)} kcal/day across logged days — within the ${dailyCalorieTarget} kcal/day target. ${weekSummary}`,
       color: '#15803d',
       bg: '#d1fae5',
@@ -610,10 +677,10 @@ export default function NutritionTrackingScreen({ navigation }) {
         </Card>
       ) : (
         <>
-          {/* Calorie Summary Card — slim tappable version */}
-          {Object.keys(summary).length > 0 && (
+          {/* Calorie Summary Card — shows whenever the pet has tracking history */}
+          {fullDateRange.length > 0 && (
             <>
-              <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 8 }]}>Last 7 Days Calories</Text>
+              <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 8 }]}>Week {weekNumber} · Calorie Report</Text>
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() =>
@@ -627,13 +694,14 @@ export default function NutritionTrackingScreen({ navigation }) {
                     petName: selectedPet?.name || '',
                     daysTracked,
                     missedDays,
+                    weekNumber,
                   })
                 }
               >
               <Card style={[styles.summaryCard, { borderColor: theme.primary }]}>
                 {/* Cumulative label row + Details hint — same vertical level */}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <Text style={[styles.cumulativeLabel, { color: theme.textSecondary }]}>7-Day Cumulative Intake</Text>
+                  <Text style={[styles.cumulativeLabel, { color: theme.textSecondary }]}>WEEK {weekNumber} INTAKE</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <Text style={{ fontSize: 10, color: theme.textSecondary, fontWeight: '600' }}>Details</Text>
                     <Text style={{ fontSize: 12, color: theme.primary, fontWeight: '700', marginLeft: 3 }}>›</Text>
@@ -668,7 +736,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                   />
                 </View>
 
-                {/* Tracked / missed quick stats */}
+                {/* Tracked / missed / upcoming quick stats */}
                 <View style={{ flexDirection: 'row', gap: 12, marginBottom: 14 }}>
                   <View style={[styles.miniStat, { backgroundColor: '#d1fae5' }]}>
                     <Text style={[styles.miniStatVal, { color: '#15803d' }]}>{daysTracked}</Text>
@@ -678,6 +746,12 @@ export default function NutritionTrackingScreen({ navigation }) {
                     <Text style={[styles.miniStatVal, { color: missedDays > 0 ? '#b45309' : theme.textSecondary }]}>{missedDays}</Text>
                     <Text style={[styles.miniStatLabel, { color: missedDays > 0 ? '#b45309' : theme.textSecondary }]}>Missed</Text>
                   </View>
+                  {upcomingDays > 0 && (
+                    <View style={[styles.miniStat, { backgroundColor: '#dbeafe', borderColor: theme.border }]}>
+                      <Text style={[styles.miniStatVal, { color: '#2563eb' }]}>{upcomingDays}</Text>
+                      <Text style={[styles.miniStatLabel, { color: '#2563eb' }]}>Upcoming</Text>
+                    </View>
+                  )}
                 </View>
 
                 {/* 7-Day insight banner */}

@@ -81,12 +81,14 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
     }
   };
 
-  const SEVERITY_COLORS = {
-    Low: "#22c55e",
-    Mild: "#eab308",
-    Moderate: "#f97316",
-    Severe: "#ef4444",
+  const getConfLevel = (conf) => {
+    if (conf == null) return { label: "", color: "#64748b" };
+    const val = conf <= 1.0 ? conf * 100 : conf;
+    if (val >= 80) return { label: "High", color: "#22c55e" };
+    if (val >= 60) return { label: "Medium", color: "#eab308" };
+    return { label: "Low", color: "#ef4444" };
   };
+
   const detectedDisease = (result?.disease || "").trim();
   const isHealthy = detectedDisease.toLowerCase() === "healthy";
   const normalizedDisease = detectedDisease
@@ -246,12 +248,13 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
               style={[
                 styles.severityBadge,
                 {
-                  backgroundColor:
-                    SEVERITY_COLORS[result.severity] || "#64748b",
+                  backgroundColor: getConfLevel(result.confidence).color,
                 },
               ]}
             >
-              <Text style={styles.severityText}>{result.severity}</Text>
+              <Text style={styles.severityText}>
+                {getConfLevel(result.confidence).label}
+              </Text>
             </View>
           </View>
           <Text style={[styles.confidence, { color: theme.textSecondary }]}>

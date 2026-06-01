@@ -43,6 +43,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
   const [editBreed, setEditBreed] = useState("");
 
   // Reload data every time this screen comes into focus (e.g. after AI scan).
+  // Cache is invalidated by scan screens when data changes, so cache-first is safe.
   useFocusEffect(
     useCallback(() => {
       load();
@@ -66,7 +67,8 @@ export default function PetHealthDashboardScreen({ navigation }) {
       }
 
       // ── 2. Cache miss / forceRefresh — fetch from backend ──────────────
-      if (!refreshing) {
+      // Only show full-screen spinner on the very first load (no existing data)
+      if (pets.length === 0 && !refreshing) {
         setInitialLoading(true);
       }
       const [petsRes, histRes] = await Promise.allSettled([
@@ -404,8 +406,17 @@ export default function PetHealthDashboardScreen({ navigation }) {
                 })
               }
               activeOpacity={0.8}
+              style={[
+                { position: "relative" },
+                menuPetId === pet.id && { zIndex: 100, elevation: 10 }
+              ]}
             >
-              <Card style={styles.petCard}>
+              <Card
+                style={[
+                  styles.petCard,
+                  menuPetId === pet.id && { zIndex: 100, elevation: 10 }
+                ]}
+              >
                 <View style={styles.petLeft}>
                   <Text style={styles.petEmoji}>
                     {pet.species === "Dog" ? "🐶" : "🐱"}
