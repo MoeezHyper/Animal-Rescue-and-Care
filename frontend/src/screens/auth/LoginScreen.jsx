@@ -7,15 +7,15 @@ import { Button } from '../../components/Button';
 
 export default function LoginScreen({ navigation }) {
   const { theme } = useTheme();
-  const { login, googleLogin } = useAuth();
+  const { login, googleLogin, resendConfirmation } = useAuth();
   const [form, setForm] = useState({ email: '', password: '' });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
   const validate = () => {
     const e = {};
-    if (!form.email) e.email = 'Email is required';
-    else if (!/\S+@\S+\.\S+/.test(form.email)) e.email = 'Invalid email';
+    if (!form.email.trim()) e.email = 'Email is required';
+    else if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) e.email = 'Invalid email';
     if (!form.password) e.password = 'Password is required';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -27,7 +27,24 @@ export default function LoginScreen({ navigation }) {
     try {
       await login(form.email, form.password);
     } catch (err) {
-      Alert.alert('Login Failed', err.message);
+      if (/email not confirmed/i.test(err?.message || '')) {
+        Alert.alert(
+          'Email Not Confirmed',
+          'Please open the confirmation link we emailed you before signing in.',
+          [
+            { text: 'OK', style: 'cancel' },
+            {
+              text: 'Resend Email',
+              onPress: () =>
+                resendConfirmation(form.email)
+                  .then(() => Alert.alert('Email Sent', 'Check your inbox for a new confirmation link.'))
+                  .catch((e) => Alert.alert('Could Not Resend', e.message)),
+            },
+          ],
+        );
+      } else {
+        Alert.alert('Login Failed', err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -96,6 +113,7 @@ export default function LoginScreen({ navigation }) {
           }} 
           variant="secondary" 
           size="lg" 
+          disabled={loading}
         />
       </View>
 

@@ -27,6 +27,8 @@ const navigationRef = createNavigationContainerRef();
 const isResetFlowUrl = (url) => {
   if (!url) return false;
   const normalized = url.includes("#") ? url.replace("#", "?") : url;
+  // Expired/invalid links carry error=...; AuthContext shows the error instead.
+  if (/[?&]error(_description)?=/.test(normalized)) return false;
   return (
     normalized.includes("reset-password") ||
     normalized.includes("type=recovery")
@@ -35,6 +37,9 @@ const isResetFlowUrl = (url) => {
 
 const linking = {
   prefixes: [Linking.createURL("/"), "animalrescue://"],
+  // OAuth / email-confirmation redirects are consumed by AuthContext; they are
+  // not screens, so keep React Navigation from trying to route them.
+  filter: (url) => !url.includes("auth/callback"),
   config: {
     screens: {
       ResetPassword: "reset-password",
@@ -43,7 +48,16 @@ const linking = {
 };
 
 export default function AppNavigator() {
-  const { user, loading, isRecoverySession, hasSeenWelcome, needsRoleSelection } = useAuth();
+  const {
+    user,
+    loading,
+    isRecoverySession,
+    passwordResetCompleted,
+    hasSeenWelcome,
+    needsRoleSelection,
+  } = useAuth();
+  // Keep the reset screen mounted until the user leaves its success message.
+  const inRecoveryFlow = isRecoverySession || passwordResetCompleted;
   const { theme } = useTheme();
   const pendingResetUrlRef = useRef(null);
 
@@ -72,7 +86,7 @@ export default function AppNavigator() {
 
   // Determine which screen to show first
   const getInitialRouteName = () => {
-    if (isRecoverySession) return "ResetPassword";
+    if (inRecoveryFlow) return "ResetPassword";
     if (user && needsRoleSelection) return "RoleSelection";
     if (user) return "Main";
     if (hasSeenWelcome) return "Login";
@@ -108,13 +122,13 @@ export default function AppNavigator() {
       }}
     >
       <Stack.Navigator
-        key={isRecoverySession ? "recovery-flow" : needsRoleSelection ? "role-flow" : "default-flow"}
+        key={inRecoveryFlow ? "recovery-flow" : needsRoleSelection ? "role-flow" : "default-flow"}
         screenOptions={{ headerShown: false }}
         initialRouteName={initialRouteName}
       >
-        {user && needsRoleSelection ? (
+        {user && needsRoleSelection && !inRecoveryFlow ? (
           <Stack.Screen name="RoleSelection" component={RoleSelectionScreen} />
-        ) : user && !isRecoverySession ? (
+        ) : user && !inRecoveryFlow ? (
           <Stack.Screen name="Main" component={MainNavigator} />
         ) : (
           <>

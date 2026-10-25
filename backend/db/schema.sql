@@ -27,9 +27,10 @@ RETURNS TRIGGER AS $$
 DECLARE
   _role TEXT;
 BEGIN
-  -- Extract role from user_metadata, validate against allowed values, default to 'user'
+  -- Extract role from user_metadata, validate against self-assignable values, default to 'user'.
+  -- 'admin' is never accepted here: user_metadata is client-controlled. Grant admin manually.
   _role := COALESCE(new.raw_user_meta_data->>'role', 'user');
-  IF _role NOT IN ('user', 'vet', 'ngo', 'admin') THEN
+  IF _role NOT IN ('user', 'vet', 'ngo') THEN
     _role := 'user';
   END IF;
 

@@ -34,8 +34,8 @@ export default function RegisterScreen({ navigation }) {
   const validate = () => {
     const e = {};
     if (!form.name.trim()) e.name = "Name is required";
-    if (!form.email) e.email = "Email is required";
-    else if (!/\S+@\S+\.\S+/.test(form.email)) e.email = "Invalid email";
+    if (!form.email.trim()) e.email = "Email is required";
+    else if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) e.email = "Invalid email";
     
     const hasUpper = /[A-Z]/.test(form.password);
     const hasLower = /[a-z]/.test(form.password);
@@ -64,7 +64,9 @@ export default function RegisterScreen({ navigation }) {
         form.role,
       );
       if (data?.user && !data?.session) {
-        navigation.navigate("ConfirmEmail", { email: form.email });
+        navigation.navigate("ConfirmEmail", {
+          email: form.email.trim().toLowerCase(),
+        });
       }
     } catch (err) {
       Alert.alert("Registration Failed", err.message);
@@ -184,6 +186,7 @@ export default function RegisterScreen({ navigation }) {
         }}
         variant="secondary"
         size="lg"
+        disabled={loading}
       />
 
       <TouchableOpacity

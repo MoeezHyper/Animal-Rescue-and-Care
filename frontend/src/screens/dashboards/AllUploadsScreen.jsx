@@ -48,7 +48,15 @@ const getTypeEmoji = (type) => {
 
 export default function AllUploadsScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { uploads = [] } = route.params || {};
+  const { uploads: rawUploads } = route.params || {};
+  const uploads = useMemo(
+    () =>
+      (Array.isArray(rawUploads) ? rawUploads : []).map((u) => {
+        const n = Number(u.confidence);
+        return { ...u, confidence: u.confidence == null || !Number.isFinite(n) ? null : n };
+      }),
+    [rawUploads],
+  );
 
   const [sortBy, setSortBy] = useState("newest");
   const [filterType, setFilterType] = useState("all");
@@ -220,7 +228,7 @@ export default function AllUploadsScreen({ navigation, route }) {
                     },
                   ]}
                 >
-                  {u.confidence?.toFixed(1)}%
+                  {u.confidence.toFixed(1)}%
                 </Text>
               )}
             </View>

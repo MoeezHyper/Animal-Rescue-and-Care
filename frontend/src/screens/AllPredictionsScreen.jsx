@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from "react";
+import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -7,11 +7,47 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi } from "../api/index";
 import { Card } from "../components/Card";
+import { parseResult, toPercent } from "./ai/aiHelpers";
+
+const toNumber = (v) => {
+  const n = Number(v);
+  return v == null || v === "" || !Number.isFinite(n) ? null : n;
+};
+
+// Extra lines shown when a prediction card is expanded.
+const getDetailLines = (r) => {
+  if (!r) return [];
+  const lines = [];
+  if (r.severity) lines.push(`Severity: ${r.severity}`);
+  if (r.recommendation) lines.push(`💡 ${r.recommendation}`);
+  if (r.advice) lines.push(`💡 ${r.advice}`);
+  if (r.is_mixed) lines.push("🧬 Possibly a mixed breed");
+  const top = Array.isArray(r.top_predictions) ? r.top_predictions : r.top_breeds;
+  if (Array.isArray(top) && top.length > 1) {
+    const alt = top
+      .slice(1, 4)
+      .filter((b) => b && b.breed)
+      .map((b) => `${b.breed} (${(toPercent(b.confidence) ?? 0).toFixed(0)}%)`);
+    if (alt.length) lines.push(`Other matches: ${alt.join(", ")}`);
+  }
+  const scores = r.all_emotions || r.all_diseases;
+  if (scores && typeof scores === "object") {
+    const parts = Object.entries(scores)
+      .map(([k, v]) => [String(k).replace(/_/g, " "), toPercent(v) ?? 0])
+      .filter(([, v]) => v > 0)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 4)
+      .map(([k, v]) => `${k} ${v.toFixed(0)}%`);
+    if (parts.length > 1) lines.push(`Scores: ${parts.join(" · ")}`);
+  }
+  return lines;
+};
 
 const SORT_OPTIONS = [
   { key: "newest", label: "Newest" },
@@ -28,14 +64,25 @@ const TYPE_FILTERS = [
 
 export default function AllPredictionsScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { petId, petName, petSpecies } = route.params;
-  const petEmoji = petSpecies === "Dog" ? "🐶" : "🐱";
+  const { petId, petName = "Your pet", petSpecies } = route.params || {};
+  const speciesKey = String(petSpecies || "").toLowerCase();
+  const petEmoji = speciesKey === "dog" ? "🐶" : speciesKey === "cat" ? "🐱" : "🐾";
 
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState("newest");
   const [filterType, setFilterType] = useState("all");
+  const [expandedId, setExpandedId] = useState(null);
+  const [error, setError] = useState(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -46,9 +93,19 @@ export default function AllPredictionsScreen({ navigation, route }) {
   const loadHistory = async () => {
     try {
       const res = await aiApi.getHistory({ pet_id: petId });
-      setHistory(res.data.predictions || []);
-    } catch (e) {}
-    setLoading(false);
+      if (!mountedRef.current) return;
+      setHistory(
+        (res.data.predictions || []).map((p) => ({
+          ...p,
+          result: parseResult(p.result),
+          confidence: toNumber(p.confidence),
+        })),
+      );
+      setError(null);
+    } catch (e) {
+      if (mountedRef.current) setError(e?.message || "Could not load predictions.");
+    }
+    if (mountedRef.current) setLoading(false);
   };
 
   const onRefresh = async () => {
@@ -237,6 +294,14 @@ export default function AllPredictionsScreen({ navigation, route }) {
             Loading predictions...
           </Text>
         </Card>
+      ) : error && history.length === 0 ? (
+        <TouchableOpacity onPress={loadHistory} activeOpacity={0.8}>
+          <Card style={styles.emptyCard}>
+            <Text style={styles.emptyEmoji}>⚠️</Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>{error}</Text>
+            <Text style={[styles.emptyText, { color: theme.primary }]}>Tap to retry</Text>
+          </Card>
+        </TouchableOpacity>
       ) : filteredAndSorted.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Text style={styles.emptyEmoji}>📊</Text>
@@ -252,8 +317,19 @@ export default function AllPredictionsScreen({ navigation, route }) {
           </Text>
         </Card>
       ) : (
-        filteredAndSorted.map((h, i) => (
-          <Card key={h.id || i} style={styles.histCard}>
+        filteredAndSorted.map((h, i) => {
+          const key = h.id || String(i);
+          const expanded = expandedId === key;
+          const details = expanded ? getDetailLines(h.result) : [];
+          const isImage = !String(h.prediction_type || "").startsWith("emotion");
+          return (
+          <TouchableOpacity
+            key={key}
+            activeOpacity={0.8}
+            onPress={() => setExpandedId(expanded ? null : key)}
+          >
+          <Card style={styles.histCard}>
+            <View style={styles.histMain}>
             <Text style={styles.histEmoji}>
               {getTypeIcon(h.prediction_type)}
             </Text>
@@ -288,12 +364,33 @@ export default function AllPredictionsScreen({ navigation, route }) {
                     },
                   ]}
                 >
-                  {h.confidence?.toFixed(0)}%
+                  {h.confidence.toFixed(0)}%
                 </Text>
               </View>
             )}
+            </View>
+            {expanded && (
+              <View style={[styles.detailBox, { borderTopColor: theme.border }]}>
+                {isImage && h.input_url ? (
+                  <Image source={{ uri: h.input_url }} style={styles.detailImage} resizeMode="cover" />
+                ) : null}
+                {details.length === 0 ? (
+                  <Text style={[styles.detailText, { color: theme.textSecondary }]}>
+                    No additional details for this scan.
+                  </Text>
+                ) : (
+                  details.map((line) => (
+                    <Text key={line} style={[styles.detailText, { color: theme.text }]}>
+                      {line}
+                    </Text>
+                  ))
+                )}
+              </View>
+            )}
           </Card>
-        ))
+          </TouchableOpacity>
+          );
+        })
       )}
     </ScrollView>
   );
@@ -348,11 +445,16 @@ const styles = StyleSheet.create({
 
   // History cards
   histCard: {
+    marginBottom: 4,
+  },
+  histMain: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    marginBottom: 4,
   },
+  detailBox: { borderTopWidth: 1, marginTop: 12, paddingTop: 10, gap: 6 },
+  detailImage: { width: "100%", height: 160, borderRadius: 10, marginBottom: 4 },
+  detailText: { fontSize: 12, lineHeight: 18 },
   histEmoji: { fontSize: 26 },
   histType: { fontSize: 13, fontWeight: "700" },
   histResult: { fontSize: 12, marginTop: 2 },

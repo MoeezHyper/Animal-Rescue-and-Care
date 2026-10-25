@@ -4,6 +4,7 @@ import { createStackNavigator } from "@react-navigation/stack";
 import { Text, View } from "react-native";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
+import { setPetHealthCacheScope } from "../utils/petHealthCache";
 
 // Screens
 import UserDashboardScreen from "../screens/dashboards/UserDashboardScreen";
@@ -27,8 +28,18 @@ import NutritionLogsScreen from "../screens/NutritionLogsScreen";
 import NutritionWeeklyDetailScreen from "../screens/NutritionWeeklyDetailScreen";
 import NutritionCaloriePlanDetailScreen from "../screens/NutritionCaloriePlanDetailScreen";
 import OCRMedicalRecordsScreen from "../screens/OCRMedicalRecordsScreen";
+import MedicalRecordDetailScreen from "../screens/MedicalRecordDetailScreen";
 import StreetAnimalReportingScreen from "../screens/StreetAnimalReportingScreen";
+import ReportDetailScreen from "../screens/ReportDetailScreen";
 import VetAppointmentsScreen from "../screens/VetAppointmentsScreen";
+import VetListScreen from "../screens/appointments/VetListScreen";
+import VetProfileScreen from "../screens/appointments/VetProfileScreen";
+import BookAppointmentScreen from "../screens/appointments/BookAppointmentScreen";
+import AppointmentDetailScreen from "../screens/appointments/AppointmentDetailScreen";
+import ConsultationHistoryScreen from "../screens/appointments/ConsultationHistoryScreen";
+import VetProfileEditScreen from "../screens/appointments/VetProfileEditScreen";
+import VetAvailabilityScreen from "../screens/appointments/VetAvailabilityScreen";
+import { initAppointmentReminders, refreshAppointmentReminders } from "../utils/appointmentReminders";
 import VaccinationManagementScreen from "../screens/VaccinationManagementScreen";
 import PetAdoptionScreen from "../screens/PetAdoptionScreen";
 import DonationScreen from "../screens/DonationScreen";
@@ -177,10 +188,19 @@ const TabIcon = ({ icon, label, focused, color }) => (
   </View>
 );
 
+// Street report tab: reporter screen + report detail
+function ReportStack() {
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="StreetReportHome" component={StreetAnimalReportingScreen} />
+      <Stack.Screen name="ReportDetail" component={ReportDetailScreen} />
+    </Stack.Navigator>
+  );
+}
+
 // Nested stack with all AI + feature screens accessible from any tab
 function HomeStack() {
-  const { user } = useAuth();
-  const role = user?.user_metadata?.role || "user";
+  const { role } = useAuth();
   const canUseAI = role === "user" || role === "admin";
 
   const getDashboard = () => {
@@ -197,9 +217,13 @@ function HomeStack() {
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
       <Stack.Screen name="PetDetail" component={PetDetailScreen} />
-      <Stack.Screen name="HealthOverview" component={HealthOverviewScreen} />
       <Stack.Screen name="AllPredictions" component={AllPredictionsScreen} />
-      <Stack.Screen name="AllUploads" component={AllUploadsScreen} />
+      {role === "admin" && (
+        <>
+          <Stack.Screen name="HealthOverview" component={HealthOverviewScreen} />
+          <Stack.Screen name="AllUploads" component={AllUploadsScreen} />
+        </>
+      )}
 
       {canUseAI && (
         <>
@@ -275,11 +299,27 @@ function HomeStack() {
       <Stack.Screen name="NutritionWeeklyDetail" component={NutritionWeeklyDetailScreen} />
       <Stack.Screen name="NutritionCaloriePlanDetail" component={NutritionCaloriePlanDetailScreen} />
       <Stack.Screen name="MedicalRecords" component={OCRMedicalRecordsScreen} />
+      <Stack.Screen name="MedicalRecordDetail" component={MedicalRecordDetailScreen} />
       <Stack.Screen
         name="StreetReport"
         component={StreetAnimalReportingScreen}
       />
+      <Stack.Screen name="ReportDetail" component={ReportDetailScreen} />
+      {(role === "ngo" || role === "admin") && (
+        <Stack.Screen name="RescueCoordination" component={NGODashboardScreen} />
+      )}
       <Stack.Screen name="Appointments" component={VetAppointmentsScreen} />
+      <Stack.Screen name="VetList" component={VetListScreen} />
+      <Stack.Screen name="VetProfile" component={VetProfileScreen} />
+      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} />
+      <Stack.Screen name="AppointmentDetail" component={AppointmentDetailScreen} />
+      <Stack.Screen name="ConsultationHistory" component={ConsultationHistoryScreen} />
+      {role === "vet" && (
+        <>
+          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} />
+          <Stack.Screen name="VetAvailability" component={VetAvailabilityScreen} />
+        </>
+      )}
       <Stack.Screen
         name="Vaccination"
         component={VaccinationManagementScreen}
@@ -291,9 +331,18 @@ function HomeStack() {
 }
 
 export default function MainNavigator() {
-  const { user } = useAuth();
+  const { role, user } = useAuth();
   const { theme } = useTheme();
-  const role = user?.user_metadata?.role || "user";
+  // Namespace the AsyncStorage pet-health cache by account. Done during render
+  // (idempotent) so it is in place before any child screen reads the cache.
+  setPetHealthCacheScope(user?.id);
+
+  // Appointment reminders: set the notification handler once, then resync
+  // local reminders with the owner's upcoming appointments on sign-in.
+  React.useEffect(() => {
+    initAppointmentReminders();
+    if (user?.id && role === "user") refreshAppointmentReminders(user.id);
+  }, [user?.id, role]);
 
   return (
     <Tab.Navigator
@@ -332,7 +381,7 @@ export default function MainNavigator() {
       {(role === "user" || role === "admin" || role === "ngo") && (
         <Tab.Screen
           name="ReportTab"
-          component={StreetAnimalReportingScreen}
+          component={ReportStack}
           options={{
             tabBarIcon: ({ focused, color }) => (
               <TabIcon

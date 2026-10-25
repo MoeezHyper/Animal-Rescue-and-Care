@@ -15,6 +15,11 @@ const STATUS_COLORS = {
   rejected: { bg: '#fee2e2', text: '#dc2626' },
   failed: { bg: '#fee2e2', text: '#dc2626' },
   approved: { bg: '#d1fae5', text: '#065f46' },
+  // Street report urgency levels
+  low: { bg: '#f1f5f9', text: '#475569' },
+  medium: { bg: '#fef3c7', text: '#b45309' },
+  high: { bg: '#ffedd5', text: '#c2410c' },
+  critical: { bg: '#fee2e2', text: '#b91c1c' },
 };
 
 export const Badge = ({ label, status, style }) => {

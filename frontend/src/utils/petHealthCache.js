@@ -16,11 +16,21 @@ const PETS_TTL_MS    = 120_000;  // 2 minutes — pets change infrequently
 const AI_TTL_MS      =  60_000;  // 1 minute  — new scans can happen any time
 const VACC_TTL_MS    = 180_000;  // 3 minutes — vaccination schedule is stable
 
+// AsyncStorage is shared by every account that signs in on this device, so
+// keys are namespaced by the signed-in user's id (set from MainNavigator).
+// Without this, a second account would briefly see the first one's pets.
+let scope = 'anon';
+
+/** @param {string|null|undefined} userId */
+export const setPetHealthCacheScope = (userId) => {
+  scope = userId ? String(userId) : 'anon';
+};
+
 const KEYS = {
-  pets:        'pet_health_pets',
-  aiAll:       'pet_health_ai_all',
-  aiPet:       (petId) => `pet_health_ai_${petId}`,
-  vaccinations: 'pet_health_vaccinations',
+  get pets()         { return `pet_health_${scope}_pets`; },
+  get aiAll()        { return `pet_health_${scope}_ai_all`; },
+  aiPet:             (petId) => `pet_health_${scope}_ai_${petId}`,
+  get vaccinations() { return `pet_health_${scope}_vaccinations`; },
 };
 
 // ── Internal helpers ──────────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,38 +9,56 @@ import {
   Alert,
   ActivityIndicator,
 } from "react-native";
-import * as ImagePicker from "expo-image-picker";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi } from "../../api/index";
 import { Card } from "../../components/Card";
 import { Button } from "../../components/Button";
+import { PetPicker } from "../../components/PetPicker";
+import { invalidateAICache } from "../../utils/petHealthCache";
+import {
+  pickImageAsset,
+  imageFilePart,
+  describeAiError,
+  extractPrediction,
+  toPercent,
+  toFraction,
+} from "./aiHelpers";
+
+const SEVERITY_COLORS = {
+  normal: "#22c55e",
+  mild: "#eab308",
+  moderate: "#f97316",
+  severe: "#ef4444",
+};
 
 export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   const { theme } = useTheme();
   const petType = route?.params?.petType || "cat";
-  const petId = route?.params?.petId || null;
+  const routePetId = route?.params?.petId || null;
+  const [selectedPetId, setSelectedPetId] = useState("");
+  const petId = routePetId || selectedPetId || null;
   const petLabel = petType === "dog" ? "Dog" : "Cat";
   const petEmoji = petType === "dog" ? "🐶" : "🐱";
-  const [imageUri, setImageUri] = useState(null);
+  const [imageAsset, setImageAsset] = useState(null);
+  const imageUri = imageAsset?.uri || null;
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [errorNote, setErrorNote] = useState(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const pickImage = async (fromCamera = false) => {
-    const perm = fromCamera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return Alert.alert("Permission Required");
-
-    const res = fromCamera
-      ? await ImagePicker.launchCameraAsync({ quality: 0.85 })
-      : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
-          quality: 0.85,
-        });
-
-    if (!res.canceled && res.assets?.[0]) {
-      setImageUri(res.assets[0].uri);
+    const asset = await pickImageAsset(fromCamera);
+    if (asset && mountedRef.current) {
+      setImageAsset(asset);
       setResult(null);
+      setErrorNote(null);
     }
   };
 
@@ -50,34 +68,33 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         "No Image",
         `Please select or capture a ${petLabel.toLowerCase()} eye image first.`,
       );
+    if (loading) return;
     setResult(null);
+    setErrorNote(null);
     setLoading(true);
     try {
       const formData = new FormData();
-      formData.append("image", {
-        uri: imageUri,
-        type: "image/jpeg",
-        name: "eye.jpg",
-      });
+      formData.append("image", imageFilePart(imageAsset, "eye"));
       if (petId) formData.append("pet_id", petId);
       const response =
         petType === "cat"
           ? await aiApi.detectCatEyeDisease(formData)
           : await aiApi.detectDogEyeDisease(formData);
-      setResult(response.data.prediction?.result || response.data);
-    } catch (err) {
-      const errData = err?.response?.data;
-      if (errData?.error === "image_mismatch") {
-        Alert.alert(
-          "Invalid Image",
-          errData.message ||
-            `Please upload a valid ${petLabel.toLowerCase()} eye photo.`,
-        );
-      } else {
-        Alert.alert("Error", err.message);
+      const prediction = extractPrediction(response.data);
+      if (!prediction?.disease) {
+        throw new Error("The AI service returned an unexpected response.");
       }
+      if (!mountedRef.current) return;
+      setResult(prediction);
+      // New scan saved — drop cached history so dashboards show it.
+      invalidateAICache(petId);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const info = describeAiError(err, `${petLabel} eye`);
+      if (info.inline) setErrorNote(info);
+      Alert.alert(info.title, info.message);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -89,7 +106,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
     return { label: "Low", color: "#ef4444" };
   };
 
-  const detectedDisease = (result?.disease || "").trim();
+  const detectedDisease = String(result?.disease || "").trim();
   const isHealthy = detectedDisease.toLowerCase() === "healthy";
   const normalizedDisease = detectedDisease
     .toLowerCase()
@@ -158,6 +175,19 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   const precautionTips =
     DISEASE_PRECAUTIONS[normalizedDisease] || DEFAULT_PRECAUTIONS;
 
+  const severity = result?.severity ? String(result.severity) : null;
+  const severityColor =
+    SEVERITY_COLORS[severity?.toLowerCase()] || theme.textSecondary;
+  const confidencePct = toPercent(result?.confidence) ?? 0;
+  // Every condition the model scored, highest first (zero scores hidden).
+  const otherFindings =
+    result?.all_diseases && typeof result.all_diseases === "object"
+      ? Object.entries(result.all_diseases)
+          .map(([name, score]) => [String(name).replace(/_/g, " "), toFraction(score)])
+          .filter(([, score]) => score > 0)
+          .sort(([, a], [, b]) => b - a)
+      : [];
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
@@ -177,6 +207,17 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
           analysis
         </Text>
       </View>
+
+      {!routePetId && (
+        <PetPicker
+          label="Save result to (optional)"
+          optional
+          noneLabel="Don't link a pet"
+          species={petType}
+          value={selectedPetId}
+          onChange={setSelectedPetId}
+        />
+      )}
 
       {/* Image preview */}
       {imageUri ? (
@@ -203,12 +244,14 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         <Button
           title="📷 Camera"
           onPress={() => pickImage(true)}
+          disabled={loading}
           variant="secondary"
           style={{ flex: 1 }}
         />
         <Button
           title="🖼️ Gallery"
           onPress={() => pickImage(false)}
+          disabled={loading}
           variant="secondary"
           style={{ flex: 1 }}
         />
@@ -229,6 +272,13 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
           <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
             Scanning for eye diseases...
           </Text>
+        </Card>
+      )}
+
+      {errorNote && !loading && (
+        <Card style={[styles.noteCard, { backgroundColor: "#fff3cd", borderColor: "#f59e0b" }]}>
+          <Text style={styles.noteTitle}>⚠️ {errorNote.title}</Text>
+          <Text style={styles.noteBody}>{errorNote.message}</Text>
         </Card>
       )}
 
@@ -258,8 +308,18 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
             </View>
           </View>
           <Text style={[styles.confidence, { color: theme.textSecondary }]}>
-            Confidence: {(result.confidence * 100).toFixed(1)}%
+            Confidence: {confidencePct.toFixed(1)}%
+            {severity ? "  ·  Severity: " : ""}
+            {severity ? (
+              <Text style={{ color: severityColor, fontWeight: "800" }}>{severity}</Text>
+            ) : null}
           </Text>
+
+          {result.recommendation ? (
+            <Text style={[styles.recommendation, { color: theme.text }]}>
+              💡 {result.recommendation}
+            </Text>
+          ) : null}
 
           {!isHealthy && (
             <View style={[styles.alertBox, { backgroundColor: "#fee2e2" }]}>
@@ -276,6 +336,43 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
               ))}
             </View>
           )}
+
+          {otherFindings.length > 1 && (
+            <View style={{ marginTop: 14 }}>
+              <Text style={[styles.chartTitle, { color: theme.text }]}>
+                Detection Scores
+              </Text>
+              {otherFindings.map(([name, score]) => (
+                <View key={name} style={styles.barRow}>
+                  <Text
+                    style={[styles.barLabel, { color: theme.textSecondary }]}
+                    numberOfLines={1}
+                  >
+                    {name}
+                  </Text>
+                  <View style={[styles.barTrack, { backgroundColor: theme.border }]}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        {
+                          width: `${(score * 100).toFixed(0)}%`,
+                          backgroundColor:
+                            name.toLowerCase() === "healthy" ? theme.success : theme.error,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.barPct, { color: theme.textSecondary }]}>
+                    {(score * 100).toFixed(0)}%
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          <Text style={[styles.disclaimer, { color: theme.textSecondary }]}>
+            AI screening only — not a diagnosis. Please confirm with a veterinarian.
+          </Text>
         </Card>
       )}
     </ScrollView>
@@ -307,7 +404,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 8,
   },
-  diseaseLabel: { fontSize: 20, fontWeight: "800" },
+  diseaseLabel: { fontSize: 20, fontWeight: "800", flex: 1, marginRight: 8 },
+  recommendation: {
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 12,
+    padding: 12,
+    backgroundColor: "rgba(0,0,0,0.04)",
+    borderRadius: 10,
+  },
+  noteCard: { borderWidth: 2, borderRadius: 12, padding: 14, marginBottom: 16 },
+  noteTitle: { fontSize: 14, fontWeight: "800", color: "#92400e", marginBottom: 4 },
+  noteBody: { fontSize: 13, color: "#78350f", lineHeight: 19 },
+  disclaimer: { fontSize: 11, marginTop: 12, fontStyle: "italic", textAlign: "center" },
   severityBadge: {
     paddingHorizontal: 10,
     paddingVertical: 4,

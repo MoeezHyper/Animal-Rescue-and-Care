@@ -19,11 +19,21 @@ const fileFilter = (req, file, cb) => {
     "audio/m4a",
     "audio/x-m4a",
     "audio/aac",
+    // Other formats phone recorders / browsers produce; ai-services decodes
+    // them with librosa or its ffmpeg fallback.
+    "audio/mp3",
+    "audio/x-mp3",
+    "audio/x-aac",
+    "audio/3gpp",
+    "audio/amr",
+    "audio/flac",
+    "audio/x-flac",
     "application/pdf",
   ];
   if (allowedTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
+    // app.js maps errors starting with "Unsupported file type" to a 400.
     cb(new Error(`Unsupported file type: ${file.mimetype}`), false);
   }
 };

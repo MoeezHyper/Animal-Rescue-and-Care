@@ -34,7 +34,7 @@ const ROLES = [
 ];
 
 export default function RoleSelectionScreen() {
-  const { confirmGoogleRole } = useAuth();
+  const { confirmGoogleRole, logout } = useAuth();
   const [selectedRole, setSelectedRole] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -148,6 +148,16 @@ export default function RoleSelectionScreen() {
             <Text style={styles.continueBtnText}>Continue</Text>
           )}
         </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() =>
+            logout().catch((err) => Alert.alert("Error", err.message))
+          }
+          disabled={loading}
+          style={styles.switchAccountBtn}
+        >
+          <Text style={styles.switchAccountText}>Use a different account</Text>
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -250,6 +260,8 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 0.3,
   },
+  switchAccountBtn: { marginTop: 16, paddingVertical: 8 },
+  switchAccountText: { color: "rgba(255,255,255,0.85)", fontSize: 14 },
   circle: { position: "absolute", borderRadius: 999, borderWidth: 60 },
   circleTopRight: { width: 280, height: 280, top: -100, right: -100 },
   circleBottomLeft: { width: 200, height: 200, bottom: -60, left: -80 },

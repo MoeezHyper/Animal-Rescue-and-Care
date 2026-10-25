@@ -19,6 +19,7 @@ export default function AdminDashboardScreen({ navigation }) {
   const [stats, setStats] = useState({ users: 0, reports: 0, donations: 0 });
   const [donStats, setDonStats] = useState(null);
   const [reports, setReports] = useState([]);
+  const [reportTotal, setReportTotal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
@@ -29,10 +30,11 @@ export default function AdminDashboardScreen({ navigation }) {
     try {
       const [donRes, repRes] = await Promise.all([
         donationApi.getStats(),
-        reportApi.getAll(),
+        reportApi.getAll({ sort: "newest", limit: 5 }),
       ]);
       setDonStats(donRes.data.stats);
       setReports(repRes.data.reports || []);
+      setReportTotal(repRes.data.total ?? (repRes.data.reports || []).length);
     } catch (e) {}
   };
 
@@ -44,7 +46,8 @@ export default function AdminDashboardScreen({ navigation }) {
 
   const ADMIN_ACTIONS = [
     { emoji: "🏥", label: "Health Overview", screen: "HealthOverview" },
-    { emoji: "📊", label: "Reports", screen: "StreetReport" },
+    { emoji: "🐾", label: "Pet Health", screen: "PetHealth" },
+    { emoji: "📊", label: "Rescue Cases", screen: "RescueCoordination" },
     { emoji: "💰", label: "Donations", screen: "Donation" },
     { emoji: "🏠", label: "Adoptions", screen: "Adoption" },
     { emoji: "🩺", label: "Appointments", screen: "Appointments" },
@@ -86,7 +89,7 @@ export default function AdminDashboardScreen({ navigation }) {
         <Card style={styles.statCard}>
           <Text style={styles.statEmoji}>📍</Text>
           <Text style={[styles.statNum, { color: theme.text }]}>
-            {reports.length}
+            {reportTotal}
           </Text>
           <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
             Street Reports
@@ -128,7 +131,10 @@ export default function AdminDashboardScreen({ navigation }) {
       </Text>
       {reports.slice(0, 5).map((r) => (
         <Card key={r.id} style={styles.reportCard}>
-          <View style={{ flex: 1 }}>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            onPress={() => navigation.navigate("ReportDetail", { id: r.id })}
+          >
             <Text style={[styles.reportNum, { color: theme.text }]}>
               {r.report_number}
             </Text>
@@ -138,7 +144,7 @@ export default function AdminDashboardScreen({ navigation }) {
             >
               {r.description}
             </Text>
-          </View>
+          </TouchableOpacity>
           <Badge status={r.status} />
         </Card>
       ))}

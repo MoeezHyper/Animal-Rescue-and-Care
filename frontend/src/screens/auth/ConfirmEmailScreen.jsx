@@ -1,11 +1,28 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, Alert } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/Button';
 
 export default function ConfirmEmailScreen({ route, navigation }) {
   const { theme } = useTheme();
   const { email } = route.params || {};
+  const { resendConfirmation } = useAuth();
+  const [resending, setResending] = useState(false);
+
+  const handleResend = async () => {
+    if (!email) return;
+    setResending(true);
+    try {
+      await resendConfirmation(email);
+      Alert.alert('Email Sent', 'A new confirmation link is on its way.');
+    } catch (err) {
+      // Supabase rate-limits resends (about one per minute).
+      Alert.alert('Could Not Resend', err.message);
+    } finally {
+      setResending(false);
+    }
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
@@ -17,8 +34,18 @@ export default function ConfirmEmailScreen({ route, navigation }) {
       </Text>
       
       <Text style={[styles.instructions, { color: theme.textSecondary }]}>
-        Click the link in the email to confirm your account and automatically sign in.
+        Open the link on this device to confirm your account and sign in automatically.
+        If you confirm on another device, come back and sign in with your password.
       </Text>
+
+      {email ? (
+        <Button
+          title="Resend Email"
+          onPress={handleResend}
+          loading={resending}
+          style={[styles.button, { marginBottom: 12 }]}
+        />
+      ) : null}
 
       <Button 
         title="Back to Sign In" 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Alert,
   ActivityIndicator,
   Modal,
+  Image,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../context/ThemeContext";
@@ -24,6 +25,36 @@ import {
   invalidatePetsCache,
   invalidateAICache,
 } from "../utils/petHealthCache";
+import { pickImageAsset, imageFilePart, parseResult } from "./ai/aiHelpers";
+
+const isDogSpecies = (species) => String(species || "").toLowerCase() === "dog";
+
+// Multipart body for POST/PUT /pets — the backend reads the photo from 'avatar'.
+const buildPetFormData = (fields, avatarAsset) => {
+  const fd = new FormData();
+  Object.entries(fields).forEach(([key, value]) => {
+    fd.append(key, value == null ? "" : String(value));
+  });
+  if (avatarAsset) fd.append("avatar", imageFilePart(avatarAsset, "avatar"));
+  return fd;
+};
+
+const PetAvatar = ({ pet, uri, size = 44, style }) => {
+  const src = uri || pet?.avatar_url;
+  if (src) {
+    return (
+      <Image
+        source={{ uri: src }}
+        style={[{ width: size, height: size, borderRadius: size / 2 }, style]}
+      />
+    );
+  }
+  return (
+    <Text style={[{ fontSize: size * 0.8 }, style]}>
+      {isDogSpecies(pet?.species) ? "🐶" : "🐱"}
+    </Text>
+  );
+};
 
 
 export default function PetHealthDashboardScreen({ navigation }) {
@@ -36,11 +67,25 @@ export default function PetHealthDashboardScreen({ navigation }) {
   const [newPetName, setNewPetName] = useState("");
   const [newPetSpecies, setNewPetSpecies] = useState("Cat");
   const [newPetBreed, setNewPetBreed] = useState("");
+  const [newPetPhoto, setNewPetPhoto] = useState(null);
   const [addingPet, setAddingPet] = useState(false);
   const [menuPetId, setMenuPetId] = useState(null);
   const [editingPet, setEditingPet] = useState(null);
   const [editName, setEditName] = useState("");
   const [editBreed, setEditBreed] = useState("");
+  const [editSpecies, setEditSpecies] = useState("Cat");
+  const [editPhoto, setEditPhoto] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const mountedRef = useRef(true);
+  const hasDataRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Reload data every time this screen comes into focus (e.g. after AI scan).
   // Cache is invalidated by scan screens when data changes, so cache-first is safe.
@@ -59,8 +104,11 @@ export default function PetHealthDashboardScreen({ navigation }) {
           getCachedAIAll(),
         ]);
         if (cachedPets !== null && cachedHistory !== null) {
+          if (!mountedRef.current) return;
           setPets(cachedPets);
           setHistory(cachedHistory);
+          hasDataRef.current = true;
+          setLoadError(null);
           setInitialLoading(false);
           return;
         }
@@ -68,26 +116,33 @@ export default function PetHealthDashboardScreen({ navigation }) {
 
       // ── 2. Cache miss / forceRefresh — fetch from backend ──────────────
       // Only show full-screen spinner on the very first load (no existing data)
-      if (pets.length === 0 && !refreshing) {
+      if (!hasDataRef.current && mountedRef.current) {
         setInitialLoading(true);
       }
       const [petsRes, histRes] = await Promise.allSettled([
         petApi.getAll(),
         aiApi.getHistory({}),
       ]);
+      if (!mountedRef.current) return;
 
       if (petsRes.status === "fulfilled") {
         const freshPets = petsRes.value.data.pets || [];
         setPets(freshPets);
         setCachedPets(freshPets);
+        hasDataRef.current = true;
+        setLoadError(null);
+      } else {
+        setLoadError(petsRes.reason?.message || "Could not load your pets.");
       }
       if (histRes.status === "fulfilled") {
         const freshHistory = histRes.value.data.predictions || [];
         setHistory(freshHistory);
         setCachedAIAll(freshHistory);
       }
-    } catch (e) {}
-    setInitialLoading(false);
+    } catch (e) {
+      if (mountedRef.current) setLoadError(e?.message || "Could not load your pets.");
+    }
+    if (mountedRef.current) setInitialLoading(false);
   };
 
 
@@ -106,14 +161,16 @@ export default function PetHealthDashboardScreen({ navigation }) {
     }
     setAddingPet(true);
     try {
-      await petApi.create({
-        name: trimmed,
-        species: newPetSpecies,
-        breed: newPetBreed.trim() || null,
-      });
+      await petApi.create(
+        buildPetFormData(
+          { name: trimmed, species: newPetSpecies, breed: newPetBreed.trim() },
+          newPetPhoto,
+        ),
+      );
       setNewPetName("");
       setNewPetSpecies("Cat");
       setNewPetBreed("");
+      setNewPetPhoto(null);
       setShowAddForm(false);
       // Invalidate pets cache then force a fresh load
       await invalidatePetsCache();
@@ -160,6 +217,22 @@ export default function PetHealthDashboardScreen({ navigation }) {
     setEditingPet(pet);
     setEditName(pet.name);
     setEditBreed(pet.breed || "");
+    setEditSpecies(isDogSpecies(pet.species) ? "Dog" : "Cat");
+    setEditPhoto(null);
+  };
+
+  const closeEdit = () => {
+    if (savingEdit) return;
+    setEditingPet(null);
+    setEditPhoto(null);
+  };
+
+  const choosePhoto = (onPicked) => {
+    Alert.alert("Pet Photo", "Choose a photo source", [
+      { text: "Camera", onPress: async () => onPicked(await pickImageAsset(true, { allowsEditing: true, aspect: [1, 1], quality: 0.7 })) },
+      { text: "Gallery", onPress: async () => onPicked(await pickImageAsset(false, { allowsEditing: true, aspect: [1, 1], quality: 0.7 })) },
+      { text: "Cancel", style: "cancel" },
+    ]);
   };
 
   const handleRenamePet = async () => {
@@ -167,19 +240,27 @@ export default function PetHealthDashboardScreen({ navigation }) {
     if (!trimmed) {
       return Alert.alert("Name Required", "Please enter a name for your pet.");
     }
+    if (savingEdit) return;
+    setSavingEdit(true);
     try {
-      await petApi.update(editingPet.id, {
-        name: trimmed,
-        breed: editBreed.trim() || null,
-      });
+      await petApi.update(
+        editingPet.id,
+        buildPetFormData(
+          { name: trimmed, species: editSpecies, breed: editBreed.trim() },
+          editPhoto,
+        ),
+      );
       setEditingPet(null);
       setEditName("");
       setEditBreed("");
+      setEditPhoto(null);
       // Invalidate pets cache then force a fresh load
       await invalidatePetsCache();
       await load({ forceRefresh: true });
     } catch (err) {
       Alert.alert("Error", err?.message || "Failed to update pet details.");
+    } finally {
+      if (mountedRef.current) setSavingEdit(false);
     }
   };
 
@@ -194,8 +275,9 @@ export default function PetHealthDashboardScreen({ navigation }) {
     const lastEyeScan = petHistory.find((h) =>
       h.prediction_type?.startsWith("eye_disease")
     );
-    if (lastEyeScan?.result?.disease) {
-      const disease = lastEyeScan.result.disease.toLowerCase();
+    const eyeResult = parseResult(lastEyeScan?.result);
+    if (eyeResult?.disease) {
+      const disease = String(eyeResult.disease).toLowerCase();
       if (disease !== "healthy") {
         return { label: "Critical", color: "#fecaca", textColor: "#991b1b", emoji: "🔴" };
       }
@@ -205,8 +287,9 @@ export default function PetHealthDashboardScreen({ navigation }) {
     const lastEmotionScan = petHistory.find((h) =>
       h.prediction_type?.startsWith("emotion")
     );
-    if (lastEmotionScan?.result?.emotion) {
-      const emotion = lastEmotionScan.result.emotion.toLowerCase();
+    const emotionResult = parseResult(lastEmotionScan?.result);
+    if (emotionResult?.emotion) {
+      const emotion = String(emotionResult.emotion).toLowerCase();
       if (emotion === "angry" || emotion === "distressed") {
         return { label: "Needs Attention", color: "#fef3c7", textColor: "#92400e", emoji: "🟡" };
       }
@@ -271,6 +354,37 @@ export default function PetHealthDashboardScreen({ navigation }) {
         </Card>
       </View>
 
+      {/* Quick AI health checks (pet can be chosen on the next screen) */}
+      <View style={styles.toolsRow}>
+        {[
+          { emoji: "🎙️", label: "Emotion", screen: "EmotionDetection" },
+          { emoji: "👁️", label: "Eye Check", screen: "EyeDisease" },
+          { emoji: "🧬", label: "Breed", screen: "BreedDetection" },
+        ].map((tool) => (
+          <TouchableOpacity
+            key={tool.screen}
+            style={{ flex: 1 }}
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate(tool.screen)}
+          >
+            <Card style={styles.toolCard}>
+              <Text style={styles.toolEmoji}>{tool.emoji}</Text>
+              <Text style={[styles.toolLabel, { color: theme.text }]}>{tool.label}</Text>
+            </Card>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {loadError && (
+        <TouchableOpacity onPress={() => load({ forceRefresh: true })} activeOpacity={0.8}>
+          <Card style={[styles.errorCard, { borderColor: theme.error }]}>
+            <Text style={[styles.errorText, { color: theme.error }]}>
+              {loadError} — tap to retry
+            </Text>
+          </Card>
+        </TouchableOpacity>
+      )}
+
       {/* My Pets Section */}
       <View style={styles.sectionRow}>
         <Text style={[styles.sectionTitle, { color: theme.text }]}>
@@ -310,6 +424,37 @@ export default function PetHealthDashboardScreen({ navigation }) {
             onChangeText={setNewPetName}
             autoFocus
           />
+
+          <Text
+            style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}
+          >
+            Breed (optional)
+          </Text>
+          <TextInput
+            style={[
+              styles.input,
+              {
+                color: theme.text,
+                borderColor: theme.border,
+                backgroundColor: theme.surface || theme.background,
+              },
+            ]}
+            placeholder="Unknown? Use Breed Detection later"
+            placeholderTextColor={theme.textSecondary}
+            value={newPetBreed}
+            onChangeText={setNewPetBreed}
+          />
+
+          <TouchableOpacity
+            onPress={() => choosePhoto((asset) => asset && setNewPetPhoto(asset))}
+            style={[styles.photoRow, { borderColor: theme.border }]}
+            activeOpacity={0.8}
+          >
+            <PetAvatar pet={{ species: newPetSpecies }} uri={newPetPhoto?.uri} size={40} />
+            <Text style={[styles.photoText, { color: theme.primary }]}>
+              {newPetPhoto ? "Change photo" : "Add a photo (optional)"}
+            </Text>
+          </TouchableOpacity>
 
           <Text
             style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}
@@ -403,6 +548,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
                   petName: pet.name,
                   petSpecies: pet.species,
                   petBreed: pet.breed,
+                  petAvatar: pet.avatar_url || null,
                 })
               }
               activeOpacity={0.8}
@@ -418,9 +564,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
                 ]}
               >
                 <View style={styles.petLeft}>
-                  <Text style={styles.petEmoji}>
-                    {pet.species === "Dog" ? "🐶" : "🐱"}
-                  </Text>
+                  <PetAvatar pet={pet} size={44} style={pet.avatar_url ? null : styles.petEmoji} />
                   <View style={styles.petInfo}>
                     <View style={styles.petNameRow}>
                       <Text style={[styles.petName, { color: theme.text }]}>
@@ -508,11 +652,16 @@ export default function PetHealthDashboardScreen({ navigation }) {
       )}
       {/* Edit Name Modal */}
       {editingPet && (
-        <Modal transparent animationType="fade" visible={!!editingPet}>
+        <Modal
+          transparent
+          animationType="fade"
+          visible={!!editingPet}
+          onRequestClose={closeEdit}
+        >
           <TouchableOpacity
             style={styles.modalOverlay}
             activeOpacity={1}
-            onPress={() => setEditingPet(null)}
+            onPress={closeEdit}
           >
             <View
               style={[styles.modalContent, { backgroundColor: theme.card }]}
@@ -521,6 +670,17 @@ export default function PetHealthDashboardScreen({ navigation }) {
               <Text style={[styles.modalTitle, { color: theme.text }]}>
                 ✏️ Edit Pet Details
               </Text>
+
+              <TouchableOpacity
+                onPress={() => choosePhoto((asset) => asset && setEditPhoto(asset))}
+                style={[styles.photoRow, { borderColor: theme.border, marginTop: 0, marginBottom: 12 }]}
+                activeOpacity={0.8}
+              >
+                <PetAvatar pet={editingPet} uri={editPhoto?.uri} size={48} />
+                <Text style={[styles.photoText, { color: theme.primary }]}>
+                  {editPhoto || editingPet.avatar_url ? "Change photo" : "Add a photo"}
+                </Text>
+              </TouchableOpacity>
 
               <Text style={[styles.formLabel, { color: theme.text, marginBottom: 6 }]}>
                 Pet Name
@@ -559,18 +719,58 @@ export default function PetHealthDashboardScreen({ navigation }) {
                 placeholder="Breed"
                 placeholderTextColor={theme.textSecondary}
               />
+
+              <Text style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}>
+                Species
+              </Text>
+              <View style={styles.speciesRow}>
+                {["Cat", "Dog"].map((sp) => (
+                  <TouchableOpacity
+                    key={sp}
+                    onPress={() => setEditSpecies(sp)}
+                    style={[
+                      styles.speciesBtn,
+                      { paddingVertical: 8 },
+                      editSpecies === sp
+                        ? sp === "Cat"
+                          ? { backgroundColor: "#dbeafe", borderColor: "#3b82f6" }
+                          : { backgroundColor: "#fef3c7", borderColor: "#f59e0b" }
+                        : { borderColor: theme.border },
+                    ]}
+                  >
+                    <Text style={styles.speciesEmoji}>{sp === "Cat" ? "🐱" : "🐶"}</Text>
+                    <Text
+                      style={[
+                        styles.speciesLabel,
+                        {
+                          color:
+                            editSpecies === sp
+                              ? sp === "Cat" ? "#1d4ed8" : "#b45309"
+                              : theme.textSecondary,
+                          fontWeight: editSpecies === sp ? "700" : "500",
+                        },
+                      ]}
+                    >
+                      {sp}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               <View style={styles.modalBtnRow}>
                 <Button
                   title="Cancel"
-                  onPress={() => setEditingPet(null)}
+                  onPress={closeEdit}
                   variant="secondary"
                   size="sm"
+                  disabled={savingEdit}
                   style={{ flex: 1 }}
                 />
                 <Button
                   title="Save"
                   onPress={handleRenamePet}
                   disabled={!editName.trim()}
+                  loading={savingEdit}
                   size="sm"
                   style={{ flex: 1 }}
                 />
@@ -607,6 +807,27 @@ const styles = StyleSheet.create({
   emoji: { fontSize: 22, marginBottom: 4 },
   statNum: { fontSize: 20, fontWeight: "800" },
   statLabel: { fontSize: 11, marginTop: 2 },
+
+  // Quick tools
+  toolsRow: { flexDirection: "row", gap: 10, marginTop: -12, marginBottom: 20 },
+  toolCard: { alignItems: "center", paddingVertical: 12 },
+  toolEmoji: { fontSize: 22, marginBottom: 4 },
+  toolLabel: { fontSize: 12, fontWeight: "700" },
+  errorCard: { borderWidth: 1.5, marginBottom: 12 },
+  errorText: { fontSize: 13, fontWeight: "600", textAlign: "center" },
+
+  // Photo picker
+  photoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 12,
+    padding: 10,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderRadius: 12,
+  },
+  photoText: { fontSize: 14, fontWeight: "600" },
 
   // Section header
   sectionRow: {

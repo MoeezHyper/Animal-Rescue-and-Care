@@ -36,14 +36,23 @@ const aiUpload = async (path, formData) => {
       if (!response.ok) {
         const message =
           payload?.message || payload?.error || `HTTP ${response.status}`;
-        throw new Error(message);
+        const httpError = new Error(message);
+        // Expose the structured payload (e.g. 422 {error: 'image_mismatch'})
+        // in the same place axios would, so screens can branch on it.
+        httpError.status = response.status;
+        httpError.code = payload?.error || null;
+        httpError.response = { status: response.status, data: payload };
+        throw httpError;
       }
 
       // Keep same shape as axios responses to avoid screen-level refactors.
       return { data: payload };
     } catch (err) {
       lastError = err;
-      const canRetry = isTransientNetworkError(err) && attempt < maxAttempts;
+      // Only retry when the request never got an HTTP response — re-sending
+      // after a server 504 "timeout" would just triple the wait.
+      const canRetry =
+        !err?.response && isTransientNetworkError(err) && attempt < maxAttempts;
       if (!canRetry) break;
       await sleep(700 * attempt);
     }
@@ -52,14 +61,10 @@ const aiUpload = async (path, formData) => {
   throw lastError;
 };
 
+// Sign-up, login, OAuth and password reset go through Supabase directly (see AuthContext).
 export const authApi = {
-  register: (data) => axiosClient.post("/auth/register", data),
-  login: (data) => axiosClient.post("/auth/login", data),
-  googleLogin: (data) => axiosClient.post("/auth/google", data),
-  forgotPassword: (email) =>
-    axiosClient.post("/auth/forgot-password", { email }),
-  resetPassword: (data) => axiosClient.post("/auth/reset-password", data),
   getMe: () => axiosClient.get("/auth/me"),
+  syncRole: (role) => axiosClient.post("/auth/sync-role", { role }),
 };
 
 export const petApi = {
@@ -77,20 +82,48 @@ export const petApi = {
 };
 
 export const reportApi = {
-  getAll: () => axiosClient.get("/reports"),
+  // params: { status, urgency, mine, assigned, lat, lng, sort, limit, offset }
+  getAll: (params) => axiosClient.get("/reports", { params }),
+  getStats: () => axiosClient.get("/reports/stats"),
   getOne: (id) => axiosClient.get(`/reports/${id}`),
+  track: (reportNumber) =>
+    axiosClient.get(`/reports/track/${encodeURIComponent(String(reportNumber).trim().toUpperCase())}`),
   create: (formData) =>
     axiosClient.post("/reports", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     }),
+  // data: { status, note }
   updateStatus: (id, data) => axiosClient.patch(`/reports/${id}/status`, data),
+  // data: {} for NGO self-assign, { user_id } for admin
+  assign: (id, data = {}) => axiosClient.post(`/reports/${id}/assign`, data),
+  addNote: (id, note) => axiosClient.post(`/reports/${id}/notes`, { note }),
+  // admin only: NGO users a case can be assigned to
+  getRescuers: () => axiosClient.get("/reports/rescuers"),
 };
 
 export const appointmentApi = {
-  getAll: () => axiosClient.get("/appointments"),
+  // params: { scope: 'upcoming' | 'past', pet_id, status }
+  getAll: (params) => axiosClient.get("/appointments", { params }),
+  getOne: (id) => axiosClient.get(`/appointments/${id}`),
   getVets: () => axiosClient.get("/appointments/vets"),
+  // data: { pet_id, vet_id, appointment_date (slot.start), reason }
   create: (data) => axiosClient.post("/appointments", data),
   update: (id, data) => axiosClient.patch(`/appointments/${id}`, data),
+  cancel: (id) => axiosClient.patch(`/appointments/${id}`, { status: "cancelled" }),
+  reschedule: (id, appointment_date) => axiosClient.patch(`/appointments/${id}`, { appointment_date }),
+  getHistory: (petId) => axiosClient.get("/appointments/history", { params: petId ? { pet_id: petId } : {} }),
+};
+
+export const vetApi = {
+  list: (q) => axiosClient.get("/vets", { params: q ? { q } : {} }),
+  getOne: (id) => axiosClient.get(`/vets/${id}`),
+  // getSlots(id, { date: 'YYYY-MM-DD' }) or getSlots(id, { days: 14 })
+  getSlots: (id, params) => axiosClient.get(`/vets/${id}/slots`, { params }),
+  getMyProfile: () => axiosClient.get("/vets/me/profile"),
+  updateMyProfile: (data) => axiosClient.put("/vets/me/profile", data),
+  getMyAvailability: () => axiosClient.get("/vets/me/availability"),
+  // availability: [{ day_of_week, start_time 'HH:MM', end_time, slot_minutes }]
+  updateMyAvailability: (availability) => axiosClient.put("/vets/me/availability", { availability }),
 };
 
 export const vaccinationApi = {
@@ -120,20 +153,44 @@ export const donationApi = {
   getStats: () => axiosClient.get("/donations/stats"),
 };
 
+// 'generic' is the client-only virtual tracker pet — it must never reach the backend.
+const isRealPetId = (petId) => !!petId && petId !== "generic";
+const noPetError = () =>
+  Promise.reject(new Error("Select a registered pet to use nutrition history."));
+
 export const nutritionApi = {
-  searchFood: (q) => axiosClient.get("/nutrition/foods", { params: { q } }),
+  searchFood: (q, species) =>
+    axiosClient.get("/nutrition/foods", { params: { q, species } }),
   getLogs: (petId, params) =>
-    axiosClient.get(`/nutrition/${petId}`, { params }),
-  getSummary: (petId) => axiosClient.get(`/nutrition/${petId}/summary`),
-  addLog: (data) => axiosClient.post("/nutrition", data),
+    isRealPetId(petId)
+      ? axiosClient.get(`/nutrition/${petId}`, { params })
+      : noPetError(),
+  // params: { to: 'YYYY-MM-DD' (local today), days: 1..90 }
+  getSummary: (petId, params) =>
+    isRealPetId(petId)
+      ? axiosClient.get(`/nutrition/${petId}/summary`, { params })
+      : noPetError(),
+  addLog: (data) =>
+    isRealPetId(data?.pet_id)
+      ? axiosClient.post("/nutrition", data)
+      : noPetError(),
+  deleteLog: (logId) => axiosClient.delete(`/nutrition/log/${logId}`),
 };
 
 export const ocrApi = {
   getRecords: (petId) => axiosClient.get(`/ocr/${petId}`),
+  // OCR of multi-page PDFs can take a while, so uploads/reprocess get a long timeout.
   upload: (formData) =>
     axiosClient.post("/ocr/upload", formData, {
       headers: { "Content-Type": "multipart/form-data" },
+      timeout: 180000,
     }),
+  list: (params) => axiosClient.get("/ocr", { params }),
+  getRecord: (id) => axiosClient.get(`/ocr/record/${id}`),
+  updateRecord: (id, data) => axiosClient.patch(`/ocr/record/${id}`, data),
+  reprocess: (id) =>
+    axiosClient.post(`/ocr/record/${id}/reprocess`, null, { timeout: 180000 }),
+  deleteRecord: (id) => axiosClient.delete(`/ocr/record/${id}`),
 };
 
 export const aiApi = {

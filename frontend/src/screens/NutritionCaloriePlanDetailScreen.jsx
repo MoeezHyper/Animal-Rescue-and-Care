@@ -18,19 +18,32 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
     breedName = '',
     avgWeight = 0,
     weight_kg = null,
-    factor = 1.0,
+    factor: factorParam = 1.0,
+    breedFactor: breedFactorParam,
+    lifeStage = '',
+    weightUsed: weightUsedParam,
     dailyCalorieTarget = 0,
     isGeneric = false,
   } = route.params || {};
 
-  // Determine weight used and its source
-  const weightUsed = weight_kg ? parseFloat(weight_kg) : parseFloat(avgWeight);
-  const weightSource = weight_kg 
-    ? `Profile Weight (${weight_kg} kg)` 
-    : `Breed Average Weight (${avgWeight} kg)`;
+  const toPositive = (v) => {
+    const n = parseFloat(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
 
-  // Math breakdown
-  const rerVal = 70 * Math.pow(weightUsed, 0.75);
+  // Determine weight used and its source (prefer the exact value the tracker used)
+  const profileWeight = toPositive(weight_kg);
+  const weightUsed = toPositive(weightUsedParam) ?? profileWeight ?? toPositive(avgWeight) ?? 0;
+  const weightSource = profileWeight && weightUsed === profileWeight
+    ? `Profile Weight (${profileWeight} kg)`
+    : `Breed Average Weight (${toPositive(avgWeight) ?? '—'} kg)`;
+
+  const factor = toPositive(factorParam) ?? 1.0;
+  const breedFactor = toPositive(breedFactorParam) ?? factor;
+  const lifeStageAdjusted = Math.abs(breedFactor - factor) > 1e-9;
+
+  // Math breakdown — RER = 70 × kg^0.75, MER = RER × factor (kcal/day)
+  const rerVal = weightUsed > 0 ? 70 * Math.pow(weightUsed, 0.75) : 0;
   const merVal = rerVal * factor;
 
   return (
@@ -102,9 +115,18 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
             <View style={[styles.planInfoRow, { borderBottomColor: theme.border, borderBottomWidth: 1, paddingVertical: 10 }]}>
               <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Breed factor</Text>
               <Text style={[styles.planInfoValue, { color: theme.text }]}>
-                {factor.toFixed(2)}x
+                {breedFactor.toFixed(2)}x
               </Text>
             </View>
+
+            {lifeStage ? (
+              <View style={[styles.planInfoRow, { borderBottomColor: theme.border, borderBottomWidth: 1, paddingVertical: 10 }]}>
+                <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Life stage</Text>
+                <Text style={[styles.planInfoValue, { color: theme.text, fontSize: 12 }]}>
+                  {lifeStage}{lifeStageAdjusted ? ` → ${factor.toFixed(2)}x` : ''}
+                </Text>
+              </View>
+            ) : null}
 
             <View style={[styles.planInfoRow, { paddingTop: 10 }]}>
               <Text style={[styles.planInfoLabel, { color: theme.textSecondary }]}>Formula Model</Text>
@@ -134,10 +156,11 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
           <Text style={[styles.cardHeading, { color: theme.text, marginTop: 20 }]}>Step 2: Maintenance Energy Requirement (MER)</Text>
           <Text style={[styles.cardDescription, { color: theme.textSecondary }]}>
             MER adjusts the baseline RER using biological factors, breed characteristics, and active metabolic needs.
+            {lifeStageAdjusted ? ' Growing puppies/kittens need more energy and senior dogs less, so the life-stage factor replaces the breed factor here.' : ''}
           </Text>
           <View style={[styles.formulaBox, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={[styles.formulaText, { color: theme.text }]}>
-              MER = RER × Breed Factor
+              MER = RER × {lifeStageAdjusted ? 'Life-stage Factor' : 'Breed Factor'}
             </Text>
             <Text style={[styles.formulaCalcText, { color: theme.primary }]}>
               {Math.round(rerVal)} kcal × {factor.toFixed(2)} = {Math.round(merVal)} kcal/day

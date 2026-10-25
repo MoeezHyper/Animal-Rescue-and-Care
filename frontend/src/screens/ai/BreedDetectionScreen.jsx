@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,39 +9,51 @@ import {
   Alert,
   ActivityIndicator,
 } from "react-native";
-import * as ImagePicker from "expo-image-picker";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi } from "../../api/index";
 import { Card } from "../../components/Card";
 import { Button } from "../../components/Button";
-import { invalidatePetsCache } from "../../utils/petHealthCache";
+import { PetPicker } from "../../components/PetPicker";
+import { invalidatePetsCache, invalidateAICache } from "../../utils/petHealthCache";
+import {
+  pickImageAsset,
+  imageFilePart,
+  describeAiError,
+  extractPrediction,
+  toFraction,
+} from "./aiHelpers";
+
+// A runner-up this strong usually means the photo shows traits of both breeds.
+const MIXED_RUNNER_UP_THRESHOLD = 0.25;
 
 export default function BreedDetectionScreen({ navigation, route }) {
   const { theme } = useTheme();
   const petType = route?.params?.petType || "cat";
-  const petId = route?.params?.petId || null;
+  const routePetId = route?.params?.petId || null;
+  const [selectedPetId, setSelectedPetId] = useState("");
+  const petId = routePetId || selectedPetId || null;
   const petLabel = petType === "dog" ? "Dog" : "Cat";
   const petEmoji = petType === "dog" ? "🐶" : "🐱";
-  const [imageUri, setImageUri] = useState(null);
+  const [imageAsset, setImageAsset] = useState(null);
+  const imageUri = imageAsset?.uri || null;
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [errorNote, setErrorNote] = useState(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const pickImage = async (fromCamera = false) => {
-    const perm = fromCamera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return Alert.alert("Permission Required");
-
-    const res = fromCamera
-      ? await ImagePicker.launchCameraAsync({ quality: 0.85 })
-      : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
-          quality: 0.85,
-        });
-
-    if (!res.canceled && res.assets?.[0]) {
-      setImageUri(res.assets[0].uri);
+    const asset = await pickImageAsset(fromCamera);
+    if (asset && mountedRef.current) {
+      setImageAsset(asset);
       setResult(null);
+      setErrorNote(null);
     }
   };
 
@@ -52,58 +64,37 @@ export default function BreedDetectionScreen({ navigation, route }) {
         `Please select or capture a ${petLabel.toLowerCase()} photo first.`
       );
     }
+    if (loading) return;
     setResult(null);
+    setErrorNote(null);
     setLoading(true);
     try {
       const formData = new FormData();
-      formData.append("image", {
-        uri: imageUri,
-        type: "image/jpeg",
-        name: "pet.jpg",
-      });
+      formData.append("image", imageFilePart(imageAsset, "pet"));
       if (petId) formData.append("pet_id", petId);
 
       const apiFn =
         petType === "cat" ? aiApi.detectCatBreed : aiApi.detectDogBreed;
       const response = await apiFn(formData);
-      const data = response.data?.prediction?.result || response.data;
+      const data = extractPrediction(response.data);
+      if (!data?.breed) {
+        throw new Error("The AI service returned an unexpected response.");
+      }
+      // New scan saved, and the backend copies the breed onto the pet record —
+      // drop both caches so Dashboard / Pet Detail / Nutrition pick it up.
+      await Promise.all([invalidatePetsCache(), invalidateAICache(petId)]);
+      if (!mountedRef.current) return;
       setResult(data);
-      // Breed was saved to the pet record on the backend — invalidate the
-      // frontend pets cache so Dashboard & Nutrition screens pick it up.
-      if (data?.breed) {
-        await invalidatePetsCache();
-      }
     } catch (err) {
-      const msg = err?.message || "Something went wrong";
-      if (
-        msg.includes("species_mismatch") ||
-        msg.includes("appears to be a")
-      ) {
-        Alert.alert(
-          "Wrong Pet Type",
-          `This image doesn't appear to be a ${petLabel.toLowerCase()}. Please upload a ${petLabel.toLowerCase()} photo or go back and select the correct pet type.`
-        );
-      } else if (
-        msg.includes("low_confidence") ||
-        msg.includes("too low")
-      ) {
-        Alert.alert(
-          "Low Confidence",
-          "Breed detection confidence is below 50%. Please upload a clearer photo of your pet."
-        );
-      } else if (
-        msg.includes("no_detection") ||
-        msg.includes("Could not detect")
-      ) {
-        Alert.alert(
-          "No Breed Detected",
-          "Could not detect any pet breed in this image. Please upload a clear photo of your pet."
-        );
-      } else {
-        Alert.alert("Error", msg);
+      if (!mountedRef.current) return;
+      const info = describeAiError(err, petLabel);
+      if (info.code === "species_mismatch") {
+        info.message = `${info.message} You can go back and pick the other pet type.`;
       }
+      if (info.inline) setErrorNote(info);
+      Alert.alert(info.title, info.message);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -113,18 +104,41 @@ export default function BreedDetectionScreen({ navigation, route }) {
     low: "#ef4444",
   };
 
+  // Confidences may arrive as 0–1 (model output) or 0–100; normalise first.
   const getConfColor = (conf) => {
-    if (conf >= 0.8) return CONFIDENCE_COLORS.high;
-    if (conf >= 0.6) return CONFIDENCE_COLORS.medium;
+    const val = toFraction(conf);
+    if (val >= 0.8) return CONFIDENCE_COLORS.high;
+    if (val >= 0.6) return CONFIDENCE_COLORS.medium;
     return CONFIDENCE_COLORS.low;
   };
 
   const getConfLabel = (conf) => {
-    const val = conf <= 1.0 ? conf * 100 : conf;
+    const val = toFraction(conf) * 100;
     if (val >= 80) return "High";
     if (val >= 60) return "Medium";
     return "Low";
   };
+
+  const pct = (conf) => `${(toFraction(conf) * 100).toFixed(1)}%`;
+  const barWidth = (conf) => `${(toFraction(conf) * 100).toFixed(0)}%`;
+
+  // Newer AI responses send `top_predictions`, older ones `top_breeds`.
+  const rawTop = Array.isArray(result?.top_predictions)
+    ? result.top_predictions
+    : Array.isArray(result?.top_breeds)
+    ? result.top_breeds
+    : [];
+  const topMatches = rawTop.filter((b) => b && b.breed);
+  const runnerUp = topMatches[1];
+  const isMixed =
+    typeof result?.is_mixed === "boolean"
+      ? result.is_mixed
+      : !!runnerUp && toFraction(runnerUp.confidence) >= MIXED_RUNNER_UP_THRESHOLD;
+  const mixLabel = isMixed
+    ? topMatches.length > 1
+      ? `${topMatches[0].breed} × ${topMatches[1].breed}`
+      : null
+    : null;
 
   return (
     <ScrollView
@@ -146,6 +160,17 @@ export default function BreedDetectionScreen({ navigation, route }) {
           identification
         </Text>
       </View>
+
+      {!routePetId && (
+        <PetPicker
+          label="Save result to (optional)"
+          optional
+          noneLabel="Don't link a pet"
+          species={petType}
+          value={selectedPetId}
+          onChange={setSelectedPetId}
+        />
+      )}
 
       {/* Image Preview */}
       {imageUri ? (
@@ -172,12 +197,14 @@ export default function BreedDetectionScreen({ navigation, route }) {
         <Button
           title="📷 Camera"
           onPress={() => pickImage(true)}
+          disabled={loading}
           variant="secondary"
           style={{ flex: 1 }}
         />
         <Button
           title="🖼️ Gallery"
           onPress={() => pickImage(false)}
+          disabled={loading}
           variant="secondary"
           style={{ flex: 1 }}
         />
@@ -198,6 +225,13 @@ export default function BreedDetectionScreen({ navigation, route }) {
           <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
             Identifying {petLabel.toLowerCase()} breed...
           </Text>
+        </Card>
+      )}
+
+      {errorNote && !loading && (
+        <Card style={[styles.noteCard, { backgroundColor: "#fff3cd", borderColor: "#f59e0b" }]}>
+          <Text style={styles.noteTitle}>⚠️ {errorNote.title}</Text>
+          <Text style={styles.noteBody}>{errorNote.message}</Text>
         </Card>
       )}
 
@@ -238,6 +272,19 @@ export default function BreedDetectionScreen({ navigation, route }) {
             </View>
           </View>
 
+          {isMixed && (
+            <View style={[styles.mixedBox, { backgroundColor: theme.primaryLight, borderColor: theme.border }]}>
+              <Text style={[styles.mixedTitle, { color: theme.text }]}>
+                🧬 Possibly a mixed breed
+              </Text>
+              <Text style={[styles.mixedText, { color: theme.textSecondary }]}>
+                {mixLabel
+                  ? `Shows traits of ${mixLabel}. A DNA test or vet can confirm.`
+                  : "Traits of more than one breed were detected. A DNA test or vet can confirm."}
+              </Text>
+            </View>
+          )}
+
           {/* Confidence */}
           <View style={styles.confRow}>
             <Text
@@ -256,7 +303,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
                   style={[
                     styles.confBarFill,
                     {
-                      width: `${(result.confidence * 100).toFixed(0)}%`,
+                      width: barWidth(result.confidence),
                       backgroundColor: getConfColor(result.confidence),
                     },
                   ]}
@@ -268,18 +315,18 @@ export default function BreedDetectionScreen({ navigation, route }) {
                   { color: getConfColor(result.confidence) },
                 ]}
               >
-                {(result.confidence * 100).toFixed(1)}%
+                {pct(result.confidence)}
               </Text>
             </View>
           </View>
 
           {/* Top Breeds */}
-          {result.top_breeds && result.top_breeds.length > 1 && (
+          {topMatches.length > 1 && (
             <View style={styles.topBreedsSection}>
               <Text style={[styles.topBreedsTitle, { color: theme.text }]}>
                 Top Breed Matches
               </Text>
-              {result.top_breeds.map((b, i) => (
+              {topMatches.map((b, i) => (
                 <View
                   key={i}
                   style={[
@@ -317,7 +364,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
                           style={[
                             styles.breedBarFill,
                             {
-                              width: `${(b.confidence * 100).toFixed(0)}%`,
+                              width: barWidth(b.confidence),
                               backgroundColor: getConfColor(b.confidence),
                             },
                           ]}
@@ -331,11 +378,17 @@ export default function BreedDetectionScreen({ navigation, route }) {
                       { color: getConfColor(b.confidence) },
                     ]}
                   >
-                    {(b.confidence * 100).toFixed(1)}%
+                    {pct(b.confidence)}
                   </Text>
                 </View>
               ))}
             </View>
+          )}
+
+          {petId && (
+            <Text style={[styles.savedNote, { color: theme.textSecondary }]}>
+              ✓ Saved to your pet's profile and health history
+            </Text>
           )}
         </Card>
       )}
@@ -380,6 +433,15 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   speciesBadgeText: { fontSize: 11, fontWeight: "700" },
+
+  // Mixed breed
+  mixedBox: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 14 },
+  mixedTitle: { fontSize: 14, fontWeight: "800", marginBottom: 4 },
+  mixedText: { fontSize: 12, lineHeight: 18 },
+  savedNote: { fontSize: 12, marginTop: 12, textAlign: "center" },
+  noteCard: { borderWidth: 2, borderRadius: 12, padding: 14, marginBottom: 16 },
+  noteTitle: { fontSize: 14, fontWeight: "800", color: "#92400e", marginBottom: 4 },
+  noteBody: { fontSize: 13, color: "#78350f", lineHeight: 19 },
 
   // Confidence bar
   confRow: { marginBottom: 16 },

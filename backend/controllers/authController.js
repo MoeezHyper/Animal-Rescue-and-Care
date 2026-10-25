@@ -1,6 +1,5 @@
 const supabase = require("../config/supabase");
-
-const ALLOWED_ROLES = new Set(["user", "vet", "ngo", "admin"]);
+const { SELF_ASSIGNABLE_ROLES } = require("../middleware/auth");
 
 const normalizeEmail = (email) =>
   String(email || "")
@@ -28,6 +27,11 @@ const checkEmailAvailability = async (req, res) => {
         message: "Email is required",
       });
     }
+    // Exact-match lookup on a well-formed address only; the response is a
+    // single boolean, so this can't be used to list or search accounts.
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ success: false, message: "Invalid email" });
+    }
 
     const { data, error } = await supabase
       .from("users")
@@ -47,7 +51,7 @@ const checkEmailAvailability = async (req, res) => {
     const available = !data || data.length === 0;
     return res.json({ success: true, available, checked: true });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Email check failed" });
   }
 };
 
@@ -56,10 +60,10 @@ const syncRole = async (req, res) => {
   try {
     const role = req.body?.role;
 
-    if (!role || !ALLOWED_ROLES.has(role)) {
+    if (!role || !SELF_ASSIGNABLE_ROLES.has(role)) {
       return res.status(400).json({
         success: false,
-        message: `Invalid role. Must be one of: ${[...ALLOWED_ROLES].join(", ")}`,
+        message: `Invalid role. Must be one of: ${[...SELF_ASSIGNABLE_ROLES].join(", ")}`,
       });
     }
 
@@ -69,10 +73,20 @@ const syncRole = async (req, res) => {
       return res.status(401).json({ success: false, message: "Not authenticated" });
     }
 
+    // A role can only be picked once, while the account is still a plain "user"
+    // (the Google sign-up flow). Vets/NGOs/admins cannot change their role here.
+    if (req.user.role === role) {
+      return res.json({ success: true, role });
+    }
+    if (req.user.role !== "user") {
+      return res.status(403).json({ success: false, message: "Role has already been set" });
+    }
+
     const { error } = await supabase
       .from("users")
       .update({ role })
-      .eq("id", userId);
+      .eq("id", userId)
+      .eq("role", "user");
 
     if (error) {
       return res.status(500).json({ success: false, message: error.message });

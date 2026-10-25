@@ -1,7 +1,8 @@
-const jwt = require("jsonwebtoken");
 const supabase = require("../config/supabase");
 
-const ALLOWED_ROLES = new Set(["user", "vet", "ngo", "admin"]);
+// Roles a user may pick for themselves. "admin" is only ever granted by
+// editing public.users directly — never from client-supplied data.
+const SELF_ASSIGNABLE_ROLES = new Set(["user", "vet", "ngo"]);
 
 // Verify Supabase Token
 const verifyToken = async (req, res, next) => {
@@ -21,73 +22,71 @@ const verifyToken = async (req, res, next) => {
       error: authError,
     } = await supabase.auth.getUser(token);
 
+    // Network/5xx trouble reaching Supabase Auth is not the client's fault —
+    // answer 503 so the app doesn't treat it as an expired session.
+    if (authError && (authError.name === "AuthRetryableFetchError" || authError.status >= 500)) {
+      return res
+        .status(503)
+        .json({ success: false, message: "Authentication service unavailable" });
+    }
+
     if (authError || !authUser) {
       return res
         .status(401)
         .json({ success: false, message: "Invalid or expired identity" });
     }
 
-    // Fetch fresh user from public.users
-    let { data: user, error } = await supabase
+    // public.users.role is the source of truth. user_metadata is editable by
+    // the user themselves, so it is never used to grant or change a role.
+    let { data: user, error: profileError } = await supabase
       .from("users")
       .select("id, email, role, name")
       .eq("id", authUser.id)
-      .single();
+      .maybeSingle();
 
-    const metadata = authUser.user_metadata || {};
-    const expectedRole = ALLOWED_ROLES.has(metadata.role) ? metadata.role : "user";
-
-    if (error || !user) {
-      // Auto-create profile when trigger sync is delayed or missing.
-      const { error: createError } = await supabase.from("users").upsert(
-        {
-          id: authUser.id,
-          email: authUser.email,
-          name: metadata.name || metadata.full_name || "User",
-          role: expectedRole,
-          avatar_url: metadata.avatar_url || null,
-        },
-        { onConflict: "id" },
-      );
-
-      if (createError) {
-        req.user = {
-          id: authUser.id,
-          email: authUser.email,
-          role: expectedRole,
-          name: metadata.name || metadata.full_name || "User",
-        };
-        return next();
-      }
-
-      const retry = await supabase
-        .from("users")
-        .select("id, email, role, name")
-        .eq("id", authUser.id)
-        .single();
-
-      user = retry.data;
-      error = retry.error;
-    } else if (user.role !== expectedRole) {
-      // Auto-sync role when there is a mismatch between auth.users metadata and public.users
-      const { error: updateError } = await supabase
-        .from("users")
-        .update({ role: expectedRole })
-        .eq("id", authUser.id);
-      
-      if (!updateError) {
-        user.role = expectedRole;
-      }
+    // A failed lookup must not fall through to the auto-create path below,
+    // which would otherwise risk overwriting the stored role.
+    if (profileError) {
+      return res
+        .status(503)
+        .json({ success: false, message: "Could not load user profile" });
     }
 
-    if (error || !user) {
-      req.user = {
+    if (!user) {
+      // Auto-create profile when trigger sync is delayed or missing.
+      const metadata = authUser.user_metadata || {};
+      const profile = {
         id: authUser.id,
         email: authUser.email,
-        role: expectedRole,
         name: metadata.name || metadata.full_name || "User",
+        role: SELF_ASSIGNABLE_ROLES.has(metadata.role) ? metadata.role : "user",
+        avatar_url: metadata.avatar_url || null,
       };
-      return next();
+
+      const { data: created, error: createError } = await supabase
+        .from("users")
+        // ignoreDuplicates: never overwrite an existing row (and its role).
+        .upsert(profile, { onConflict: "id", ignoreDuplicates: true })
+        .select("id, email, role, name")
+        .single();
+
+      if (createError) {
+        // Most likely the signup trigger inserted the row in the meantime.
+        const { data: existing } = await supabase
+          .from("users")
+          .select("id, email, role, name")
+          .eq("id", authUser.id)
+          .maybeSingle();
+        // If the profile still can't be read, continue with least privilege.
+        user = existing || {
+          id: profile.id,
+          email: profile.email,
+          name: profile.name,
+          role: "user",
+        };
+      } else {
+        user = created;
+      }
     }
 
     req.user = user;
@@ -112,4 +111,4 @@ const authorizeRoles = (...roles) => {
   };
 };
 
-module.exports = { verifyToken, authorizeRoles };
+module.exports = { verifyToken, authorizeRoles, SELF_ASSIGNABLE_ROLES };

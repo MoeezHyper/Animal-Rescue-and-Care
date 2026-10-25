@@ -30,6 +30,11 @@ const TYPE_LABELS = {
 
 const formatType = (t) => TYPE_LABELS[t] || t?.replace(/_/g, " ") || "Unknown";
 
+const toNumber = (v) => {
+  const n = Number(v);
+  return v == null || v === "" || !Number.isFinite(n) ? null : n;
+};
+
 // ── Animated stat card ────────────────────────────────────────────────────────
 const StatCard = ({ emoji, value, label, color, delay = 0 }) => {
   const { theme } = useTheme();
@@ -196,21 +201,29 @@ export default function HealthOverviewScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
+  const mountedRef = React.useRef(true);
+
   const load = useCallback(async () => {
     try {
-      setError(null);
       const res = await adminApi.getHealthOverview();
-      setData(res.data.overview);
+      if (!mountedRef.current) return;
+      setError(null);
+      setData(res.data?.overview || {});
     } catch (e) {
+      if (!mountedRef.current) return;
       setError(e?.response?.data?.message || e.message || "Failed to load");
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     (async () => {
       await load();
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     })();
+    return () => {
+      mountedRef.current = false;
+    };
   }, [load]);
 
   const onRefresh = async () => {
@@ -235,7 +248,7 @@ export default function HealthOverviewScreen({ navigation }) {
     );
   }
 
-  if (error) {
+  if (error && !data) {
     return (
       <View
         style={[
@@ -272,6 +285,11 @@ export default function HealthOverviewScreen({ navigation }) {
     predictionStats = {},
   } = data || {};
 
+  const recentList = (recentUploads || []).map((u) => ({
+    ...u,
+    confidence: toNumber(u.confidence),
+  }));
+
   const maxDiseaseCount =
     commonDiseases.length > 0
       ? Math.max(...commonDiseases.map((c) => c.count))
@@ -287,14 +305,24 @@ export default function HealthOverviewScreen({ navigation }) {
       ? Math.max(...commonEmotions.map((c) => c.count))
       : 1;
 
-  const displayedUploads = recentUploads.slice(0, 3);
+  const displayedUploads = recentList.slice(0, 3);
+
+  const TREND_SECTIONS = [
+    { key: "disease", title: "👁️ Eye Conditions", items: commonDiseases, max: maxDiseaseCount },
+    { key: "breed", title: "🐾 Breeds", items: commonBreeds, max: maxBreedCount },
+    { key: "emotion", title: "😺 Emotions", items: commonEmotions, max: maxEmotionCount },
+  ].filter((section) => section.items.length > 1);
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
       contentContainerStyle={styles.container}
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          tintColor={theme.primary}
+        />
       }
       showsVerticalScrollIndicator={false}
     >
@@ -314,6 +342,11 @@ export default function HealthOverviewScreen({ navigation }) {
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
           Platform-wide health analytics
         </Text>
+        {error ? (
+          <Text style={{ color: theme.error, fontSize: 12, marginTop: 6 }}>
+            Couldn't refresh: {error}
+          </Text>
+        ) : null}
       </View>
 
       {/* ── Top Stats Grid ─────────────────────────────────────── */}
@@ -378,6 +411,12 @@ export default function HealthOverviewScreen({ navigation }) {
             </Text>
           </View>
         </View>
+        {predictionStats.analyzed != null &&
+          predictionStats.total > predictionStats.analyzed && (
+            <Text style={[styles.windowNote, { color: theme.textSecondary }]}>
+              Trends and averages use the latest {predictionStats.analyzed} analyses.
+            </Text>
+          )}
         {(predictionStats.byType || []).length > 0 && (
           <View style={styles.typeChips}>
             {predictionStats.byType.map((item, i) => (
@@ -449,6 +488,31 @@ export default function HealthOverviewScreen({ navigation }) {
         </>
       )}
 
+      {/* ── Top-5 breakdown per category ────────────────────────── */}
+      {TREND_SECTIONS.map((section) => (
+        <Card key={section.key} style={styles.trendCard}>
+          <Text style={[styles.trendTitle, { color: theme.text }]}>
+            {section.title}
+          </Text>
+          {section.items.map((item) => (
+            <ConditionBar
+              key={item.name}
+              condition={item.name}
+              count={item.count}
+              maxCount={section.max}
+            />
+          ))}
+        </Card>
+      ))}
+
+      {totalHealthChecks === 0 && (
+        <Card style={styles.trendCard}>
+          <Text style={{ color: theme.textSecondary, textAlign: "center" }}>
+            No AI health checks have been run yet.
+          </Text>
+        </Card>
+      )}
+
       {/* ── Recent Uploads ─────────────────────────────────────── */}
       {displayedUploads.length > 0 && (
         <>
@@ -482,7 +546,7 @@ export default function HealthOverviewScreen({ navigation }) {
                       },
                     ]}
                   >
-                    {u.confidence?.toFixed(1)}%
+                    {u.confidence.toFixed(1)}%
                   </Text>
                 )}
               </View>
@@ -502,9 +566,9 @@ export default function HealthOverviewScreen({ navigation }) {
               </Text>
             </Card>
           ))}
-          {recentUploads.length > 3 && (
+          {recentList.length > 3 && (
             <TouchableOpacity
-              onPress={() => navigation.navigate("AllUploads", { uploads: recentUploads })}
+              onPress={() => navigation.navigate("AllUploads", { uploads: recentList })}
               style={[
                 styles.showMoreBtn,
                 {
@@ -514,7 +578,7 @@ export default function HealthOverviewScreen({ navigation }) {
               ]}
             >
               <Text style={[styles.showMoreText, { color: theme.primary }]}>
-                Show More ({recentUploads.length})
+                Show More ({recentList.length})
               </Text>
             </TouchableOpacity>
           )}
@@ -626,6 +690,10 @@ const styles = StyleSheet.create({
   },
   typeChipText: { fontSize: 12, fontWeight: "600" },
   typeChipCount: { fontSize: 13, fontWeight: "800" },
+
+  windowNote: { fontSize: 11, textAlign: "center", marginBottom: 12, fontStyle: "italic" },
+  trendCard: { padding: 16, borderRadius: 18, marginBottom: 8 },
+  trendTitle: { fontSize: 14, fontWeight: "800", marginBottom: 12 },
 
   /* Condition bars */
   conditionRow: { marginBottom: 14 },

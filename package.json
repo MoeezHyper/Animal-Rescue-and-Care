@@ -1,0 +1,20 @@
+{
+  "name": "animal-rescue-and-care",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Installs and runs the backend, frontend and AI services together",
+  "scripts": {
+    "start": "node scripts/start-all.js",
+    "postinstall": "node scripts/setup.js",
+    "setup": "node scripts/setup.js",
+    "setup:backend": "node scripts/setup.js backend",
+    "setup:frontend": "node scripts/setup.js frontend",
+    "setup:ai": "node scripts/setup.js ai",
+    "backend": "npm --prefix backend run dev",
+    "frontend": "npm --prefix frontend start",
+    "ai": "node scripts/run-ai.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

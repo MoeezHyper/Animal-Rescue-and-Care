@@ -1,5 +1,6 @@
 const supabase = require('../config/supabase');
 const cache = require('../utils/cache');
+const { requirePetAccess } = require('../utils/access');
 
 const VACC_TTL = 180; // 3 minutes
 
@@ -10,13 +11,14 @@ const perPetKey    = (petId)  => `vaccinations_pet_${petId}`;
 const addVaccination = async (req, res) => {
   try {
     const { pet_id, vaccine_name, administered_date, next_due_date, batch_number, notes } = req.body;
+    if (!(await requirePetAccess(pet_id, req.user, res))) return;
     const { data, error } = await supabase.from('vaccinations')
-      .insert({ pet_id, vaccine_name, administered_date, next_due_date, vet_id: req.user.id, batch_number, notes })
+      .insert({ pet_id, vaccine_name, administered_date, next_due_date, vet_id: req.user.role === 'vet' ? req.user.id : null, batch_number, notes })
       .select('*').single();
     if (error) throw error;
 
-    // Invalidate upcoming list (user-scoped) and per-pet list
-    cache.invalidate(upcomingKey(req.user.id));
+    // Invalidate upcoming lists (the pet owner may not be the caller) and per-pet list
+    cache.invalidatePattern('vaccinations_upcoming_');
     if (pet_id) cache.invalidate(perPetKey(pet_id));
 
     res.status(201).json({ success: true, vaccination: data });
@@ -29,6 +31,7 @@ const addVaccination = async (req, res) => {
 const getVaccinations = async (req, res) => {
   try {
     const { pet_id } = req.params;
+    if (!(await requirePetAccess(pet_id, req.user, res))) return;
     const cacheKey = perPetKey(pet_id);
 
     const cached = cache.get(cacheKey);
@@ -57,8 +60,10 @@ const getUpcomingVaccinations = async (req, res) => {
       return res.json({ success: true, vaccinations: cached, cached: true });
     }
 
-    const { data: pets } = await supabase.from('pets').select('id').eq('owner_id', req.user.id);
+    const { data: pets, error: petsError } = await supabase.from('pets').select('id').eq('owner_id', req.user.id);
+    if (petsError) throw petsError;
     const petIds = pets.map(p => p.id);
+    if (!petIds.length) return res.json({ success: true, vaccinations: [] });
     const today = new Date().toISOString().split('T')[0];
     const { data, error } = await supabase.from('vaccinations')
       .select('*, pets(name)').in('pet_id', petIds)

@@ -1,0 +1,217 @@
+// Shared helpers for the AI detection screens (emotion / eye disease / breed).
+import { Alert, Linking } from "react-native";
+import * as ImagePicker from "expo-image-picker";
+
+// MIME types the backend's multer filter accepts (backend/middleware/upload.js).
+const IMAGE_MIME_BY_EXT = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+const AUDIO_MIME_BY_EXT = {
+  wav: "audio/wav",
+  mp3: "audio/mpeg",
+  ogg: "audio/ogg",
+  webm: "audio/webm",
+  aac: "audio/aac",
+  m4a: "audio/mp4",
+  mp4: "audio/mp4",
+};
+
+// Android/iOS report a few non-standard aliases the backend would reject.
+const AUDIO_MIME_ALIASES = {
+  "audio/mp3": "audio/mpeg",
+  "audio/mpeg3": "audio/mpeg",
+  "audio/x-mp3": "audio/mpeg",
+  "audio/x-mpeg": "audio/mpeg",
+  "audio/vnd.wave": "audio/wav",
+  "audio/x-aac": "audio/aac",
+  "audio/aacp": "audio/aac",
+  "audio/x-m4a": "audio/mp4",
+  "audio/m4a": "audio/mp4",
+  "audio/mp4a-latm": "audio/mp4",
+  "video/mp4": "audio/mp4",
+};
+
+const extOf = (nameOrUri = "") => {
+  const clean = String(nameOrUri).split("?")[0].split("#")[0];
+  const match = /\.([a-z0-9]+)$/i.exec(clean);
+  return match ? match[1].toLowerCase() : "";
+};
+
+const extForMime = (table, mime) =>
+  Object.keys(table).find((ext) => table[ext] === mime) || null;
+
+/**
+ * Build the {uri, name, type} part for an image picked with expo-image-picker.
+ * Falls back to JPEG (the picker re-encodes to JPEG when quality < 1).
+ */
+export const imageFilePart = (asset, baseName = "photo") => {
+  const ext = extOf(asset?.fileName) || extOf(asset?.uri);
+  let type = asset?.mimeType || IMAGE_MIME_BY_EXT[ext] || "image/jpeg";
+  if (!Object.values(IMAGE_MIME_BY_EXT).includes(type)) type = "image/jpeg";
+  const finalExt = extForMime(IMAGE_MIME_BY_EXT, type) || "jpg";
+  return { uri: asset.uri, name: `${baseName}.${finalExt}`, type };
+};
+
+/**
+ * Build the {uri, name, type} part for an audio file. The AI service picks
+ * its decoder from the file extension, so the name always carries one that
+ * matches the MIME type.
+ */
+export const audioFilePart = (uri, name, mimeType) => {
+  const ext = extOf(name) || extOf(uri);
+  let type = AUDIO_MIME_ALIASES[mimeType] || mimeType || AUDIO_MIME_BY_EXT[ext];
+  if (!type || !Object.values(AUDIO_MIME_BY_EXT).includes(type)) {
+    type = AUDIO_MIME_BY_EXT[ext] || "audio/mp4"; // expo-audio records AAC/.m4a
+  }
+  const finalExt = AUDIO_MIME_BY_EXT[ext] === type ? ext : extForMime(AUDIO_MIME_BY_EXT, type);
+  const base = (name || "recording").replace(/\.[a-z0-9]+$/i, "") || "recording";
+  return { uri, name: `${base}.${finalExt || "m4a"}`, type };
+};
+
+const showSettingsAlert = (title, message) =>
+  Alert.alert(title, message, [
+    { text: "Cancel", style: "cancel" },
+    { text: "Open Settings", onPress: () => Linking.openSettings().catch(() => {}) },
+  ]);
+
+/**
+ * Ask for camera / photo-library permission and launch the picker.
+ * Returns the picked asset, or null if cancelled / denied.
+ */
+export const pickImageAsset = async (fromCamera = false, options = {}) => {
+  try {
+    const perm = fromCamera
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      const what = fromCamera ? "camera" : "photo library";
+      if (perm.canAskAgain === false) {
+        showSettingsAlert(
+          "Permission Required",
+          `Allow ${what} access in Settings to choose a photo.`,
+        );
+      } else {
+        Alert.alert("Permission Required", `Please allow ${what} access to choose a photo.`);
+      }
+      return null;
+    }
+
+    const pickerOptions = { mediaTypes: ["images"], quality: 0.85, ...options };
+    const res = fromCamera
+      ? await ImagePicker.launchCameraAsync(pickerOptions)
+      : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+    if (res.canceled || !res.assets?.[0]) return null;
+    return res.assets[0];
+  } catch (err) {
+    Alert.alert("Error", err?.message || "Could not open the image picker.");
+    return null;
+  }
+};
+
+/** Supabase JSONB normally arrives as an object, but tolerate JSON strings. */
+export const parseResult = (raw) => {
+  if (raw == null) return null;
+  if (typeof raw === "object") return raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
+/** Pull the model output out of an AI endpoint response. */
+export const extractPrediction = (responseData) =>
+  parseResult(responseData?.prediction?.result) ||
+  (responseData?.prediction ? null : parseResult(responseData)) ||
+  null;
+
+/** Normalise a 0–1 or 0–100 confidence to a 0–100 number (or null). */
+export const toPercent = (value) => {
+  const n = Number(value);
+  if (value == null || !Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, n <= 1 ? n * 100 : n));
+};
+
+/** Normalise a 0–1 or 0–100 confidence to 0–1. */
+export const toFraction = (value) => {
+  const pct = toPercent(value);
+  return pct == null ? 0 : pct / 100;
+};
+
+/**
+ * Map an AI endpoint error to a friendly {title, message, code}.
+ * Handles the structured 4xx payloads: image_mismatch, audio_mismatch,
+ * species_mismatch, no_detection, low_confidence.
+ */
+export const describeAiError = (err, petLabel = "pet") => {
+  const data = err?.response?.data || {};
+  const code = data.error || err?.code || null;
+  const status = err?.response?.status || err?.status;
+  const serverMsg = data.message || err?.message;
+  const pet = String(petLabel).toLowerCase();
+
+  switch (code) {
+    case "audio_mismatch": {
+      const detected = data.detected_species;
+      const expected = data.expected_species || pet;
+      const message =
+        detected === "none" || !detected
+          ? serverMsg ||
+            `No ${expected} sounds were detected in this recording. Please upload a clear audio clip of your ${expected}.`
+          : `This audio sounds like a ${detected}, not a ${expected}. Please use audio from this section's pet type.`;
+      return { code, title: "Wrong Audio Detected", message, inline: true };
+    }
+    case "image_mismatch":
+    case "species_mismatch":
+      return {
+        code,
+        title: code === "species_mismatch" ? "Wrong Pet Type" : "Invalid Image",
+        message: serverMsg || `Please upload a clear ${pet} photo.`,
+        inline: true,
+      };
+    case "no_detection":
+      return {
+        code,
+        title: "Nothing Detected",
+        message: serverMsg || `Could not detect a ${pet} in this file. Please try a clearer one.`,
+        inline: true,
+      };
+    case "low_confidence":
+      return {
+        code,
+        title: "Low Confidence",
+        message: serverMsg || "The AI is not confident about this photo. Please upload a clearer one.",
+        inline: true,
+      };
+    default:
+      break;
+  }
+
+  if (status === 413) {
+    return { code: "too_large", title: "File Too Large", message: "Please choose a smaller file." };
+  }
+  if (status === 504) {
+    return { code: "timeout", title: "Taking Too Long", message: "The AI service timed out. Please try again." };
+  }
+  if (status === 502 || status === 503) {
+    return {
+      code: "unavailable",
+      title: "AI Service Unavailable",
+      message: "The AI service is waking up or unavailable. Please try again in a minute.",
+    };
+  }
+  if (/unsupported file type/i.test(serverMsg || "")) {
+    return { code: "bad_type", title: "Unsupported File", message: serverMsg };
+  }
+  return { code: code || "error", title: "Error", message: serverMsg || "Something went wrong" };
+};

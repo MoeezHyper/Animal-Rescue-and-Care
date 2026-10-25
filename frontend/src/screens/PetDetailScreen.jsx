@@ -7,17 +7,36 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import { useTheme } from "../context/ThemeContext";
-import { aiApi } from "../api/index";
+import { aiApi, petApi } from "../api/index";
 import { Card } from "../components/Card";
-import { getCachedAIPet, setCachedAIPet, invalidateAICache } from "../utils/petHealthCache";
+import { getCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
+import { parseResult } from "./ai/aiHelpers";
+
+const toNumber = (v) => {
+  const n = Number(v);
+  return v == null || v === "" || !Number.isFinite(n) ? null : n;
+};
 
 
 export default function PetDetailScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { petId, petName, petSpecies, petBreed } = route.params;
-  const petEmoji = petSpecies === "Dog" ? "🐶" : "🐱";
+  const params = route.params || {};
+  const { petId } = params;
+  // Route params are a snapshot; the live pet record (fetched below) wins so
+  // edits made elsewhere (name, species, photo, breed) show up here.
+  const [pet, setPet] = useState(null);
+  const petName = pet?.name || params.petName || "Your pet";
+  const petSpecies = pet?.species || params.petSpecies || "";
+  const petBreed = pet?.breed ?? params.petBreed;
+  const petAvatar = pet?.avatar_url || params.petAvatar || null;
+  const speciesKey = String(petSpecies).toLowerCase();
+  const isDog = speciesKey === "dog";
+  const isCat = speciesKey === "cat";
+  const speciesLabel = isDog ? "Dog" : isCat ? "Cat" : petSpecies || "Pet";
+  const petEmoji = isDog ? "🐶" : isCat ? "🐱" : "🐾";
 
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -25,19 +44,37 @@ export default function PetDetailScreen({ navigation, route }) {
   const [isCacheMiss, setIsCacheMiss] = useState(false);
   // petBreed can be updated live after a breed scan — start from route params
   const [livePetBreed, setLivePetBreed] = useState(petBreed || null);
+  const mountedRef = useRef(true);
+  const hasLoadedRef = useRef(false);
 
   // Use a ref so the listener always calls the latest version of loadHistory
   // without needing to re-register on every render.
   const loadHistoryRef = useRef(null);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   // Register a 'focus' listener — fires every time this screen becomes active,
   // including when the user presses Back from any scan screen in the same stack.
+  // Scan screens invalidate the per-pet cache after a successful prediction,
+  // so a cache-first load here is always fresh.
   useEffect(() => {
     const unsubscribe = navigation.addListener('focus', () => {
-      invalidateAICache(petId);
       if (loadHistoryRef.current) {
-        loadHistoryRef.current({ forceRefresh: true });
+        loadHistoryRef.current();
       }
+      petApi
+        .getOne(petId)
+        .then((res) => {
+          if (!mountedRef.current || !res.data?.pet) return;
+          setPet(res.data.pet);
+          if (res.data.pet.breed) setLivePetBreed(res.data.pet.breed);
+        })
+        .catch(() => {});
     });
     return unsubscribe;
   }, [navigation, petId]);
@@ -47,29 +84,40 @@ export default function PetDetailScreen({ navigation, route }) {
     if (!forceRefresh) {
       const cached = await getCachedAIPet(petId);
       if (cached !== null) {
+        if (!mountedRef.current) return;
         setHistory(cached);
+        hasLoadedRef.current = true;
         setLoadingHistory(false);
         setIsCacheMiss(false);
         return;
       }
     }
 
-    // ── 2. forceRefresh — show spinner & fetch fresh data from backend ─
-    setIsCacheMiss(true);
-    setLoadingHistory(true);
+    // ── 2. Fetch from backend. Only blank the screen on the very first load;
+    //       later refreshes keep showing the current list.
+    if (!hasLoadedRef.current) {
+      setIsCacheMiss(true);
+      setLoadingHistory(true);
+    }
     try {
       const res = await aiApi.getHistory({ pet_id: petId });
       const fresh = res.data.predictions || [];
+      if (!mountedRef.current) return;
       setHistory(fresh);
       setCachedAIPet(petId, fresh);
+      hasLoadedRef.current = true;
 
       // Auto-update breed from latest breed prediction so it appears immediately
       const latestBreed = fresh.find(p => p.prediction_type?.startsWith('breed'));
-      if (latestBreed?.result?.breed) {
-        setLivePetBreed(latestBreed.result.breed);
+      const breedResult = parseResult(latestBreed?.result);
+      if (breedResult?.breed) {
+        setLivePetBreed(breedResult.breed);
       }
     } catch (e) {}
-    setLoadingHistory(false);
+    if (mountedRef.current) {
+      setLoadingHistory(false);
+      setIsCacheMiss(false);
+    }
   };
 
   // Keep the ref in sync with the latest closure on every render.
@@ -83,25 +131,25 @@ export default function PetDetailScreen({ navigation, route }) {
   };
 
 
-  const isCat = petSpecies === "Cat";
-  const AI_MODULES = [
+  // The AI models only support cats and dogs.
+  const AI_MODULES = !(isCat || isDog) ? [] : [
     {
       emoji: isCat ? "🐱" : "🐶",
-      label: `${petSpecies} Emotion Detection`,
+      label: `${speciesLabel} Emotion Detection`,
       screen: isCat ? "EmotionDetectionCat" : "EmotionDetectionDog",
       desc: `Analyze ${petName}'s sounds to detect emotions`,
       color: "#dbeafe",
     },
     {
       emoji: "👁️",
-      label: `${petSpecies} Eye Disease Scan`,
+      label: `${speciesLabel} Eye Disease Scan`,
       screen: isCat ? "EyeDiseaseCat" : "EyeDiseaseDog",
       desc: `Detect eye conditions from ${petName}'s photos`,
       color: "#ede9fe",
     },
     {
       emoji: "🐾",
-      label: `${petSpecies} Breed Identification`,
+      label: `${speciesLabel} Breed Identification`,
       screen: isCat ? "BreedDetectionCat" : "BreedDetectionDog",
       desc: `Identify ${petName}'s breed`,
       color: "#fef3c7",
@@ -135,7 +183,7 @@ export default function PetDetailScreen({ navigation, route }) {
     })[type] || type;
 
   const getResultSummary = (prediction) => {
-    const r = prediction.result;
+    const r = parseResult(prediction.result);
     if (!r) return "See result";
     return r.emotion || r.disease || r.breed || "See result";
   };
@@ -146,8 +194,9 @@ export default function PetDetailScreen({ navigation, route }) {
     const lastEyeScan = history.find((h) =>
       h.prediction_type?.startsWith("eye_disease")
     );
-    if (lastEyeScan?.result?.disease) {
-      const disease = lastEyeScan.result.disease.toLowerCase();
+    const eyeResult = parseResult(lastEyeScan?.result);
+    if (eyeResult?.disease) {
+      const disease = String(eyeResult.disease).toLowerCase();
       if (disease !== "healthy") {
         return { label: "Critical", color: "#fecaca", textColor: "#991b1b", emoji: "🔴" };
       }
@@ -157,8 +206,9 @@ export default function PetDetailScreen({ navigation, route }) {
     const lastEmotionScan = history.find((h) =>
       h.prediction_type?.startsWith("emotion")
     );
-    if (lastEmotionScan?.result?.emotion) {
-      const emotion = lastEmotionScan.result.emotion.toLowerCase();
+    const emotionResult = parseResult(lastEmotionScan?.result);
+    if (emotionResult?.emotion) {
+      const emotion = String(emotionResult.emotion).toLowerCase();
       if (emotion === "angry" || emotion === "distressed") {
         return { label: "Needs Attention", color: "#fef3c7", textColor: "#92400e", emoji: "🟡" };
       }
@@ -219,7 +269,11 @@ export default function PetDetailScreen({ navigation, route }) {
 
       {/* Pet Info Header */}
       <View style={styles.petHeader}>
-        <Text style={styles.petHeaderEmoji}>{petEmoji}</Text>
+        {petAvatar ? (
+          <Image source={{ uri: petAvatar }} style={styles.petHeaderAvatar} />
+        ) : (
+          <Text style={styles.petHeaderEmoji}>{petEmoji}</Text>
+        )}
         <View style={styles.petHeaderInfo}>
           <View style={styles.nameRow}>
             <Text style={[styles.petHeaderName, { color: theme.text }]}>
@@ -247,8 +301,7 @@ export default function PetDetailScreen({ navigation, route }) {
               style={[
                 styles.speciesBadge,
                 {
-                  backgroundColor:
-                    petSpecies === "Dog" ? "#fef3c7" : "#dbeafe",
+                  backgroundColor: isDog ? "#fef3c7" : "#dbeafe",
                 },
               ]}
             >
@@ -256,11 +309,11 @@ export default function PetDetailScreen({ navigation, route }) {
                 style={[
                   styles.speciesBadgeText,
                   {
-                    color: petSpecies === "Dog" ? "#b45309" : "#1d4ed8",
+                    color: isDog ? "#b45309" : "#1d4ed8",
                   },
                 ]}
               >
-                {petSpecies || "Pet"}
+                {speciesLabel}
               </Text>
             </View>
             {livePetBreed && (
@@ -302,7 +355,7 @@ export default function PetDetailScreen({ navigation, route }) {
         <Card style={styles.statCard}>
           <Text style={[styles.statEmoji, { color: theme.primary }]}>✓</Text>
           <Text style={[styles.statNum, { color: theme.text }]}>
-            {history.filter((h) => h.confidence >= 80).length}
+            {history.filter((h) => (toNumber(h.confidence) || 0) >= 80).length}
           </Text>
           <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
             High Confidence
@@ -314,6 +367,13 @@ export default function PetDetailScreen({ navigation, route }) {
       <Text style={[styles.sectionTitle, { color: theme.text }]}>
         AI Health Modules
       </Text>
+      {AI_MODULES.length === 0 && (
+        <Card style={styles.emptyCard}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            AI health checks currently support cats and dogs only.
+          </Text>
+        </Card>
+      )}
       {AI_MODULES.map((mod, i) => (
         <TouchableOpacity
           key={i}
@@ -340,6 +400,44 @@ export default function PetDetailScreen({ navigation, route }) {
           </Card>
         </TouchableOpacity>
       ))}
+
+      {/* Medical records / OCR history (Module 7) */}
+      <TouchableOpacity
+        onPress={() => navigation.navigate("MedicalRecords", { petId, petName, initialTab: "history" })}
+        activeOpacity={0.8}
+      >
+        <Card style={[styles.moduleCard, { backgroundColor: "#fef9c3" }]}>
+          <Text style={styles.moduleEmoji}>📄</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.moduleName, { color: "#0f172a" }]}>
+              Medical Records
+            </Text>
+            <Text style={[styles.moduleDesc, { color: "#334155" }]}>
+              Scanned vet reports, prescriptions & lab results
+            </Text>
+          </View>
+          <Text style={{ color: "#64748b", fontSize: 18 }}>→</Text>
+        </Card>
+      </TouchableOpacity>
+
+      {/* Vet consultations (Module 9) */}
+      <TouchableOpacity
+        onPress={() => navigation.navigate("ConsultationHistory", { petId, petName })}
+        activeOpacity={0.8}
+      >
+        <Card style={[styles.moduleCard, { backgroundColor: "#e0f2fe" }]}>
+          <Text style={styles.moduleEmoji}>📚</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.moduleName, { color: "#0f172a" }]}>
+              Consultation History
+            </Text>
+            <Text style={[styles.moduleDesc, { color: "#334155" }]}>
+              Diagnoses & prescriptions from past vet visits
+            </Text>
+          </View>
+          <Text style={{ color: "#64748b", fontSize: 18 }}>→</Text>
+        </Card>
+      </TouchableOpacity>
 
       {/* Recent AI Predictions */}
       <Text style={[styles.sectionTitle, { color: theme.text }]}>
@@ -370,7 +468,9 @@ export default function PetDetailScreen({ navigation, route }) {
         </Card>
       ) : (
         <Card style={styles.predictionsCard}>
-          {history.slice(0, 3).map((h, i) => (
+          {history.slice(0, 3).map((h, i) => {
+            const conf = toNumber(h.confidence);
+            return (
             <View
               key={h.id || i}
               style={[
@@ -399,13 +499,13 @@ export default function PetDetailScreen({ navigation, route }) {
                   {formatDate(h.created_at)}
                 </Text>
               </View>
-              {h.confidence != null && (
+              {conf != null && (
                 <View
                   style={[
                     styles.confBadge,
                     {
                       backgroundColor:
-                        h.confidence >= 80 ? "#d1fae5" : "#fef3c7",
+                        conf >= 80 ? "#d1fae5" : "#fef3c7",
                     },
                   ]}
                 >
@@ -413,16 +513,17 @@ export default function PetDetailScreen({ navigation, route }) {
                     style={[
                       styles.confText,
                       {
-                        color: h.confidence >= 80 ? "#065f46" : "#92400e",
+                        color: conf >= 80 ? "#065f46" : "#92400e",
                       },
                     ]}
                   >
-                    {h.confidence?.toFixed(0)}%
+                    {conf.toFixed(0)}%
                   </Text>
                 </View>
               )}
             </View>
-          ))}
+            );
+          })}
           {history.length >= 1 && (
             <TouchableOpacity
               style={[
@@ -466,6 +567,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   petHeaderEmoji: { fontSize: 48 },
+  petHeaderAvatar: { width: 64, height: 64, borderRadius: 32 },
   petHeaderInfo: { flex: 1 },
   nameRow: {
     flexDirection: "row",

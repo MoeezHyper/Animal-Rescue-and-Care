@@ -7,6 +7,7 @@ import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Badge } from '../components/Badge';
+import { PetPicker } from '../components/PetPicker';
 import {
   getCachedVaccinations,
   setCachedVaccinations,
@@ -49,7 +50,7 @@ export default function VaccinationManagementScreen({ navigation }) {
 
 
   const submit = async () => {
-    if (!form.vaccine_name || !form.administered_date) return Alert.alert('Missing Info');
+    if (!form.pet_id || !form.vaccine_name || !form.administered_date) return Alert.alert('Missing Info', 'Please select a pet and fill in the vaccine name and date.');
     setLoading(true);
     try {
       await vaccinationApi.add(form);
@@ -73,7 +74,7 @@ export default function VaccinationManagementScreen({ navigation }) {
       {showForm && (
         <Card>
           <Text style={[styles.formTitle, { color: theme.text }]}>New Vaccination</Text>
-          <Input label="Pet ID" placeholder="Your pet's ID" value={form.pet_id} onChangeText={v => setForm(f => ({ ...f, pet_id: v }))} />
+          <PetPicker value={form.pet_id} onChange={id => setForm(f => ({ ...f, pet_id: id }))} />
           <Input label="Vaccine Name" placeholder="e.g. Rabies, DHPP" value={form.vaccine_name} onChangeText={v => setForm(f => ({ ...f, vaccine_name: v }))} />
           <Input label="Administered Date" placeholder="2026-03-20" value={form.administered_date} onChangeText={v => setForm(f => ({ ...f, administered_date: v }))} />
           <Input label="Next Due Date" placeholder="2027-03-20" value={form.next_due_date} onChangeText={v => setForm(f => ({ ...f, next_due_date: v }))} />

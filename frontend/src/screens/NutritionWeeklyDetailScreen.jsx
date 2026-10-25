@@ -18,12 +18,20 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
     total7DayConsumed = 0,
     target7Day = 0,
     progressPercent7Day = 0,
+    rawPercent7Day,
     insight7Day = null,
     petName = '',
     daysTracked = 0,
     missedDays = 0,
     weekNumber = 1,
   } = route.params || {};
+
+  // Uncapped % decides the colour (the bar width is capped at 100%)
+  const rawPct = Number.isFinite(rawPercent7Day)
+    ? rawPercent7Day
+    : (target7Day > 0 ? (total7DayConsumed / target7Day) * 100 : 0);
+  const elapsedCount = fullDateRange.filter(d => !d.upcoming).length;
+  const upcomingCount = fullDateRange.length - elapsedCount;
 
   const insightColor = insight7Day?.color || theme.primary;
   const insightBg    = insight7Day?.bg    || theme.card;
@@ -61,11 +69,11 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
                 </Text>
               </Text>
               <Text style={[styles.cumulativeSub, { color: theme.textSecondary }]}>
-                {daysTracked} of {fullDateRange.filter(d => !d.upcoming).length} day{fullDateRange.filter(d => !d.upcoming).length > 1 ? 's' : ''} tracked{missedDays > 0 ? ` · ${missedDays} missed` : ''}{fullDateRange.filter(d => d.upcoming).length > 0 ? ` · ${fullDateRange.filter(d => d.upcoming).length} upcoming` : ''}
+                {daysTracked} of {elapsedCount} day{elapsedCount === 1 ? '' : 's'} tracked{missedDays > 0 ? ` · ${missedDays} missed` : ''}{upcomingCount > 0 ? ` · ${upcomingCount} upcoming` : ''}
               </Text>
             </View>
             <Text style={[styles.cumulativePct, { color: theme.text }]}>
-              {target7Day > 0 ? Math.round((total7DayConsumed / target7Day) * 100) : 0}%
+              {Math.round(rawPct)}%
             </Text>
           </View>
 
@@ -75,11 +83,11 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
               style={[
                 styles.fill,
                 {
-                  width: `${progressPercent7Day}%`,
+                  width: `${Math.min(progressPercent7Day, 100)}%`,
                   backgroundColor:
-                    progressPercent7Day > 110
+                    rawPct > 110
                       ? '#dc2626'
-                      : progressPercent7Day < 90
+                      : rawPct < 90
                       ? '#d97706'
                       : '#16a34a',
                 },
@@ -108,16 +116,24 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
         {/* ── Per-Day Breakdown ────────────────────────────────────── */}
         <Text style={[styles.sectionTitle, { color: theme.text }]}>Daily Breakdown</Text>
 
+        {fullDateRange.length === 0 && (
+          <Card style={styles.dayCard}>
+            <Text style={{ color: theme.textSecondary }}>No meals logged yet for this pet.</Text>
+          </Card>
+        )}
+
         {fullDateRange.map((entry) => {
+          // Today with nothing logged yet is "pending", not "low"
+          const pending = entry.isToday && entry.cal == null;
           const dayPct =
-            !entry.missed && !entry.upcoming && dailyCalorieTarget > 0
+            !entry.missed && !entry.upcoming && !pending && dailyCalorieTarget > 0
               ? ((entry.cal || 0) / dailyCalorieTarget) * 100
               : null;
           const isOver  = dayPct !== null && dayPct > 110;
           const isUnder = dayPct !== null && dayPct < 90;
           const isGood  = dayPct !== null && !isOver && !isUnder;
 
-          const tagColor = entry.upcoming
+          const tagColor = entry.upcoming || pending
             ? '#2563eb'
             : entry.missed
             ? theme.textSecondary
@@ -126,7 +142,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             : isUnder
             ? '#b45309'
             : '#15803d';
-          const tagBg = entry.upcoming
+          const tagBg = entry.upcoming || pending
             ? '#dbeafe'
             : entry.missed
             ? theme.border
@@ -137,6 +153,8 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             : '#d1fae5';
           const tagLabel = entry.upcoming
             ? '⏳ Upcoming'
+            : pending
+            ? '⏳ Not logged yet'
             : entry.missed
             ? '— Missed'
             : isOver
@@ -147,12 +165,16 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
 
           const comment = entry.upcoming
             ? 'This day hasn\'t arrived yet — log meals when the day comes.'
+            : pending
+            ? 'No meals logged yet today.'
             : entry.missed
             ? 'No meal was logged on this day.'
             : isOver
             ? `${Math.round((entry.cal || 0) - dailyCalorieTarget)} kcal above the ${dailyCalorieTarget} kcal/day limit — consider reducing the portion.`
             : isUnder
             ? `${Math.round(dailyCalorieTarget - (entry.cal || 0))} kcal short of the ${dailyCalorieTarget} kcal/day target — add a small snack or increase portions.`
+            : dayPct === null
+            ? 'Set a calorie target to compare this day.'
             : `Within the daily target of ${dailyCalorieTarget} kcal — great balance!`;
 
           return (
@@ -180,7 +202,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
 
               {/* Progress bar */}
               <View style={[styles.dayTrack, { backgroundColor: theme.border, marginVertical: 10 }]}>
-                {(entry.missed || entry.upcoming) ? (
+                {(entry.missed || entry.upcoming || dayPct === null) ? (
                   <View style={{ flex: 1, flexDirection: 'row', gap: 2, paddingHorizontal: 2 }}>
                     {[...Array(8)].map((_, i) => (
                       <View
@@ -188,7 +210,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
                         style={{
                           flex: 1,
                           height: '100%',
-                          backgroundColor: entry.upcoming ? '#93c5fd' : theme.border,
+                          backgroundColor: entry.upcoming || pending ? '#93c5fd' : theme.border,
                           borderRadius: 2,
                           opacity: 0.5,
                         }}
@@ -209,7 +231,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
               </View>
 
               {/* Calories figure */}
-              {!entry.missed && !entry.upcoming && (
+              {dayPct !== null && (
                 <Text style={[styles.dayCalText, { color: theme.text }]}>
                   <Text style={{ fontWeight: '800', color: tagColor }}>
                     {(entry.cal || 0).toFixed(0)} kcal

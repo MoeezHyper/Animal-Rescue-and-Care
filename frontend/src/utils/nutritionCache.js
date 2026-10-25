@@ -20,6 +20,9 @@ const SUMMARY_TTL_MS = 120_000;  // 120 seconds
 const logsKey    = (petId) => `nutrition_logs_${petId}`;
 const summaryKey = (petId) => `nutrition_summary_${petId}`;
 
+// The virtual 'generic' tracker pet has no server data, so never cache it.
+const isCacheablePet = (petId) => !!petId && petId !== 'generic';
+
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
 /**
@@ -64,14 +67,17 @@ const _write = async (key, data) => {
  * @param {string} petId
  * @returns {Promise<Array|null>}
  */
-export const getCachedLogs = (petId) => _read(logsKey(petId), LOGS_TTL_MS);
+export const getCachedLogs = async (petId) =>
+  isCacheablePet(petId) ? _read(logsKey(petId), LOGS_TTL_MS) : null;
 
 /**
  * Store nutrition logs for a pet.
  * @param {string} petId
  * @param {Array} data
  */
-export const setCachedLogs = (petId, data) => _write(logsKey(petId), data);
+export const setCachedLogs = async (petId, data) => {
+  if (isCacheablePet(petId)) await _write(logsKey(petId), data);
+};
 
 /**
  * Get cached calorie summary for a pet.
@@ -79,20 +85,24 @@ export const setCachedLogs = (petId, data) => _write(logsKey(petId), data);
  * @param {string} petId
  * @returns {Promise<Object|null>}
  */
-export const getCachedSummary = (petId) => _read(summaryKey(petId), SUMMARY_TTL_MS);
+export const getCachedSummary = async (petId) =>
+  isCacheablePet(petId) ? _read(summaryKey(petId), SUMMARY_TTL_MS) : null;
 
 /**
  * Store the calorie summary for a pet.
  * @param {string} petId
  * @param {Object} data
  */
-export const setCachedSummary = (petId, data) => _write(summaryKey(petId), data);
+export const setCachedSummary = async (petId, data) => {
+  if (isCacheablePet(petId)) await _write(summaryKey(petId), data);
+};
 
 /**
- * Invalidate all cached nutrition data for a pet (call after adding a log).
+ * Invalidate all cached nutrition data for a pet (call after adding/deleting a log).
  * @param {string} petId
  */
 export const invalidateCache = async (petId) => {
+  if (!isCacheablePet(petId)) return;
   try {
     await AsyncStorage.multiRemove([logsKey(petId), summaryKey(petId)]);
   } catch {

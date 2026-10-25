@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,11 +8,13 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  SafeAreaView
+  SafeAreaView,
+  Alert,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
 import { nutritionApi } from '../api/index';
+import { invalidateCache } from '../utils/nutritionCache';
 import { Card } from '../components/Card';
 
 const SORT_OPTIONS = [
@@ -28,6 +30,13 @@ const DATE_FILTERS = [
   { key: '7days', label: 'Last 7 Days' },
   { key: '30days', label: 'Last 30 Days' },
 ];
+
+/** Number formatting that tolerates null / numeric strings ("165.00" → "165"). */
+const toNum = (v) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const formatNum = (v) => String(Math.round(toNum(v) * 10) / 10);
 
 const SearchIcon = ({ color }) => (
   <View style={{ width: 16, height: 16, marginRight: 8, position: 'relative' }}>
@@ -63,31 +72,74 @@ export default function NutritionLogsScreen({ navigation, route }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState('all');
   const [sortBy, setSortBy] = useState('newest');
+  const [error, setError] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+
+  // The virtual 'generic' tracker has no stored history — never query it
+  const hasRealPet = !!petId && petId !== 'generic';
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   useFocusEffect(
     useCallback(() => {
-      if (petId) {
+      if (hasRealPet) {
         loadLogs();
+      } else {
+        setLoading(false);
       }
     }, [petId])
   );
 
-  const loadLogs = async () => {
+  const loadLogs = async ({ showSpinner = true } = {}) => {
+    if (!hasRealPet) return;
     try {
-      setLoading(true);
+      if (showSpinner) setLoading(true);
       const res = await nutritionApi.getLogs(petId);
+      if (!mountedRef.current) return;
       setLogs(res.data.logs || []);
+      setError(null);
     } catch (e) {
       console.log('Error loading logs:', e);
+      if (mountedRef.current) {
+        setError(e.response?.data?.message || 'Could not load meal history. Pull down to retry.');
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadLogs();
-    setRefreshing(false);
+    await loadLogs({ showSpinner: false });
+    if (mountedRef.current) setRefreshing(false);
+  };
+
+  const deleteLog = (log) => {
+    if (deletingId) return;
+    Alert.alert(
+      'Delete Entry',
+      `Remove "${log.food_item}" (${formatNum(log.calories)} kcal) logged on ${log.log_date}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingId(log.id);
+            try {
+              await nutritionApi.deleteLog(log.id);
+              // Drop the tracker screen's cached copy so it refetches on focus
+              await invalidateCache(petId);
+              if (mountedRef.current) setLogs(prev => prev.filter(l => l.id !== log.id));
+            } catch (e) {
+              Alert.alert('Error', e.response?.data?.message || e.message);
+            } finally {
+              if (mountedRef.current) setDeletingId(null);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const getFilteredAndSortedLogs = useMemo(() => {
@@ -95,7 +147,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
 
     // 1. Text Search Filter
     if (searchQuery.trim().length > 0) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
       result = result.filter(
         (log) =>
           log.food_item?.toLowerCase().includes(q) ||
@@ -117,29 +169,35 @@ export default function NutritionLogsScreen({ navigation, route }) {
         logDate.setHours(0, 0, 0, 0);
         
         const diffTime = today - logDate;
-        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+        // Math.round absorbs the 1-hour shift on DST-change days
+        const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
 
+        // "Last N days" includes today, so it spans diffDays 0 … N-1
         if (dateFilter === 'today') {
           return diffDays === 0;
         } else if (dateFilter === '7days') {
-          return diffDays >= 0 && diffDays <= 7;
+          return diffDays >= 0 && diffDays <= 6;
         } else if (dateFilter === '30days') {
-          return diffDays >= 0 && diffDays <= 30;
+          return diffDays >= 0 && diffDays <= 29;
         }
         return true;
       });
     }
 
     // 3. Sorting
+    // YYYY-MM-DD and ISO timestamps sort correctly as strings; created_at breaks same-day ties
+    const byDate = (a, b) =>
+      (a.log_date || '').localeCompare(b.log_date || '') ||
+      (a.created_at || '').localeCompare(b.created_at || '');
     result.sort((a, b) => {
       if (sortBy === 'newest') {
-        return new Date(b.log_date) - new Date(a.log_date);
+        return byDate(b, a);
       } else if (sortBy === 'oldest') {
-        return new Date(a.log_date) - new Date(b.log_date);
+        return byDate(a, b);
       } else if (sortBy === 'highest_calories') {
-        return parseFloat(b.calories || 0) - parseFloat(a.calories || 0);
+        return toNum(b.calories) - toNum(a.calories);
       } else if (sortBy === 'lowest_calories') {
-        return parseFloat(a.calories || 0) - parseFloat(b.calories || 0);
+        return toNum(a.calories) - toNum(b.calories);
       }
       return 0;
     });
@@ -148,7 +206,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
   }, [logs, searchQuery, dateFilter, sortBy]);
 
   const totalCaloriesFiltered = useMemo(() => {
-    return getFilteredAndSortedLogs.reduce((sum, item) => sum + parseFloat(item.calories || 0), 0);
+    return Math.round(getFilteredAndSortedLogs.reduce((sum, item) => sum + toNum(item.calories), 0));
   }, [getFilteredAndSortedLogs]);
 
   return (
@@ -254,7 +312,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
                 <Text style={[styles.summaryVal, { color: theme.text }]}>{getFilteredAndSortedLogs.length}</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>Projected Energy</Text>
+                <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>Total Energy</Text>
                 <Text style={[styles.summaryVal, { color: theme.primary }]}>{totalCaloriesFiltered} kcal</Text>
               </View>
             </View>
@@ -268,12 +326,33 @@ export default function NutritionLogsScreen({ navigation, route }) {
             <ActivityIndicator size="large" color={theme.primary} />
             <Text style={{ marginTop: 12, color: theme.textSecondary }}>Fetching historical meals...</Text>
           </View>
+        ) : !hasRealPet ? (
+          <Card style={styles.emptyCard}>
+            <Text style={styles.emptyEmoji}>🐾</Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>No pet selected</Text>
+            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+              Meal history is stored per registered pet. Go back and pick one of your pets.
+            </Text>
+          </Card>
+        ) : error && logs.length === 0 ? (
+          <Card style={styles.emptyCard}>
+            <Text style={styles.emptyEmoji}>⚠️</Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>Couldn't load meals</Text>
+            <Text style={[styles.emptyText, { color: theme.textSecondary, marginBottom: 12 }]}>{error}</Text>
+            <TouchableOpacity onPress={() => loadLogs()}>
+              <Text style={{ color: theme.primary, fontWeight: '700' }}>Try again</Text>
+            </TouchableOpacity>
+          </Card>
         ) : getFilteredAndSortedLogs.length === 0 ? (
           <Card style={styles.emptyCard}>
             <Text style={styles.emptyEmoji}>🍽️</Text>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>No matching food logs</Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              {logs.length === 0 ? 'No meals logged yet' : 'No matching food logs'}
+            </Text>
             <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-              No nutrition tracking items were found with your current filters. Try resetting the filters or typing a different search query.
+              {logs.length === 0
+                ? 'Meals you log on the Nutrition Tracking screen will appear here.'
+                : 'No nutrition tracking items were found with your current filters. Try resetting the filters or typing a different search query.'}
             </Text>
           </Card>
         ) : (
@@ -282,13 +361,30 @@ export default function NutritionLogsScreen({ navigation, route }) {
               <View style={{ flex: 1 }}>
                 <Text style={[styles.logDate, { color: theme.textSecondary }]}>{log.log_date}</Text>
                 <Text style={[styles.logFood, { color: theme.text }]}>{log.food_item}</Text>
+                {log.protein_g != null || log.fat_g != null || log.carbs_g != null ? (
+                  <Text style={[styles.logNotes, { color: theme.textSecondary, fontStyle: 'normal' }]}>
+                    P {formatNum(log.protein_g)}g · F {formatNum(log.fat_g)}g · C {formatNum(log.carbs_g)}g
+                  </Text>
+                ) : null}
                 {log.notes ? (
                   <Text style={[styles.logNotes, { color: theme.textSecondary }]}>{log.notes}</Text>
                 ) : null}
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.logCal, { color: theme.primary }]}>{log.calories} kcal</Text>
-                <Text style={[styles.logQty, { color: theme.textSecondary }]}>{log.quantity_grams}g</Text>
+                <Text style={[styles.logCal, { color: theme.primary }]}>{formatNum(log.calories)} kcal</Text>
+                <Text style={[styles.logQty, { color: theme.textSecondary }]}>{formatNum(log.quantity_grams)}g</Text>
+                <TouchableOpacity
+                  onPress={() => deleteLog(log)}
+                  disabled={!!deletingId}
+                  style={styles.deleteBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  {deletingId === log.id ? (
+                    <ActivityIndicator size="small" color="#ef4444" />
+                  ) : (
+                    <Text style={styles.deleteText}>Delete</Text>
+                  )}
+                </TouchableOpacity>
               </View>
             </Card>
           ))
@@ -400,6 +496,16 @@ const styles = StyleSheet.create({
   logQty: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  deleteBtn: {
+    marginTop: 6,
+    minHeight: 20,
+    justifyContent: 'center',
+  },
+  deleteText: {
+    color: '#ef4444',
+    fontSize: 12,
+    fontWeight: '700',
   },
   
   emptyCard: {

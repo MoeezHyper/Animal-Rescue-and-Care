@@ -5,6 +5,9 @@ flask==3.1.3
 flask-cors==6.0.2
 gunicorn==22.0.0
 
+# tensorflow-hub imports pkg_resources, which setuptools removed in v81+
+setuptools<81
+
 # Environment variables
 python-dotenv==1.2.2
 
@@ -23,5 +26,14 @@ scipy==1.13.1
 scikit-learn==1.6.1
 joblib==1.4.2
 
-# YOLOv8
+# OCR for veterinary reports (models ship inside the wheel; PDFs via PyMuPDF)
+rapidocr-onnxruntime==1.3.24
+onnxruntime==1.23.2
+pymupdf==1.24.10
+
+# YOLOv8 (pulls in torch/torchvision)
+# Deploy note (Hugging Face Spaces / CPU-only hosts): to avoid downloading the
+# multi-GB CUDA torch wheels, install the CPU build first, e.g.
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# before `pip install -r requirements.txt`. Local installs are unaffected.
 ultralytics==8.4.41

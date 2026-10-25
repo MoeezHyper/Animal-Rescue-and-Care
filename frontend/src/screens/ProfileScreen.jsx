@@ -12,7 +12,7 @@ import { Card } from "../components/Card";
 
 export default function ProfileScreen() {
   const { theme } = useTheme();
-  const { user, logout } = useAuth();
+  const { user, role, logout } = useAuth();
 
   const fullName =
     user?.user_metadata?.full_name ||
@@ -20,7 +20,7 @@ export default function ProfileScreen() {
     user?.name ||
     "User";
 
-  const rawRole = user?.user_metadata?.role || "user";
+  const rawRole = role;
   const displayRole = {
     user: "Pet Owner",
     vet: "Veterinarian",

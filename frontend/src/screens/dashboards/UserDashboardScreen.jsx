@@ -12,13 +12,31 @@ import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { petApi, vaccinationApi, appointmentApi } from "../../api/index";
 import { Card } from "../../components/Card";
+import { Badge } from "../../components/Badge";
+import { formatDateTime, relativeLabel } from "../../utils/appointmentFormat";
+import { syncAppointmentReminders } from "../../utils/appointmentReminders";
 
 export default function UserDashboardScreen({ navigation }) {
   const { theme } = useTheme();
   const { user, logout } = useAuth();
   const [pets, setPets] = useState([]);
   const [upcoming, setUpcoming] = useState([]);
+  const [soonAppts, setSoonAppts] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Upcoming vet appointments in the next 48h (+ resync local reminders)
+  const loadAppointments = async () => {
+    try {
+      const res = await appointmentApi.getAll({ scope: "upcoming" });
+      const list = res.data.appointments || [];
+      syncAppointmentReminders(list, user?.id);
+      const now = Date.now();
+      setSoonAppts(list.filter((a) => {
+        const t = new Date(a.appointment_date).getTime();
+        return t > now && t - now <= 48 * 3600 * 1000;
+      }));
+    } catch (e) {}
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -27,6 +45,7 @@ export default function UserDashboardScreen({ navigation }) {
   );
 
   const loadData = async () => {
+    loadAppointments();
     try {
       const [petsRes, vaccRes] = await Promise.allSettled([
         petApi.getAll(),
@@ -127,6 +146,30 @@ export default function UserDashboardScreen({ navigation }) {
           </Card>
         </View>
       </View>
+
+      {/* Upcoming appointment reminder (next 48h) */}
+      {soonAppts.map((a) => (
+        <TouchableOpacity
+          key={a.id}
+          activeOpacity={0.85}
+          onPress={() => navigation.navigate("AppointmentDetail", { appointmentId: a.id, appointment: a })}
+        >
+          <Card style={{ borderLeftWidth: 4, borderLeftColor: theme.accent, marginBottom: 12 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={{ fontSize: 13, fontWeight: "700", color: theme.accent }}>
+                🔔 Upcoming appointment · {relativeLabel(a.appointment_date)}
+              </Text>
+              <Badge status={a.status} />
+            </View>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: theme.text, marginTop: 6 }}>
+              🐾 {a.pets?.name || "Your pet"} with Dr. {a.vet?.name || "—"}
+            </Text>
+            <Text style={{ fontSize: 13, color: theme.textSecondary, marginTop: 2 }}>
+              {formatDateTime(a.appointment_date)}
+            </Text>
+          </Card>
+        </TouchableOpacity>
+      ))}
 
       {/* Quick Actions */}
       <Text style={[styles.sectionTitle, { color: theme.text }]}>

@@ -66,6 +66,12 @@ const submitRequest = async (req, res) => {
 // Get requests for a listing (owner only)
 const getRequests = async (req, res) => {
   try {
+    const { data: listing } = await supabase.from('adoption_listings')
+      .select('posted_by').eq('id', req.params.listing_id).maybeSingle();
+    if (!listing || (listing.posted_by !== req.user.id && req.user.role !== 'admin')) {
+      return res.status(404).json({ success: false, message: 'Listing not found' });
+    }
+
     const { data, error } = await supabase.from('adoption_requests')
       .select('*, users!requester_id(name, email, avatar_url)')
       .eq('listing_id', req.params.listing_id);
@@ -80,6 +86,18 @@ const getRequests = async (req, res) => {
 const updateRequestStatus = async (req, res) => {
   try {
     const { status } = req.body;
+    if (!['pending', 'approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid status' });
+    }
+
+    // Only the person who posted the listing (or an admin) can decide on a request.
+    const { data: request } = await supabase.from('adoption_requests')
+      .select('id, adoption_listings(posted_by)').eq('id', req.params.id).maybeSingle();
+    const postedBy = request?.adoption_listings?.posted_by;
+    if (!request || (postedBy !== req.user.id && req.user.role !== 'admin')) {
+      return res.status(404).json({ success: false, message: 'Request not found' });
+    }
+
     const { data, error } = await supabase.from('adoption_requests')
       .update({ status }).eq('id', req.params.id).select('*').single();
     if (error) throw error;

@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
+const multer = require('multer');
 
 const authRoutes = require('./routes/auth');
 const petRoutes = require('./routes/pets');
@@ -36,6 +37,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/pets', petRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/appointments', appointmentRoutes);
+app.use('/api/vets', require('./routes/vets'));
 app.use('/api/vaccinations', vaccinationRoutes);
 app.use('/api/adoptions', adoptionRoutes);
 app.use('/api/donations', donationRoutes);
@@ -49,8 +51,13 @@ app.use((req, res) => res.status(404).json({ success: false, message: 'Route not
 
 // ─── Error handler ───────────────────────────────────────────────────────────
 app.use((err, req, res, next) => {
+  // Upload problems (too large, wrong type) are the client's fault, not a server error.
+  if (err instanceof multer.MulterError || err.message?.startsWith('Unsupported file type')) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
   console.error(err.stack);
-  res.status(err.status || 500).json({ success: false, message: err.message || 'Internal server error' });
+  const status = err.status || err.statusCode || 500;
+  res.status(status).json({ success: false, message: status < 500 ? err.message : 'Internal server error' });
 });
 
 module.exports = app;

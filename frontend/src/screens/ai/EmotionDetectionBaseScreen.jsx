@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -7,13 +7,29 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  Linking,
 } from "react-native";
-import { Audio } from "expo-av";
+import {
+  useAudioRecorder,
+  useAudioRecorderState,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  createAudioPlayer,
+} from "expo-audio";
 import * as DocumentPicker from "expo-document-picker";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi } from "../../api/index";
 import { Card } from "../../components/Card";
 import { Button } from "../../components/Button";
+import { PetPicker } from "../../components/PetPicker";
+import { invalidateAICache } from "../../utils/petHealthCache";
+import {
+  audioFilePart,
+  describeAiError,
+  extractPrediction,
+  toFraction,
+} from "./aiHelpers";
 
 const EMOTION_COLORS = {
   Angry: "#ef4444",
@@ -30,25 +46,37 @@ const PET_CONFIG = {
     title: "🐱 Cat Emotion Detection",
     subtitle: "Record or upload cat sounds to detect feline emotion using AI",
     detect: (formData) => aiApi.detectCatEmotion(formData),
-    showBreakdown: false,
+    showBreakdown: true,
   },
   dog: {
     title: "🐶 Dog Emotion Detection",
     subtitle: "Record or upload dog sounds to detect canine emotion using AI",
     detect: (formData) => aiApi.detectDogEmotion(formData),
-    showBreakdown: false,
+    showBreakdown: true,
   },
+};
+
+const MIN_RECORDING_MS = 1000;
+
+const formatDuration = (ms = 0) => {
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
 };
 
 export default function EmotionDetectionBaseScreen({ navigation, route, petType }) {
   const { theme } = useTheme();
-  const petId = route?.params?.petId || null;
-  const [recording, setRecording] = useState(null);
+  const routePetId = route?.params?.petId || null;
+  const [selectedPetId, setSelectedPetId] = useState("");
+  const petId = routePetId || selectedPetId || null;
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [mismatchNote, setMismatchNote] = useState(null);
   const lastUploadAtRef = useRef(0);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
 
   // Recorded audio preview state
   const [recordedUri, setRecordedUri] = useState(null);
@@ -57,84 +85,141 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
   const [isPlaying, setIsPlaying] = useState(false);
   const soundRef = useRef(null);
 
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(recorder, 500);
+
   const config = PET_CONFIG[petType] || PET_CONFIG.cat;
+  const petLabel = petType === "dog" ? "dog" : "cat";
+
+  const releasePlayer = () => {
+    if (soundRef.current) {
+      try {
+        soundRef.current.remove();
+      } catch {
+        // already released
+      }
+      soundRef.current = null;
+    }
+  };
+
+  // Release the preview player on unmount (recorder is released by its hook)
+  // and stop state updates from in-flight requests.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      releasePlayer();
+      setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    };
+  }, []);
 
   const startRecording = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
-      const perm = await Audio.requestPermissionsAsync();
+      const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        return Alert.alert(
-          "Permission Required",
-          "Microphone access is needed.",
-        );
+        if (perm.canAskAgain === false) {
+          Alert.alert(
+            "Permission Required",
+            "Microphone access is blocked. Enable it in Settings to record your pet.",
+            [
+              { text: "Cancel", style: "cancel" },
+              { text: "Open Settings", onPress: () => Linking.openSettings().catch(() => {}) },
+            ],
+          );
+        } else {
+          Alert.alert("Permission Required", "Microphone access is needed.");
+        }
+        return;
       }
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
 
-      const { recording: rec } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY,
-      );
-      setRecording(rec);
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      if (!mountedRef.current) return;
       setIsRecording(true);
       setResult(null);
       setMismatchNote(null);
     } catch (err) {
-      Alert.alert("Error", err.message);
+      Alert.alert("Error", err?.message || "Could not start recording.");
+    } finally {
+      busyRef.current = false;
     }
   };
 
   const stopRecording = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const durationMs = recorderState?.durationMillis || 0;
     setIsRecording(false);
-    await recording.stopAndUnloadAsync();
-    const uri = recording.getURI();
-    setRecording(null);
-    // Don't auto-analyze — store URI for preview
-    setRecordedUri(uri);
-    setUploadedName(null);
-    setUploadedMime(null);
+    try {
+      await recorder.stop();
+      // Switch back to playback mode so the preview plays through the
+      // loudspeaker on iOS instead of the earpiece.
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      const uri = recorder.uri;
+      if (!mountedRef.current) return;
+      if (!uri) {
+        Alert.alert("Recording Failed", "No audio was captured. Please try again.");
+        return;
+      }
+      if (durationMs > 0 && durationMs < MIN_RECORDING_MS) {
+        Alert.alert("Too Short", `Please record at least a second of your ${petLabel}'s sound.`);
+        return;
+      }
+      // Don't auto-analyze — store URI for preview
+      setRecordedUri(uri);
+      setUploadedName(null);
+      setUploadedMime(null);
+    } catch (err) {
+      Alert.alert("Error", err?.message || "Could not stop recording.");
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   const playPreview = async () => {
     if (!recordedUri) return;
     try {
-      if (soundRef.current) {
-        await soundRef.current.unloadAsync();
-        soundRef.current = null;
-      }
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
+      releasePlayer();
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
       });
-      const { sound } = await Audio.Sound.createAsync({ uri: recordedUri });
+      const sound = createAudioPlayer({ uri: recordedUri });
       soundRef.current = sound;
       setIsPlaying(true);
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.didJustFinish) {
+      sound.addListener("playbackStatusUpdate", (status) => {
+        if (status.didJustFinish && mountedRef.current) {
           setIsPlaying(false);
         }
       });
-      await sound.playAsync();
+      sound.play();
     } catch (err) {
-      Alert.alert("Playback Error", err.message);
+      Alert.alert("Playback Error", err?.message || "Could not play this file.");
       setIsPlaying(false);
     }
   };
 
   const stopPreview = async () => {
     if (soundRef.current) {
-      await soundRef.current.stopAsync();
+      try {
+        soundRef.current.pause();
+        await soundRef.current.seekTo(0);
+      } catch {
+        // ignore
+      }
       setIsPlaying(false);
     }
   };
 
   const discardRecording = async () => {
-    if (soundRef.current) {
-      await soundRef.current.unloadAsync();
-      soundRef.current = null;
-    }
+    releasePlayer();
     setRecordedUri(null);
     setUploadedName(null);
     setUploadedMime(null);
@@ -144,47 +229,46 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
   const analyzeRecording = async () => {
     if (!recordedUri) return;
     if (soundRef.current) {
-      await soundRef.current.unloadAsync();
-      soundRef.current = null;
+      releasePlayer();
       setIsPlaying(false);
     }
-    await sendAudio(recordedUri, uploadedName || 'recording.m4a', uploadedMime);
-    setRecordedUri(null);
-    setUploadedName(null);
-    setUploadedMime(null);
+    const ok = await sendAudio(recordedUri, uploadedName, uploadedMime);
+    // Keep the clip on failure so the user can retry without re-recording.
+    if (ok && mountedRef.current) {
+      setRecordedUri(null);
+      setUploadedName(null);
+      setUploadedMime(null);
+    }
   };
 
   const pickAudio = async () => {
-    const res = await DocumentPicker.getDocumentAsync({ type: "audio/*" });
-    if (!res.canceled && res.assets?.[0]) {
-      setRecordedUri(res.assets[0].uri);
-      setUploadedName(res.assets[0].name || null);
-      setUploadedMime(res.assets[0].mimeType || null);
-      setResult(null);
-      setMismatchNote(null);
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: "audio/*",
+        copyToCacheDirectory: true,
+      });
+      if (!res.canceled && res.assets?.[0]) {
+        const asset = res.assets[0];
+        if (asset.size && asset.size > 20 * 1024 * 1024) {
+          Alert.alert("File Too Large", "Please choose an audio file under 20 MB.");
+          return;
+        }
+        setRecordedUri(asset.uri);
+        setUploadedName(asset.name || "upload");
+        setUploadedMime(asset.mimeType || null);
+        setResult(null);
+        setMismatchNote(null);
+      }
+    } catch (err) {
+      Alert.alert("Error", err?.message || "Could not open the file picker.");
     }
-  };
-
-  const getAudioMimeType = (name = "") => {
-    const lower = name.toLowerCase();
-    if (lower.endsWith(".wav")) return "audio/wav";
-    if (lower.endsWith(".mp3")) return "audio/mpeg";
-    if (lower.endsWith(".ogg")) return "audio/ogg";
-    if (lower.endsWith(".webm")) return "audio/webm";
-    if (lower.endsWith(".aac")) return "audio/aac";
-    if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) return "audio/mp4";
-    return "audio/mp4";
   };
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  const shouldRetryNetworkError = (err) => {
-    const message = String(err?.message || "").toLowerCase();
-    return message.includes("network error") || message.includes("timeout");
-  };
-
-  const sendAudio = async (uri, name = "recording.m4a", mimeType = null) => {
-    if (loading) return;
+  /** Returns true when a prediction was produced. */
+  const sendAudio = async (uri, name, mimeType = null) => {
+    if (loading) return false;
 
     setLoading(true);
     setResult(null);
@@ -196,67 +280,42 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         await sleep(minGapMs - elapsed);
       }
 
-      const makeFormData = () => {
-        const fd = new FormData();
-        fd.append("audio", {
-          uri,
-          type: mimeType || getAudioMimeType(name),
-          name,
-        });
-        if (petId) fd.append("pet_id", petId);
-        return fd;
-      };
+      const fd = new FormData();
+      fd.append("audio", audioFilePart(uri, name || "recording.m4a", mimeType));
+      if (petId) fd.append("pet_id", petId);
 
-      let response;
-      let lastError;
-      for (let attempt = 1; attempt <= 2; attempt += 1) {
-        try {
-          response = await config.detect(makeFormData());
-          break;
-        } catch (err) {
-          lastError = err;
-          if (attempt === 2 || !shouldRetryNetworkError(err)) break;
-          await sleep(700);
-        }
+      // aiApi already retries transient network failures.
+      const response = await config.detect(fd);
+      const prediction = extractPrediction(response.data);
+      if (!prediction?.emotion) {
+        throw new Error("The AI service returned an unexpected response.");
       }
-
-      if (!response) throw lastError;
-
-      // Handle audio_mismatch: backend returns 422 with structured payload.
-      const responseData = response.data;
-      if (responseData?.error === 'audio_mismatch') {
-        const detected = responseData.detected_species || 'unknown';
-        const expected = responseData.expected_species || petType;
-        const friendlyMsg =
-          detected === 'none'
-            ? `No ${expected} sounds were detected in this recording. Please upload a clear audio clip of your ${expected}.`
-            : `This audio sounds like a ${detected}, not a ${expected}. Please use audio from this section's pet type.`;
-        setMismatchNote(friendlyMsg);
-        Alert.alert('Wrong Audio Detected', friendlyMsg, [{ text: 'OK' }]);
-        return;
-      }
-
-      setResult(responseData.prediction?.result || responseData);
+      if (!mountedRef.current) return true;
+      setResult(prediction);
+      // New scan saved — drop cached history so dashboards show it.
+      invalidateAICache(petId);
+      return true;
     } catch (err) {
-      // Axios throws for 4xx/5xx; check for audio_mismatch in error response.
-      const errData = err?.response?.data;
-      if (errData?.error === 'audio_mismatch') {
-        const detected = errData.detected_species || 'unknown';
-        const expected = errData.expected_species || petType;
-        const friendlyMsg =
-          detected === 'none'
-            ? `No ${expected} sounds were detected in this recording. Please upload a clear audio clip of your ${expected}.`
-            : `This audio sounds like a ${detected}, not a ${expected}. Please use audio from this section's pet type.`;
-        setMismatchNote(friendlyMsg);
-        Alert.alert('Wrong Audio Detected', friendlyMsg, [{ text: 'OK' }]);
-      } else {
-        Alert.alert('Error', err.message);
+      if (!mountedRef.current) return false;
+      const info = describeAiError(err, petLabel);
+      if (info.inline) {
+        setMismatchNote({ title: info.title, message: info.message });
       }
+      Alert.alert(info.title, info.message, [{ text: "OK" }]);
+      return false;
     } finally {
       lastUploadAtRef.current = Date.now();
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
+
+  const confidencePct = result ? toFraction(result.confidence) * 100 : 0;
+  const breakdown =
+    result?.all_emotions && typeof result.all_emotions === "object"
+      ? Object.entries(result.all_emotions)
+          .map(([emotion, score]) => [emotion, toFraction(score)])
+          .sort(([, a], [, b]) => b - a)
+      : [];
 
   return (
     <ScrollView
@@ -280,6 +339,17 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         </Text>
       </View>
 
+      {!routePetId && (
+        <PetPicker
+          label="Save result to (optional)"
+          optional
+          noneLabel="Don't link a pet"
+          species={petLabel}
+          value={selectedPetId}
+          onChange={setSelectedPetId}
+        />
+      )}
+
       <Card style={styles.controlCard}>
         <Text style={[styles.cardTitle, { color: theme.text }]}>
           Capture Audio
@@ -295,14 +365,16 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           activeOpacity={0.8}
         >
           <Text style={styles.recordBtnText}>
-            {isRecording ? "Stop Recording" : "Start Recording"}
+            {isRecording
+              ? `Stop Recording  ${formatDuration(recorderState?.durationMillis)}`
+              : "Start Recording"}
           </Text>
         </TouchableOpacity>
         <Button
           title="📁 Upload Audio File"
           onPress={pickAudio}
           variant="secondary"
-          disabled={loading || !!recordedUri}
+          disabled={loading || !!recordedUri || isRecording}
           style={{ marginTop: 10 }}
         />
       </Card>
@@ -375,8 +447,8 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           ]}
         >
           <Text style={styles.mismatchIcon}>⚠️</Text>
-          <Text style={styles.mismatchTitle}>Wrong Audio Detected</Text>
-          <Text style={styles.mismatchBody}>{mismatchNote}</Text>
+          <Text style={styles.mismatchTitle}>{mismatchNote.title}</Text>
+          <Text style={styles.mismatchBody}>{mismatchNote.message}</Text>
         </Card>
       )}
 
@@ -396,7 +468,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
             {result.emotion}
           </Text>
           <Text style={[styles.confidence, { color: theme.textSecondary }]}>
-            Confidence: {(result.confidence * 100).toFixed(1)}%
+            Confidence: {confidencePct.toFixed(1)}%
           </Text>
           {result.advice && (
             <Text style={[styles.advice, { color: theme.text }]}>
@@ -404,46 +476,48 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
             </Text>
           )}
 
-          {config.showBreakdown && result.all_emotions && (
+          {config.showBreakdown && breakdown.length > 0 && (
             <>
               <Text style={[styles.chartTitle, { color: theme.text }]}>
                 Emotion Breakdown
               </Text>
-              {Object.entries(result.all_emotions)
-                .sort(([, a], [, b]) => b - a)
-                .map(([emotion, score]) => (
-                  <View key={emotion} style={styles.barRow}>
-                    <Text
-                      style={[styles.barLabel, { color: theme.textSecondary }]}
-                    >
-                      {emotion}
-                    </Text>
+              {breakdown.map(([emotion, score]) => (
+                <View key={emotion} style={styles.barRow}>
+                  <Text
+                    style={[styles.barLabel, { color: theme.textSecondary }]}
+                    numberOfLines={1}
+                  >
+                    {emotion}
+                  </Text>
+                  <View
+                    style={[
+                      styles.barTrack,
+                      { backgroundColor: theme.border },
+                    ]}
+                  >
                     <View
                       style={[
-                        styles.barTrack,
-                        { backgroundColor: theme.border },
+                        styles.barFill,
+                        {
+                          width: `${(score * 100).toFixed(0)}%`,
+                          backgroundColor:
+                            EMOTION_COLORS[emotion] || theme.primary,
+                        },
                       ]}
-                    >
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            width: `${(score * 100).toFixed(0)}%`,
-                            backgroundColor:
-                              EMOTION_COLORS[emotion] || theme.primary,
-                          },
-                        ]}
-                      />
-                    </View>
-                    <Text
-                      style={[styles.barPct, { color: theme.textSecondary }]}
-                    >
-                      {(score * 100).toFixed(0)}%
-                    </Text>
+                    />
                   </View>
-                ))}
+                  <Text
+                    style={[styles.barPct, { color: theme.textSecondary }]}
+                  >
+                    {(score * 100).toFixed(0)}%
+                  </Text>
+                </View>
+              ))}
             </>
           )}
+          <Text style={[styles.disclaimer, { color: theme.textSecondary }]}>
+            AI estimate from sound only — always consider your {petLabel}'s body language too.
+          </Text>
         </Card>
       )}
     </ScrollView>
@@ -539,8 +613,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     gap: 8,
   },
-  barLabel: { width: 70, fontSize: 12 },
+  barLabel: { width: 76, fontSize: 12 },
   barTrack: { flex: 1, height: 8, borderRadius: 4, overflow: "hidden" },
   barFill: { height: "100%", borderRadius: 4 },
   barPct: { width: 36, textAlign: "right", fontSize: 11 },
+  disclaimer: { fontSize: 11, marginTop: 8, fontStyle: "italic", textAlign: "center" },
 });

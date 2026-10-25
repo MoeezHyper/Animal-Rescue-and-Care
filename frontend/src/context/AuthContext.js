@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AppState } from "react-native";
+import { Alert } from "react-native";
 import { supabase } from "../config/supabase";
 import { axiosClient } from "../api/axiosClient";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
+import { clearAppointmentReminders } from "../utils/appointmentReminders";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -23,144 +24,141 @@ export const AuthProvider = ({ children }) => {
   const [passwordResetCompleted, setPasswordResetCompleted] = useState(false);
   const [hasSeenWelcome, setHasSeenWelcome] = useState(false);
   const [needsRoleSelection, setNeedsRoleSelection] = useState(false);
+  // Role from public.users (via GET /auth/me). This is what the backend enforces;
+  // user_metadata is user-editable and must not decide what the UI shows.
+  const [role, setRole] = useState("user");
+  const profileRequestId = useRef(0);
+  // Bumped on every handleSession call so a slow, older call (e.g. still
+  // waiting on /auth/me) can't overwrite a newer state such as a sign-out.
+  const sessionSeq = useRef(0);
+  // Resolves once persisted UI flags are read, so the first render already
+  // knows about a pending recovery session (no flash of the main app).
+  const bootstrapRef = useRef(Promise.resolve());
+  // Auth URLs already consumed (the Linking event and openAuthSessionAsync can
+  // both deliver the same OAuth redirect on Android).
+  const handledUrlsRef = useRef(new Set());
 
-  useEffect(() => {
-    let lastHandledUrl = null;
-
-    const syncSessionSnapshot = async () => {
-      const {
-        data: { session: currentSession },
-      } = await supabase.auth.getSession();
-      handleSession(currentSession);
-      return currentSession;
-    };
-
-    const setRecoveryMode = async (value) => {
-      setIsRecoverySession(value);
+  const setRecoveryMode = async (value) => {
+    setIsRecoverySession(value);
+    try {
       if (value) {
         await AsyncStorage.setItem(RECOVERY_FLAG_KEY, "1");
       } else {
         await AsyncStorage.removeItem(RECOVERY_FLAG_KEY);
       }
+    } catch (_err) {
+      // Storage failure only affects restoring the flag after a restart.
+    }
+  };
+
+  // Turns an auth redirect (email confirmation, OAuth, password recovery) into
+  // a session. Handles implicit (#access_token), PKCE (?code=) and token_hash
+  // links. Resolves to { error } when the link carried or produced an error.
+  const consumeAuthUrl = async (url) => {
+    if (!url || handledUrlsRef.current.has(url)) return {};
+
+    const hashIndex = url.indexOf("#");
+    const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+    const normalizedUrl =
+      hashIndex === -1
+        ? url
+        : `${base}${base.includes("?") ? "&" : "?"}${url.slice(hashIndex + 1)}`;
+    const parsed = Linking.parse(normalizedUrl);
+    const params = parsed?.queryParams || {};
+    const accessToken = params.access_token;
+    const refreshToken = params.refresh_token;
+    const code = params.code;
+    const tokenHash = params.token_hash;
+    const flowType = params.type;
+    const linkError = params.error_description || params.error;
+    const isRecoveryIntent =
+      flowType === "recovery" ||
+      parsed?.path === "reset-password" ||
+      parsed?.hostname === "reset-password" ||
+      normalizedUrl.includes("reset-password");
+
+    // Not an auth link — nothing to do.
+    if (!(accessToken && refreshToken) && !code && !tokenHash && !linkError) {
+      return {};
+    }
+    handledUrlsRef.current.add(url);
+    setPasswordResetCompleted(false);
+
+    if (linkError) {
+      // e.g. "Email link is invalid or has expired"
+      return { error: new Error(String(linkError).replace(/\+/g, " ")) };
+    }
+
+    // Flag recovery before the session lands so the navigator never shows the
+    // main app for a recovery session.
+    if (isRecoveryIntent) await setRecoveryMode(true);
+
+    let result;
+    if (accessToken && refreshToken) {
+      result = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+    } else if (code) {
+      // PKCE links return an auth code that must be exchanged for a session.
+      result = await supabase.auth.exchangeCodeForSession(code);
+    } else {
+      result = await supabase.auth.verifyOtp({
+        type: flowType || (isRecoveryIntent ? "recovery" : "email"),
+        token_hash: tokenHash,
+      });
+    }
+
+    if (result?.error) {
+      if (isRecoveryIntent) await setRecoveryMode(false);
+      return { error: result.error };
+    }
+    return {};
+  };
+
+  useEffect(() => {
+    const handleDeepLink = (url) => {
+      consumeAuthUrl(url)
+        .then(({ error }) => {
+          if (error) Alert.alert("Link Problem", error.message);
+        })
+        .catch((err) => {
+          Alert.alert("Link Problem", err?.message || "Could not open this link.");
+        });
     };
 
-    const handleDeepLink = async (url) => {
-      if (!url) return;
-      if (url === lastHandledUrl) return;
-      lastHandledUrl = url;
-      setPasswordResetCompleted(false);
+    bootstrapRef.current = Promise.all([
+      AsyncStorage.getItem(RECOVERY_FLAG_KEY).then((flag) => {
+        if (flag === "1") setIsRecoverySession(true);
+      }),
+      AsyncStorage.getItem("hasSeenWelcome").then((flag) => {
+        if (flag === "1") setHasSeenWelcome(true);
+      }),
+    ]).catch(() => {});
 
-      const normalizedUrl = url.includes("#") ? url.replace("#", "?") : url;
-      const parsed = Linking.parse(normalizedUrl);
-      const accessToken = parsed?.queryParams?.access_token;
-      const refreshToken = parsed?.queryParams?.refresh_token;
-      const code = parsed?.queryParams?.code;
-      const tokenHash = parsed?.queryParams?.token_hash;
-      const flowType = parsed?.queryParams?.type;
-      const path = parsed?.path;
-      const hostname = parsed?.hostname;
-      const isRecoveryIntent =
-        flowType === "recovery" ||
-        path === "reset-password" ||
-        hostname === "reset-password" ||
-        normalizedUrl.includes("reset-password");
-      const hasRecoveryCredentials =
-        Boolean(accessToken && refreshToken) ||
-        Boolean(code) ||
-        Boolean(tokenHash);
+    // Initial (persisted) session. INITIAL_SESSION is skipped below so the
+    // startup profile fetch only happens once.
+    supabase.auth
+      .getSession()
+      .then(({ data }) => handleSession(data?.session ?? null))
+      .catch(() => handleSession(null));
 
-      // Some providers strip query fragments. Keep reset screen available
-      // whenever the deep link path targets reset flow.
-      if (
-        isRecoveryIntent ||
-        (flowType === "recovery" && hasRecoveryCredentials)
-      ) {
-        await setRecoveryMode(true);
-      }
-
-      if (accessToken && refreshToken) {
-        const { error } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (!error) {
-          if (isRecoveryIntent) {
-            await setRecoveryMode(true);
-          }
-          await syncSessionSnapshot();
-          return;
-        }
-        return;
-      }
-
-      if (code) {
-        // PKCE links return an auth code that must be exchanged for a session.
-        const { error } = await supabase.auth.exchangeCodeForSession(code);
-        if (!error) {
-          if (isRecoveryIntent) {
-            await setRecoveryMode(true);
-          }
-          await syncSessionSnapshot();
-          return;
-        }
-      }
-
-      if (tokenHash) {
-        // Some templates send token_hash links for recovery.
-        const { error } = await supabase.auth.verifyOtp({
-          type: "recovery",
-          token_hash: tokenHash,
-        });
-        if (!error) {
-          if (isRecoveryIntent) {
-            await setRecoveryMode(true);
-          }
-          await syncSessionSnapshot();
-          return;
-        }
-      }
-    };
-
-    // Get initial session
-    AsyncStorage.getItem(RECOVERY_FLAG_KEY).then((flag) => {
-      if (flag === "1") {
-        setIsRecoverySession(true);
-      }
-    });
-
-    AsyncStorage.getItem("hasSeenWelcome").then((flag) => {
-      if (flag === "1") {
-        setHasSeenWelcome(true);
-      }
-    });
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      handleSession(session);
-    });
-
-    Linking.getInitialURL().then((initialUrl) => {
-      handleDeepLink(initialUrl);
-    });
-
-    const appStateSub = AppState.addEventListener("change", (state) => {
-      if (state === "active") {
-        Linking.getInitialURL().then((incomingUrl) => {
-          handleDeepLink(incomingUrl);
-        });
-      }
-    });
+    Linking.getInitialURL()
+      .then(handleDeepLink)
+      .catch(() => {});
 
     // Listen for auth changes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === "PASSWORD_RECOVERY") {
-        await setRecoveryMode(true);
-      }
-      if (event === "SIGNED_OUT") {
-        await setRecoveryMode(false);
-      }
-      handleSession(session);
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION") return;
+      // supabase-js awaits this callback while holding its auth lock; defer the
+      // work so /auth/me (and a possible 401 -> refreshSession) can't deadlock.
+      setTimeout(async () => {
+        if (event === "PASSWORD_RECOVERY") await setRecoveryMode(true);
+        if (event === "SIGNED_OUT") await setRecoveryMode(false);
+        handleSession(session, event);
+      }, 0);
     });
 
     const linkingSub = Linking.addEventListener("url", ({ url }) => {
@@ -170,38 +168,67 @@ export const AuthProvider = ({ children }) => {
     return () => {
       subscription.unsubscribe();
       linkingSub.remove();
-      appStateSub.remove();
     };
   }, []);
 
-  const handleSession = (session) => {
-    setSession(session);
-    
-    const userObj = session?.user || null;
-    if (userObj) {
-      const existingRole = userObj.user_metadata?.role;
-      if (!existingRole || existingRole === "") {
-        setNeedsRoleSelection(true);
-      } else {
-        setNeedsRoleSelection(false);
+  // A role has been chosen if signup stored one, or the Google role screen was completed.
+  const hasChosenRole = (userObj) =>
+    Boolean(userObj?.user_metadata?.role || userObj?.user_metadata?.role_selected);
+
+  const loadProfileRole = async () => {
+    const requestId = ++profileRequestId.current;
+    try {
+      // Short timeout so a slow/offline backend doesn't stall sign-in.
+      const { data } = await axiosClient.get("/auth/me", { timeout: 8000 });
+      if (requestId === profileRequestId.current) {
+        setRole(data?.user?.role || "user");
       }
-    } else {
-      setNeedsRoleSelection(false);
+    } catch (_err) {
+      // Backend unreachable: fall back to least privilege.
+      if (requestId === profileRequestId.current) setRole("user");
     }
-    
-    setUser(userObj);
+  };
+
+  const handleSession = async (session, event) => {
+    const seq = ++sessionSeq.current;
+    setSession(session);
+
+    const userObj = session?.user || null;
+    setNeedsRoleSelection(Boolean(userObj) && !hasChosenRole(userObj));
+
     if (session?.access_token) {
       axiosClient.defaults.headers.common["Authorization"] =
         `Bearer ${session.access_token}`;
+      // A token refresh doesn't change who the user is — only the header.
+      if (event !== "TOKEN_REFRESHED") await loadProfileRole();
     } else {
       delete axiosClient.defaults.headers.common["Authorization"];
+      profileRequestId.current += 1;
+      setRole("user");
     }
+
+    await bootstrapRef.current;
+    if (seq !== sessionSeq.current) return; // superseded by a newer session
+
+    setUser(userObj);
     setLoading(false);
+  };
+
+  // Global sign-out needs the network; fall back to clearing the local
+  // session so logging out always works, even offline.
+  const signOutSafely = async () => {
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (!error) return;
+    } catch (_err) {
+      // fall through to local sign-out
+    }
+    await supabase.auth.signOut({ scope: "local" });
   };
 
   const login = async (email, password) => {
     const { data, error } = await supabase.auth.signInWithPassword({
-      email,
+      email: String(email || "").trim().toLowerCase(),
       password,
     });
     if (error) throw error;
@@ -241,7 +268,7 @@ export const AuthProvider = ({ children }) => {
       email: normalizedEmail,
       password,
       options: {
-        data: { name, role }, // passed to user_metadata for the SQL trigger
+        data: { name: String(name || "").trim(), role }, // passed to user_metadata for the SQL trigger
         emailRedirectTo: redirectUrl,
       },
     });
@@ -260,11 +287,21 @@ export const AuthProvider = ({ children }) => {
     return data;
   };
 
+  const resendConfirmation = async (email) => {
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: String(email || "").trim().toLowerCase(),
+      options: { emailRedirectTo: createAppRedirectUrl("/auth/callback") },
+    });
+    if (error) throw error;
+  };
+
   const sendPasswordResetEmail = async (email) => {
     const redirectUrl = createAppRedirectUrl("/reset-password");
-    const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: redirectUrl,
-    });
+    const { data, error } = await supabase.auth.resetPasswordForEmail(
+      String(email || "").trim().toLowerCase(),
+      { redirectTo: redirectUrl },
+    );
     if (error) throw error;
     return data;
   };
@@ -276,24 +313,27 @@ export const AuthProvider = ({ children }) => {
 
     if (error) throw error;
 
-    // Do not block UI on signOut network timing; screen handles navigation.
-    supabase.auth.signOut().catch(() => {});
-    await AsyncStorage.removeItem(RECOVERY_FLAG_KEY);
-    setIsRecoverySession(false);
+    // Set before signing out so the navigator keeps the reset screen (and its
+    // success message) mounted instead of jumping to Main/Login mid-way.
     setPasswordResetCompleted(true);
+    await signOutSafely();
+    await setRecoveryMode(false);
     return data;
   };
 
   const cancelRecoverySession = async () => {
-    await AsyncStorage.removeItem(RECOVERY_FLAG_KEY);
-    setIsRecoverySession(false);
+    await setRecoveryMode(false);
     setPasswordResetCompleted(false);
-    await supabase.auth.signOut();
+    await signOutSafely();
   };
 
   const completeWelcome = async () => {
-    await AsyncStorage.setItem("hasSeenWelcome", "1");
     setHasSeenWelcome(true);
+    try {
+      await AsyncStorage.setItem("hasSeenWelcome", "1");
+    } catch (_err) {
+      // Only means the welcome screen shows again next launch.
+    }
   };
 
   const googleLogin = async () => {
@@ -318,78 +358,67 @@ export const AuthProvider = ({ children }) => {
         redirectUrl,
       );
 
-      // 4. Parse the returning Session from the redirect URL
+      // 4. Turn the redirect (#access_token=... or ?code=...) into a session.
+      //    onAuthStateChange then updates user / role / needsRoleSelection.
       if (result.type === "success" && result.url) {
-        const urlObj = new URL(result.url.replace("#", "?"));
-        const access_token = urlObj.searchParams.get("access_token");
-        const refresh_token = urlObj.searchParams.get("refresh_token");
-
-        if (access_token && refresh_token) {
-          await supabase.auth.setSession({ access_token, refresh_token });
-
-          // Ensure axiosClient has the auth header immediately.
-          axiosClient.defaults.headers.common["Authorization"] =
-            `Bearer ${access_token}`;
-
-          // 5. Check if this Google user already has a role assigned.
-          //    If not, flag that they need to pick one before entering the app.
-          const {
-            data: { user: freshUser },
-          } = await supabase.auth.getUser();
-
-          const existingRole = freshUser?.user_metadata?.role;
-          if (!existingRole || existingRole === "") {
-            // New Google user — show role selection screen
-            setNeedsRoleSelection(true);
-          } else {
-            // Existing Google user who already has a role
-            setNeedsRoleSelection(false);
-          }
-        }
+        const { error: linkError } = await consumeAuthUrl(result.url);
+        if (linkError) throw linkError;
       }
+      // "cancel" / "dismiss": the user closed the browser — not an error.
     }
     return data;
   };
 
   // Called from RoleSelectionScreen after the user picks a role
-  const confirmGoogleRole = async (role) => {
-    const validRoles = ["user", "vet", "ngo", "admin"];
-    const safeRole = validRoles.includes(role) ? role : "user";
+  const confirmGoogleRole = async (selectedRole) => {
+    // Admin can never be self-assigned; the backend rejects it too.
+    const validRoles = ["user", "vet", "ngo"];
+    const safeRole = validRoles.includes(selectedRole) ? selectedRole : "user";
 
-    // 1. Persist role to Supabase user_metadata
-    await supabase.auth.updateUser({
-      data: { role: safeRole },
-    });
-
-    // 2. Sync role to public.users table
+    // 1. Save the role in public.users — the only place the backend reads it from.
+    //    Errors propagate so RoleSelectionScreen can show them. A 403 means a
+    //    role was already saved on an earlier attempt (e.g. step 2 failed last
+    //    time) — finish the flow instead of trapping the user on this screen.
     try {
       await axiosClient.post("/auth/sync-role", { role: safeRole });
-    } catch (_syncErr) {
-      // Non-critical: backend middleware will auto-sync on next request.
+    } catch (err) {
+      if (err?.status !== 403) throw err;
     }
 
-    // 3. Refresh session so the user object in state has the updated metadata
+    // 2. Remember that the choice was made so we don't ask again.
+    const { error } = await supabase.auth.updateUser({
+      data: { role_selected: true },
+    });
+    if (error) throw error;
+
+    // 3. Refresh session + profile role
     const {
       data: { session: refreshedSession },
     } = await supabase.auth.getSession();
-    handleSession(refreshedSession);
+    await handleSession(refreshedSession);
 
     // 4. Clear the flag so the navigator proceeds to the main app
     setNeedsRoleSelection(false);
   };
 
   const logout = async () => {
-    await AsyncStorage.removeItem(RECOVERY_FLAG_KEY);
-    setIsRecoverySession(false);
+    await setRecoveryMode(false);
     setPasswordResetCompleted(false);
     setNeedsRoleSelection(false);
-    await supabase.auth.signOut();
+    // Don't leave this account's appointment reminders on a shared device.
+    try {
+      await clearAppointmentReminders();
+    } catch (_err) {
+      // Reminders are best-effort; never block logout.
+    }
+    await signOutSafely();
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        role,
         session,
         loading,
         isRecoverySession,
@@ -398,6 +427,7 @@ export const AuthProvider = ({ children }) => {
         needsRoleSelection,
         login,
         register,
+        resendConfirmation,
         googleLogin,
         confirmGoogleRole,
         sendPasswordResetEmail,
