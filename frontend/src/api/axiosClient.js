@@ -19,13 +19,14 @@ export const axiosClient = axios.create({
 });
 
 axiosClient.interceptors.request.use((config) => {
-  // For FormData, avoid forcing content-type so RN sets correct multipart boundary.
+  // For FormData, React Native needs Content-Type "multipart/form-data" (it adds
+  // the boundary itself). Without it axios falls back to x-www-form-urlencoded and
+  // Android rejects the upload ("multipart != application/x-www-form-urlencoded").
   if (config?.data instanceof FormData) {
     if (config.headers && typeof config.headers.setContentType === "function") {
-      config.headers.setContentType(undefined);
+      config.headers.setContentType("multipart/form-data");
     } else if (config?.headers) {
-      delete config.headers["Content-Type"];
-      delete config.headers["content-type"];
+      config.headers["Content-Type"] = "multipart/form-data";
     }
   }
   return config;
