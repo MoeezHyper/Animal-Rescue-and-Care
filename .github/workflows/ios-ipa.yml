@@ -1,0 +1,117 @@
+# Builds an iOS .ipa of the Expo app on a free GitHub-hosted Mac, for the
+# ASoftware iOS 16 emulator on Windows (https://github.com/alpersamur3/asoft-ios).
+#
+# - No Apple account: Xcode builds unsigned, then the app is ad-hoc signed
+#   ("codesign -s -"), which the emulator accepts. It will NOT install on a real iPhone.
+# - The JS bundle is embedded (Release), so no Metro server is needed.
+# - The emulator reaches the PC at 10.0.2.2 (QEMU user network, same as the
+#   Android emulator), so the backend on the PC's port 5000 works unchanged.
+#
+# Run it: GitHub -> Actions -> "iOS .ipa (emulator)" -> Run workflow.
+# Then download the "app-ipa" artifact and drop the .ipa into ASoftware.
+#
+# Repo secrets needed (Settings -> Secrets and variables -> Actions):
+#   EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY
+# These end up inside the app bundle. In a public repo anyone signed in can
+# download the artifact, so only ever use the public anon key here.
+
+name: iOS .ipa (emulator)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Backend URL as seen from the emulator
+        default: http://10.0.2.2:5000/api
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      EXPO_NO_TELEMETRY: 1
+      CI: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Check secrets
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Add the EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY repo secrets first."
+            exit 1
+          fi
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Generate the native iOS project
+        run: |
+          # The local .env is not in git; the EXPO_PUBLIC_* values come from the job env.
+          npx expo prebuild --platform ios --clean --no-install
+          cd ios && pod install
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Build (Release, device, unsigned)
+        run: |
+          set -euo pipefail
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Workspace: $WORKSPACE  Scheme: $SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee xcodebuild.log | grep -E "error:|warning: .*deprecated|\*\* BUILD" || true
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Package .ipa (ad-hoc signed)
+        run: |
+          set -euo pipefail
+          APP=$(ls -d build/Build/Products/Release-iphoneos/*.app | head -1)
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          APP="Payload/$(basename "$APP")"
+          # Sign nested code first, then the app itself.
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign -f -s - {} \;
+          fi
+          if [ -d "$APP/PlugIns" ]; then
+            find "$APP/PlugIns" -maxdepth 1 -name '*.appex' -exec codesign -f -s - {} \;
+          fi
+          codesign -f -s - "$APP"
+          codesign -dvv "$APP" 2>&1 | head -5
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist"
+          lipo -info "$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          zip -qry AnimalRescue.ipa Payload
+          ls -lh AnimalRescue.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-ipa
+          path: frontend/AnimalRescue.ipa
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: frontend/xcodebuild.log
+          retention-days: 7
