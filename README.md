@@ -1,175 +1,210 @@
-# Animal Rescue and Care
+# Integrated Animal Welfare and Rescue System
 
-Mobile-first rescue and pet-care platform built with React Native (Expo), Node.js/Express, Supabase, and a Python Flask AI service.
+A mobile platform for pet owners, vets, NGOs and admins. It covers everyday pet care, AI health checks, rescuing street animals, adoption and fundraising. It was built as a Final Year Project.
 
-## Project Structure
+- **App:** React Native (Expo SDK 55)
+- **API:** Node.js / Express 5
+- **Database, auth and storage:** Supabase
+- **AI service:** Python / Flask
 
 ```text
-Animal Rescue and Care/
-├── frontend/       # Expo React Native app
-├── backend/        # Express API + Supabase integration
-└── ai-services/    # Flask AI inference service
+Animal-Rescue-and-Care/
+├── frontend/       # Expo React Native app (Android; iOS experimental)
+├── backend/        # Express API: Supabase DB, auth checks, file storage
+├── ai-services/    # Flask AI service: emotion, eye disease, breed, OCR
+├── scripts/        # One-command setup and start
+├── demo-assets/    # Sample photos and vet reports for trying the app
+└── docs/           # Technical documentation
 ```
 
-## Features
+## Modules
 
-- Authentication (email, Google OAuth, password reset)
-- Pet management and health dashboard
-- Audio-based pet emotion detection
-- Eye disease detection (image)
-- Breed detection (image)
-- OCR medical records upload/extraction
-- Nutrition tracking
-- Vaccination management
-- Vet appointments
-- Street animal reporting
-- Pet adoption workflow
-- Donations and role-based dashboards
+| # | Module | What it does |
+|---|--------|--------------|
+| 1 | Authentication | Email and password, Google sign-in, password reset, and roles (user, vet, NGO, admin) |
+| 2 | Pet emotion detection | Records a cat or dog sound and predicts the emotion |
+| 3 | Eye disease detection | Detects eye conditions from a photo |
+| 4 | Breed detection | Identifies a cat's or dog's breed from a photo |
+| 5 | Pet health dashboard | Pet profiles, health status and AI results history |
+| 6 | Nutrition tracking | Daily meal logs and weekly summaries |
+| 7 | Medical records (OCR) | Upload a photo or PDF of a vet report; the text is extracted and saved |
+| 8 | Street animal reporting | Report an animal with a photo and GPS location; NGOs accept, track and resolve it |
+| 9 | Vet appointments | Vet profiles and availability, booking, confirmation, and reminders |
+| 10 | Vaccination management | Vaccination schedules, records with certificates, and due-date reminders |
+| 11 | Adoption | Animals listed for adoption, applications, and approval workflow |
+| 12 | Donations and fundraising | General donations and NGO campaigns with progress, through a **test-mode** payment gateway |
 
-## AI Status
+Each role sees its own dashboard: pet owner, vet, NGO, or admin.
 
-### Live
+## AI models
 
-- Emotion endpoint in ai-services uses a trained model file:
-  - ai-services/models/cat_emotion_model.pkl
-  - Runtime pipeline: audio -> librosa resample/mono -> fixed 3 seconds -> YAMNet embeddings -> RandomForest predict_proba
-  - Classes: Angry, Defense, Distressed, Fighting, Happy
+All models are in `ai-services/models/` and run locally on the CPU.
 
-### Mock (for now)
+| Feature | Model |
+|---------|-------|
+| Emotion (cat and dog) | YAMNet audio embeddings (TensorFlow Hub) and a scikit-learn classifier (`*_emotion_model.pkl`). A Keras species check comes first (`audio_classifier.keras`). |
+| Eye disease (cat and dog) | YOLOv8 (`cat_eyes_disease.pt`, `dog_eyes_disease.pt`) |
+| Breed | YOLOv8 cat/dog detection and breed classification (`cat_dog_detection.pt`, `pet_breed.pt`) |
+| OCR | RapidOCR (ONNX Runtime), plus PyMuPDF for PDFs |
 
-- Eye disease, breed, and OCR endpoints currently return mock responses in ai-services/app.py.
+If a model can't load or a check fails, the service returns an error. It never returns made-up results.
 
 ## Prerequisites
 
-- Node.js 18+
-- npm 9+
-- Python 3.10 (recommended)
-- Supabase project
-- Cloudinary account
-- Expo Go / Android emulator / iOS simulator
+- **Node.js 20.19+** and npm
+- **Python 3.10–3.12**. 3.11 is recommended; TensorFlow 2.16 doesn't support 3.13.
+- A **Supabase** project
+- **Android Studio** with an emulator (the project is developed on a Pixel 7a AVD) and **JDK 17**, or an Android phone
 
-## Environment Setup
+## Setup
 
-### 1) Backend env
+### 1. Install everything
 
 ```bash
-cd backend
-cp .env.example .env
-```
-
-Fill values in backend/.env:
-
-- JWT and app settings
-- Supabase URL/keys
-- Cloudinary credentials
-- Email credentials
-- FLASK_AI_URL (default: http://localhost:5001)
-
-### 2) Frontend env
-
-```bash
-cd frontend
-cp .env.example .env
-```
-
-Important:
-
-- For real device testing, set EXPO_PUBLIC_API_URL to your machine LAN IP, for example http://192.168.1.10:5000/api
-- For Android emulator, frontend/src/api/axiosClient.js already falls back to http://10.0.2.2:5000/api
-
-## Run Locally
-
-Open 3 terminals from project root.
-
-### Terminal A: Backend
-
-```bash
-cd backend
 npm install
-npm run dev
 ```
 
-Backend health check: http://localhost:5000/health
+The root install runs `scripts/setup.js`. It installs `backend/` and `frontend/`, then creates `ai-services/venv` and installs the Python requirements.
 
-### Terminal B: AI Service
+- To skip the large AI install, use `SKIP_AI=1 npm install`. Install it later with `npm run setup:ai`.
+- To re-run one part only, use `npm run setup:backend`, `setup:frontend` or `setup:ai`.
+
+### 2. Supabase
+
+1. **Database:**
+   - For a **new** project, run `backend/db/schema.sql` in the SQL Editor.
+   - To upgrade an **existing** one, run the files in `backend/db/migrations/` in order.
+
+   Details are in [backend/db/README.md](backend/db/README.md).
+2. **Storage:** create a **public** bucket named `animal-rescue`, or whatever you set as `SUPABASE_BUCKET`.
+3. **Authentication → URL Configuration:** add `animalrescue://**` to the Redirect URLs. Sign-up confirmation, password reset and Google sign-in all need it.
+4. **Google sign-in (optional):** enable the Google provider under Authentication → Providers.
+5. **Admin:** sign-up never grants admin. Promote a user in SQL:
+   ```sql
+   UPDATE public.users SET role = 'admin' WHERE email = 'you@example.com';
+   ```
+
+Row Level Security is on for every table, with no policies. Only the backend, using the service-role key, can read or write data.
+
+### 3. Environment files
 
 ```bash
-cd ai-services
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python app.py
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 ```
 
-AI service health check: http://localhost:5001/health
+**`backend/.env`**
 
-### Terminal C: Frontend
+| Variable | Value |
+|----------|-------|
+| `PORT` | `5000` |
+| `SUPABASE_URL` | Your project URL |
+| `SUPABASE_SERVICE_KEY` | The **service_role** key. Server only; never put it in the app. |
+| `SUPABASE_BUCKET` | `animal-rescue` |
+| `FLASK_AI_URL` | `http://localhost:5001` |
+| `CORS_ORIGINS` | Optional, comma-separated |
+
+**`frontend/.env`**
+
+| Variable | Value |
+|----------|-------|
+| `EXPO_PUBLIC_SUPABASE_URL` | Your project URL |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | The **anon** (public) key |
+| `EXPO_PUBLIC_API_URL` | One of the addresses below |
+
+Values for `EXPO_PUBLIC_API_URL`:
+- **Android emulator:** `http://10.0.2.2:5000/api`
+- **Physical phone:** `http://<your-PC-LAN-IP>:5000/api`. The phone must be on the same Wi-Fi, and port 5000 must be allowed through the firewall.
+
+Restart Expo after changing `EXPO_PUBLIC_*` values. They are built into the app bundle.
+
+## Run
 
 ```bash
-cd frontend
-npm install
-npx expo run:android  # npm start
+npm start
 ```
 
-Then press:
+This one command:
+- Starts the **backend** (port 5000) and the **AI service** (port 5001), with tagged log lines.
+- **Boots the Android emulator** if none is running, and sets its location to Islamabad.
+- Starts **Expo** and opens the app on the emulator.
 
-- a for Android
-- i for iOS
-- or scan QR in Expo Go
+Options:
+- Use `NO_EMULATOR=1 npm start` to skip the emulator, or `AVD=<name> npm start` to pick one.
+- Press **Ctrl+C** to stop the services. The emulator stays open.
 
-## Audio Emotion Request Flow
+Run a single part with `npm run backend`, `npm run ai` or `npm run frontend`.
 
-Frontend sends multipart field audio to backend endpoint /api/ai/emotion.
+Health checks: <http://localhost:5000/health> and <http://localhost:5001/health>
 
-Backend uses multer memory upload, forwards as multipart field file to Flask /predict/emotion, stores results in ai_predictions, and returns prediction payload to frontend.
+> The first launch of a debug build on the emulator can take a minute or two while the JavaScript bundle loads.
 
-Accepted audio MIME types include:
+## Trying the features
 
-- audio/mpeg
-- audio/wav
-- audio/ogg
-- audio/mp4
-- audio/webm
-- audio/m4a
-- audio/x-m4a
-- audio/aac
+- **Demo files** in `demo-assets/`:
+  - `stray-dog.jpg` for street reports.
+  - `vet-report-bruno.png`, `vet-report-phone-photo.jpg` and `vet-report-scanned.pdf` for OCR.
 
-## Core API Groups
+  Push them to the emulator's gallery with `adb push <file> /sdcard/Pictures/`.
+- **Test payments.** No real money is ever charged.
 
-- /api/auth
-- /api/pets
-- /api/reports
-- /api/appointments
-- /api/vaccinations
-- /api/adoptions
-- /api/donations
-- /api/nutrition
-- /api/ocr
-- /api/ai
+  | Method | Number | Result |
+  |--------|--------|--------|
+  | Card | `4242 4242 4242 4242` | Success |
+  | Card | `4000 0000 0000 0002` | Declined |
+  | Card | Any other valid card number | Success |
+  | JazzCash / Easypaisa | `03XXXXXXXXX` | Success |
+  | JazzCash / Easypaisa | Any number ending in `0000` | Fails |
 
-AI endpoints:
+  The app stores only the last 4 digits.
+- **Roles.** Pick User, Vet or NGO at sign-up, or make an account admin with the SQL above. Each role opens its own dashboard.
 
-- POST /api/ai/emotion (multipart: audio)
-- POST /api/ai/eye-disease (multipart: image)
-- POST /api/ai/breed (multipart: image)
-- GET /api/ai/predictions
+## iOS (experimental)
 
-## Database
+The app is developed and tested on **Android**. Building for iOS needs Xcode on macOS. For Windows, there is a free, unofficial route:
 
-- SQL schema: backend/db/schema.sql
-- Main provider: Supabase PostgreSQL
+1. The GitHub Actions workflow [`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml) builds an ad-hoc signed `.ipa` on a GitHub-hosted Mac.
+   - It needs the `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` repository secrets.
+   - Start it from **Actions → iOS .ipa (emulator) → Run workflow**.
+2. The `.ipa` runs in the [ASoftware iOS 16](https://github.com/alpersamur3/asoft-ios) emulator on Windows. That emulator is a research preview, not an Apple product. It reaches the PC's backend at `10.0.2.2`, the same as the Android emulator.
 
-## Tech Stack
+The ad-hoc build won't install on a real iPhone. Doing that needs Apple signing.
 
-- Frontend: Expo, React Native, React Navigation, Axios, NativeWind
-- Backend: Express 5, Supabase JS, JWT, Multer, Nodemailer
-- AI: Flask, TensorFlow, TensorFlow Hub, librosa, scikit-learn, joblib
+## API
 
-## Notes
+Sign-up, login and password reset happen in the app directly with Supabase Auth. All API routes are under `/api` and need the Supabase access token (`Authorization: Bearer <token>`). The only exception is `GET /api/auth/email-available`.
 
-- Keep backend and ai-services running together for AI features.
-- If frontend gets auth errors on AI routes, verify user login token is present.
-- If mobile device cannot reach API, use LAN IP instead of localhost in frontend/.env.
+| Route | Purpose |
+|-------|---------|
+| `/api/auth` | Current profile and role (`/me`), role sync, email availability |
+| `/api/pets` | Pets and health data |
+| `/api/ai` | `POST /emotion` (audio), `POST /eye-disease`, `POST /breed` (image), `GET /predictions` |
+| `/api/ocr` | Medical record upload and extraction |
+| `/api/nutrition` | Meal logs and summaries |
+| `/api/reports` | Street animal reports and their timeline |
+| `/api/vets`, `/api/appointments` | Vet profiles, availability, bookings |
+| `/api/vaccinations` | Vaccination schedules and records |
+| `/api/adoptions` | Adoption listings and applications |
+| `/api/donations` | Donations and campaigns |
+| `/api/admin` | Admin dashboard and management |
+
+The backend forwards files to the Flask service. Flask's routes are `/predict/emotion[/cat|/dog]`, `/predict/eye-disease/{cat|dog}`, `/predict/breed[/cat|/dog]` and `/ocr/extract`.
+
+## Tech stack
+
+- **App:** Expo SDK 55, React Native 0.83, React Navigation, Reanimated 4, react-native-svg, Axios, expo-notifications, expo-location, expo-image-picker, expo-audio, Supabase JS
+- **Backend:** Express 5, Supabase JS (service role), Multer, Helmet, in-memory rate limiting
+- **AI:** Flask, TensorFlow 2.16 and TensorFlow Hub (YAMNet), scikit-learn, Ultralytics YOLOv8, librosa, RapidOCR (ONNX Runtime), PyMuPDF
+- **Data:** Supabase PostgreSQL, Auth and Storage
+
+## Troubleshooting
+
+| Problem | Fix |
+|---------|-----|
+| "Network error" in the app | Check the backend is running. On a phone, check that `EXPO_PUBLIC_API_URL` uses the PC's LAN IP. |
+| Every request fails and the Supabase host doesn't resolve | Free Supabase projects pause after about a week of inactivity. Restore the project from the dashboard. |
+| AI features return "model unavailable" | Check the AI service is running at <http://localhost:5001/health>. Re-run `npm run setup:ai`. |
+| Emulator shows the wrong location | `npm start` sets it to Islamabad. Otherwise set it in the emulator's Extended controls → Location. |
 
 ## License
 
