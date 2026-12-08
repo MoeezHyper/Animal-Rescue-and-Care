@@ -1,31 +1,45 @@
-import React, { useEffect, useState } from "react";
-import { Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Text, StyleSheet, Alert, View, KeyboardAvoidingView } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { vetApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Button } from "../../components/Button";
-import { Input } from "../../components/Input";
+import { Screen, ScreenHeader, Card, Button, Input, Avatar, SectionTitle, EmptyState, FullScreenLoader, FadeInView, useToast } from "../../ui";
+import { formatFee } from "../../utils/appointmentFormat";
+import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 
 const EMPTY = { specialization: "", clinic_name: "", clinic_address: "", phone: "", bio: "", experience_years: "", consultation_fee: "" };
 
 export default function VetProfileEditScreen({ navigation }) {
-  const { theme } = useTheme();
+  const { theme, type, space } = useTheme();
+  const toast = useToast();
   const { user } = useAuth();
   const [form, setForm] = useState(EMPTY);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
+  // Saving sends every field, so never offer "Save" over a profile that failed to load.
+  const [loadError, setLoadError] = useState(null);
+  const mounted = useMountedRef();
+  const inFlight = useRef(false);
 
-  useEffect(() => {
-    vetApi.getMyProfile()
-      .then((res) => {
-        const p = res.data.profile || {};
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await vetApi.getMyProfile();
+      const p = res.data.profile || {};
+      if (mounted.current) {
         setForm(Object.fromEntries(Object.keys(EMPTY).map((k) => [k, p[k] === null || p[k] === undefined ? "" : String(p[k])])));
-      })
-      .catch((e) => Alert.alert("Error", e.message))
-      .finally(() => setLoading(false));
-  }, []);
+      }
+    } catch (e) {
+      if (mounted.current) setLoadError(errorMessage(e, "Could not load your profile."));
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, [mounted]);
+
+  useEffect(() => { load(); }, [load]);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -40,7 +54,9 @@ export default function VetProfileEditScreen({ navigation }) {
   };
 
   const save = async () => {
+    if (inFlight.current || loadError) return;
     if (!validate()) return;
+    inFlight.current = true;
     setSaving(true);
     try {
       await vetApi.updateMyProfile({
@@ -48,46 +64,114 @@ export default function VetProfileEditScreen({ navigation }) {
         experience_years: form.experience_years.trim() === "" ? null : Number(form.experience_years),
         consultation_fee: form.consultation_fee.trim() === "" ? null : Number(form.consultation_fee),
       });
-      Alert.alert("✅ Saved", "Your public profile has been updated.", [{ text: "OK", onPress: () => navigation.goBack() }]);
+      if (mounted.current) {
+        toast.success("Your public profile has been updated.");
+        navigation.goBack();
+      }
     } catch (e) {
-      Alert.alert("Error", e.message);
+      Alert.alert("Could not save", errorMessage(e));
     } finally {
-      setSaving(false);
+      inFlight.current = false;
+      if (mounted.current) setSaving(false);
     }
   };
 
-  if (loading) return <View style={[styles.center, { backgroundColor: theme.background }]}><ActivityIndicator color={theme.primary} /></View>;
+  if (loading) return <FullScreenLoader message="Fetching your profile…" />;
+
+  if (loadError) {
+    return (
+      <Screen pattern>
+        <ScreenHeader title="My Vet Profile" compact />
+        <EmptyState
+          mascot="oops"
+          title="Oops! Ruff moment."
+          message={loadError}
+          action={{ label: "Try again", icon: "refresh", onPress: load }}
+        />
+        <Button title="Back" icon="arrow-back" variant="secondary" onPress={() => navigation.goBack()} style={styles.selfCenter} />
+      </Screen>
+    );
+  }
+
+  const displayName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.name;
+  const previewFee = /^\d+(\.\d{1,2})?$/.test(form.consultation_fee.trim()) ? formatFee(form.consultation_fee.trim()) : null;
+  const previewExp = /^\d{1,2}$/.test(form.experience_years.trim()) ? `${form.experience_years.trim()} yrs exp.` : null;
+
+  const footer = <Button title="Save Profile" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />;
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
-      <Text style={[styles.title, { color: theme.text }]}>👤 My Vet Profile</Text>
-      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>Pet owners see this when choosing a vet.</Text>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen keyboard={false} footer={footer}>
+        <ScreenHeader title="My Vet Profile" emoji="🩺" tone="sky" subtitle="Pet owners see this when choosing a vet." />
 
-      <Card>
-        <Input label="Specialization" placeholder="e.g. Small animals, Feline medicine" value={form.specialization} onChangeText={set("specialization")} autoCapitalize="words" />
-        <Input label="Years of experience" placeholder="e.g. 5" value={form.experience_years} onChangeText={set("experience_years")} keyboardType="number-pad" error={errors.experience_years} />
-        <Input label="Consultation fee (Rs)" placeholder="e.g. 1500" value={form.consultation_fee} onChangeText={set("consultation_fee")} keyboardType="decimal-pad" error={errors.consultation_fee} />
-        <Input label="About you" placeholder="Short bio, qualifications…" value={form.bio} onChangeText={set("bio")} multiline numberOfLines={4} autoCapitalize="sentences" error={errors.bio} />
-      </Card>
-      <Card>
-        <Input label="Clinic name" placeholder="e.g. Happy Paws Clinic" value={form.clinic_name} onChangeText={set("clinic_name")} autoCapitalize="words" />
-        <Input label="Clinic address" placeholder="Street, area, city" value={form.clinic_address} onChangeText={set("clinic_address")} multiline numberOfLines={2} autoCapitalize="words" />
-        <Input label="Phone" placeholder="+92 300 1234567" value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" error={errors.phone} />
-      </Card>
+        {/* Live preview of how the profile card reads to owners */}
+        <FadeInView>
+          <Card tint="sky" elevated={false}>
+            <Text style={[type.overline, { color: theme.pastel.sky.fg, marginBottom: space.sm }]}>Live preview</Text>
+            <View style={styles.previewRow}>
+              <Avatar name={displayName ? `Dr. ${displayName}` : undefined} emoji={displayName ? undefined : "🩺"} size={52} ring />
+              <View style={styles.flex}>
+                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {displayName || "You"}</Text>
+                <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1}>
+                  {form.specialization.trim() || "General veterinarian"}
+                </Text>
+                {!!form.clinic_name.trim() && (
+                  <View style={styles.previewMeta}>
+                    <Ionicons name="business-outline" size={13} color={theme.textSecondary} />
+                    <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{form.clinic_name.trim()}</Text>
+                  </View>
+                )}
+                {(!!previewExp || !!previewFee) && (
+                  <Text style={[type.caption, { color: theme.textSecondary, marginTop: 4 }]}>
+                    {[previewExp, previewFee].filter(Boolean).join("  ·  ")}
+                  </Text>
+                )}
+              </View>
+            </View>
+          </Card>
+        </FadeInView>
 
-      <Button title="Save Profile" size="lg" loading={saving} onPress={save} style={{ marginTop: 8 }} />
-      <Button title="👁️ Preview public profile" variant="ghost" style={{ marginTop: 10 }} onPress={() => navigation.navigate("VetProfile", { vetId: user?.id })} />
-    </ScrollView>
+        <SectionTitle title="About you" icon="ribbon-outline" />
+        <Card index={1}>
+          <Input label="Specialization" placeholder="e.g. Small animals, Feline medicine" leftIcon="medkit-outline" value={form.specialization} onChangeText={set("specialization")} autoCapitalize="words" />
+          <Input label="Years of experience" placeholder="e.g. 5" leftIcon="ribbon-outline" value={form.experience_years} onChangeText={set("experience_years")} keyboardType="number-pad" error={errors.experience_years} />
+          <Input label="Consultation fee (Rs)" placeholder="e.g. 1500" leftIcon="cash-outline" value={form.consultation_fee} onChangeText={set("consultation_fee")} keyboardType="decimal-pad" error={errors.consultation_fee} />
+          <Input
+            label="About you"
+            placeholder="Short bio, qualifications…"
+            value={form.bio}
+            onChangeText={set("bio")}
+            multiline
+            numberOfLines={4}
+            autoCapitalize="sentences"
+            error={errors.bio}
+            hint={`${form.bio.length}/3000`}
+          />
+        </Card>
+
+        <SectionTitle title="Clinic" icon="business-outline" />
+        <Card index={2}>
+          <Input label="Clinic name" placeholder="e.g. Happy Paws Clinic" leftIcon="business-outline" value={form.clinic_name} onChangeText={set("clinic_name")} autoCapitalize="words" />
+          <Input label="Clinic address" placeholder="Street, area, city" leftIcon="location-outline" value={form.clinic_address} onChangeText={set("clinic_address")} multiline numberOfLines={2} autoCapitalize="words" />
+          <Input label="Phone" placeholder="+92 300 1234567" leftIcon="call-outline" value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" error={errors.phone} />
+        </Card>
+
+        <Button
+          title="Preview public profile"
+          icon="eye-outline"
+          variant="ghost"
+          fullWidth
+          style={{ marginTop: space.md }}
+          onPress={() => navigation.navigate("VetProfile", { vetId: user?.id })}
+        />
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  title: { fontSize: 24, fontWeight: "800" },
-  subtitle: { fontSize: 14, marginTop: 4, marginBottom: 12 },
+  flex: { flex: 1 },
+  selfCenter: { alignSelf: "center" },
+  previewRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  previewMeta: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
 });

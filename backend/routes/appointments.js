@@ -4,8 +4,10 @@ const {
   createAppointment, getAppointments, getAppointment, updateAppointment, getHistory, getVets,
 } = require('../controllers/appointmentController');
 const { verifyToken } = require('../middleware/auth');
+const { uuidParam } = require('../utils/validation');
 
 router.use(verifyToken);
+router.param('id', uuidParam('Appointment not found'));
 // Fixed paths before '/:id'
 router.get('/vets', getVets);
 router.get('/history', getHistory);

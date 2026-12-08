@@ -8,6 +8,7 @@
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { appointmentApi } from "../api/index";
+import { supabase } from "../config/supabase";
 import { formatDateTime, formatTime } from "./appointmentFormat";
 
 let Notifications = null;
@@ -28,6 +29,10 @@ const OFFSETS = [
 let initialized = false;
 let channelReady = null;
 let queue = Promise.resolve();
+// Access token of the session that was active when reminders were last cleared
+// (logout). A sync whose fetch was still in flight at logout must not
+// re-schedule the old account's reminders afterwards.
+let retiredToken = null;
 
 const safe = async (fn, fallback = null) => {
   try {
@@ -99,7 +104,10 @@ const isActiveFuture = (a) =>
   a && (a.status === "pending" || a.status === "confirmed") && new Date(a.appointment_date).getTime() > Date.now();
 
 async function doSync(appointments, userId) {
-  if (!Notifications) return;
+  if (!Notifications || !userId) return;
+  // Skip if this user is no longer signed in (logout raced an in-flight fetch).
+  const session = await safe(async () => (await supabase.auth.getSession())?.data?.session);
+  if (!session || session.user?.id !== userId || session.access_token === retiredToken) return;
   const store = await readStore();
 
   // A different account signed in → drop everything the previous one scheduled.
@@ -109,7 +117,10 @@ async function doSync(appointments, userId) {
   }
   store.userId = userId || store.userId;
 
-  const wanted = new Map((appointments || []).filter(isActiveFuture).map((a) => [a.id, a]));
+  // Only the user's own bookings: admins get every appointment from scope=upcoming.
+  const wanted = new Map(
+    (appointments || []).filter((a) => isActiveFuture(a) && a.owner_id === userId).map((a) => [a.id, a])
+  );
 
   // Cancel reminders for appointments that are gone, cancelled or moved.
   for (const [apptId, entry] of Object.entries(store.map)) {
@@ -175,10 +186,13 @@ export async function refreshAppointmentReminders(userId) {
 /** Cancel everything (e.g. on logout). */
 export async function clearAppointmentReminders() {
   if (!Notifications) return;
-  queue = queue.then(async () => {
+  const session = await safe(async () => (await supabase.auth.getSession())?.data?.session);
+  if (session?.access_token) retiredToken = session.access_token;
+  // Wrapped in safe() so a failure can't leave the queue rejected (that would skip every later sync).
+  queue = queue.then(() => safe(async () => {
     const store = await readStore();
     await Promise.all(Object.values(store.map).map((e) => cancelIds(e.ids)));
     await writeStore({ userId: null, map: {} });
-  });
+  }));
   return queue;
 }

@@ -1,5 +1,6 @@
 const supabase = require("../config/supabase");
 const { SELF_ASSIGNABLE_ROLES } = require("../middleware/auth");
+const { handleError } = require("../utils/http");
 
 const normalizeEmail = (email) =>
   String(email || "")
@@ -7,13 +8,9 @@ const normalizeEmail = (email) =>
     .toLowerCase();
 
 // ─── Get Me ───────────────────────────────────────────────────────────────────
-const getMe = async (req, res) => {
-  try {
-    // req.user is loaded in the auth middleware from public.users natively
-    res.json({ success: true, user: req.user });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
+const getMe = (req, res) => {
+  // req.user is loaded from public.users by the auth middleware.
+  res.json({ success: true, user: req.user });
 };
 
 // ─── Check Email Availability ────────────────────────────────────────────────
@@ -51,6 +48,7 @@ const checkEmailAvailability = async (req, res) => {
     const available = !data || data.length === 0;
     return res.json({ success: true, available, checked: true });
   } catch (err) {
+    console.error("checkEmailAvailability:", err?.message || err);
     return res.status(500).json({ success: false, message: "Email check failed" });
   }
 };
@@ -88,13 +86,11 @@ const syncRole = async (req, res) => {
       .eq("id", userId)
       .eq("role", "user");
 
-    if (error) {
-      return res.status(500).json({ success: false, message: error.message });
-    }
+    if (error) throw error;
 
     return res.json({ success: true, role });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    return handleError(res, err, "syncRole");
   }
 };
 

@@ -32,9 +32,56 @@ axiosClient.interceptors.request.use((config) => {
   return config;
 });
 
+export const NETWORK_ERROR_MESSAGE =
+  "Can't reach the server — check your connection and try again.";
+export const TIMEOUT_ERROR_MESSAGE =
+  "The server is taking too long to respond — check your connection and try again.";
+
+const isTimeoutError = (error) =>
+  error?.code === "ECONNABORTED" ||
+  error?.code === "ETIMEDOUT" ||
+  /timeout/i.test(String(error?.message || ""));
+
+// One user-facing message per failure: server message if there is one,
+// otherwise a clear network / timeout / server-error text (never "Network Error").
+const describeAxiosError = (error) => {
+  if (axios.isCancel(error)) return "Request cancelled";
+  const data = error?.response?.data;
+  const serverMessage = data && typeof data === "object" ? data.message : null;
+  if (serverMessage) return String(serverMessage);
+  if (!error?.response) {
+    return isTimeoutError(error) ? TIMEOUT_ERROR_MESSAGE : NETWORK_ERROR_MESSAGE;
+  }
+  const status = error.response.status;
+  if (status >= 500) return "The server ran into a problem. Please try again in a moment.";
+  if (status === 404) return "The requested item could not be found.";
+  if (status === 403) return "You don't have permission to do that.";
+  if (status === 401) return "Your session has expired. Please sign in again.";
+  return error.message || "Something went wrong";
+};
+
+/**
+ * Message to show for any error (axios-wrapped, fetch, or thrown in code).
+ * Raw fetch failures ("Network request failed") become the same friendly text.
+ */
+export const getErrorMessage = (err, fallback = "Something went wrong") => {
+  if (!err) return fallback;
+  const message = String(err.message || "");
+  if (err.isNetworkError) return message || NETWORK_ERROR_MESSAGE;
+  if (/network request failed|network error|failed to fetch/i.test(message)) return NETWORK_ERROR_MESSAGE;
+  if (!err.status && !err.response && /timeout|timed out|aborted/i.test(message)) {
+    return TIMEOUT_ERROR_MESSAGE;
+  }
+  return message || fallback;
+};
+
+export const isNetworkError = (err) =>
+  Boolean(err?.isNetworkError) ||
+  /network request failed|network error|failed to fetch/i.test(String(err?.message || ""));
+
 // One shared refresh for a burst of parallel 401s.
 let refreshPromise = null;
-const refreshAccessToken = () => {
+export const refreshAccessToken = () => {
   if (!refreshPromise) {
     refreshPromise = supabase.auth
       .refreshSession()
@@ -70,12 +117,16 @@ axiosClient.interceptors.response.use(
       }
     }
 
-    const message =
-      error.response?.data?.message || error.message || "Something went wrong";
-    const wrapped = new Error(message);
+    const wrapped = new Error(describeAxiosError(error));
     // Keep the HTTP status so callers can branch on it (e.g. 403 vs 500).
+    // Network failures/timeouts have no status (callers rely on that, e.g. to
+    // keep a donation's idempotency key), but are flagged instead.
     wrapped.status = error.response?.status;
     wrapped.data = error.response?.data;
+    wrapped.code = error.code;
+    wrapped.isNetworkError = !error.response && !axios.isCancel(error);
+    wrapped.isTimeout = isTimeoutError(error);
+    wrapped.canceled = axios.isCancel(error);
     return Promise.reject(wrapped);
   },
 );

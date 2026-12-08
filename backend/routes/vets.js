@@ -5,8 +5,10 @@ const {
   getMyProfile, updateMyProfile, getMyAvailability, updateMyAvailability,
 } = require('../controllers/vetController');
 const { verifyToken, authorizeRoles } = require('../middleware/auth');
+const { uuidParam } = require('../utils/validation');
 
 router.use(verifyToken);
+router.param('id', uuidParam('Vet not found'));
 
 // Vet self-management — must come before '/:id'
 router.get('/me/profile', authorizeRoles('vet'), getMyProfile);

@@ -1,16 +1,36 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator, Alert, Modal, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Modal, Image, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
+import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { reportApi } from '../../api/index';
-import { Card } from '../../components/Card';
-import { Badge } from '../../components/Badge';
-import { Button } from '../../components/Button';
 import ReportActionModal from '../../components/ReportActionModal';
+import { getErrorMessage } from '../../api/axiosClient';
 import {
   URGENCY_OPTIONS, getDeviceLocation, openInMaps, timeAgo, formatDistance,
 } from '../../utils/streetReports';
+import {
+  Screen,
+  ScreenHeader,
+  Card,
+  Badge,
+  Button,
+  Chip,
+  Avatar,
+  StatCard,
+  SectionTitle,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  PawIcon,
+  PawLoader,
+  PawSpinner,
+  SkeletonList,
+  useToast,
+} from '../../ui';
+import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
 
 const STATUS_FILTERS = [
   { value: 'open', label: '🚨 Open' },
@@ -26,21 +46,11 @@ const ASSIGN_FILTERS = [
   { value: 'unassigned', label: 'Unassigned' },
 ];
 
-function Chip({ label, active, onPress, theme }) {
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      style={[styles.chip, { borderColor: active ? theme.primary : theme.border, backgroundColor: active ? theme.primaryLight : theme.surface }]}
-    >
-      <Text style={[styles.chipText, { color: active ? theme.primary : theme.text }]}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
 // Rescue coordination dashboard. Used as the NGO home screen and as the
 // admin "RescueCoordination" screen (reached from the admin dashboard).
 export default function NGODashboardScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, space, radius, shadow } = useTheme();
+  const toast = useToast();
   const { user, role } = useAuth();
   const isAdmin = role === 'admin';
   const embeddedForAdmin = route?.name === 'RescueCoordination';
@@ -60,15 +70,23 @@ export default function NGODashboardScreen({ navigation, route }) {
   const [assignFor, setAssignFor] = useState(null); // admin assign modal
   const [rescuers, setRescuers] = useState(null);
   const loadSeq = useRef(0);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const locate = useCallback(async () => {
     setLocState('locating');
     try {
       const { coords } = await getDeviceLocation({ timeoutMs: 8000 });
+      if (!mountedRef.current) return;
       setOrigin({ lat: coords.latitude, lng: coords.longitude });
       setLocState('ok');
     } catch {
-      setLocState('off');
+      if (mountedRef.current) setLocState('off');
     }
   }, []);
 
@@ -84,13 +102,13 @@ export default function NGODashboardScreen({ navigation, route }) {
       if (assigned) params.assigned = assigned;
       if (origin) { params.lat = origin.lat; params.lng = origin.lng; }
       const [listRes, statsRes] = await Promise.all([reportApi.getAll(params), reportApi.getStats()]);
-      if (seq !== loadSeq.current) return;
-      setReports(listRes.data.reports || []);
-      setCounts(statsRes.data.counts);
+      if (seq !== loadSeq.current || !mountedRef.current) return;
+      setReports(listRes?.data?.reports || []);
+      setCounts(statsRes?.data?.counts || null);
     } catch (err) {
-      if (seq === loadSeq.current) setError(err.message);
+      if (seq === loadSeq.current && mountedRef.current) setError(getErrorMessage(err, "Couldn't load rescue cases."));
     } finally {
-      if (seq === loadSeq.current) setLoading(false);
+      if (seq === loadSeq.current && mountedRef.current) setLoading(false);
     }
   }, [status, urgency, assigned, origin]);
 
@@ -98,17 +116,31 @@ export default function NGODashboardScreen({ navigation, route }) {
   // changes). Waits for the first location attempt so the list is nearest-first.
   useFocusEffect(useCallback(() => { if (locState !== 'locating') load(); }, [load, locState]));
 
-  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  const onRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
+  };
 
   const accept = async (r) => {
+    if (busyRef.current) return; // ignore double taps while a request is in flight
+    busyRef.current = true;
     setBusyId(r.id);
     try {
       await reportApi.assign(r.id);
       await load();
+      if (mountedRef.current) toast.success(`Case ${r.report_number || ''} accepted — thank you for helping!`, { emoji: '🐾' });
     } catch (err) {
-      Alert.alert('Could not accept case', err.message);
+      Alert.alert('Could not accept case', getErrorMessage(err));
       load();
-    } finally { setBusyId(null); }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusyId(null);
+    }
   };
 
   const openAssign = async (r) => {
@@ -116,163 +148,223 @@ export default function NGODashboardScreen({ navigation, route }) {
     if (!rescuers) {
       try {
         const res = await reportApi.getRescuers();
-        setRescuers(res.data.rescuers || []);
+        if (mountedRef.current) setRescuers(res?.data?.rescuers || []);
       } catch (err) {
+        if (!mountedRef.current) return;
         setAssignFor(null);
-        Alert.alert('Could not load rescuers', err.message);
+        Alert.alert('Could not load rescuers', getErrorMessage(err));
       }
     }
   };
 
   const assignTo = async (rescuer) => {
     const r = assignFor;
+    if (!r || busyRef.current) return;
+    busyRef.current = true;
     setAssignFor(null);
     setBusyId(r.id);
     try {
       await reportApi.assign(r.id, { user_id: rescuer.id });
       await load();
+      if (mountedRef.current) toast.success(`Assigned to ${rescuer.name}`);
     } catch (err) {
-      Alert.alert('Could not assign', err.message);
-    } finally { setBusyId(null); }
+      Alert.alert('Could not assign', getErrorMessage(err));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusyId(null);
+    }
   };
 
   const canEdit = (r) => isAdmin || !r.assigned_to || r.assigned_to === user?.id;
   const displayName = user?.name || user?.user_metadata?.full_name || user?.user_metadata?.name;
-
-  const stat = (emoji, num, label, color, filter) => (
-    <TouchableOpacity style={{ flex: 1 }} onPress={() => setStatus(filter)} activeOpacity={0.8}>
-      <Card style={[styles.statCard, { borderLeftColor: color, borderLeftWidth: 4 }]}>
-        <Text style={styles.statEmoji}>{emoji}</Text>
-        <Text style={[styles.statNum, { color: theme.text }]}>{num ?? '–'}</Text>
-        <Text style={[styles.statLabel, { color: theme.textSecondary }]}>{label}</Text>
-      </Card>
-    </TouchableOpacity>
-  );
+  const greeting = greetingFor();
+  const lav = theme.pastel.lavender;
+  // Horizontal chip rows bleed to the screen edges.
+  const bleed = { marginHorizontal: -space.screen };
+  const bleedPad = { paddingHorizontal: space.screen, gap: 8, paddingBottom: 10 };
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.background }}>
-      <ScrollView contentContainerStyle={styles.container}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
-        {embeddedForAdmin && (
-          <TouchableOpacity onPress={() => navigation.goBack()} style={{ marginBottom: 12 }}>
-            <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 15 }}>← Back</Text>
-          </TouchableOpacity>
+    <View style={styles.flex}>
+      <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
+        {embeddedForAdmin ? (
+          <ScreenHeader
+            title="Rescue Cases"
+            emoji="🚑"
+            tone="rose"
+            subtitle="🛡️ Admin · Rescue Coordination"
+            back
+          />
+        ) : (
+          <DashboardHero
+            kicker={`${greeting.text} ${greeting.emoji}`}
+            title={displayName}
+            subtitle="Every rescue starts with you."
+            mascot="heart"
+            badge={{ icon: isAdmin ? 'shield-checkmark' : 'business', label: isAdmin ? 'Admin · Rescue Coordination' : 'NGO Rescuer' }}
+          />
         )}
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.role, { color: '#7c3aed' }]}>{isAdmin ? '🛡️ Admin · Rescue Coordination' : '🏢 NGO Rescuer'}</Text>
-            <Text style={[styles.name, { color: theme.text }]}>{embeddedForAdmin ? 'Rescue Cases' : displayName}</Text>
-          </View>
+
+        {/* Case counts (tap to filter). Remount once counts arrive so the count-up runs on real numbers. */}
+        <View style={styles.statsRow} key={counts ? 'ready' : 'waiting'}>
+          <StatCard value={counts?.pending ?? '–'} label="Pending" icon="hourglass-outline" tone="butter" countUp index={0}
+            onPress={() => setStatus('pending')} accessibilityLabel={`Pending: ${counts?.pending ?? 'unknown'}. Show pending cases`} />
+          <StatCard value={counts?.in_progress ?? '–'} label="In Progress" icon="pulse" tone="sky" countUp index={1}
+            onPress={() => setStatus('in_progress')} accessibilityLabel={`In Progress: ${counts?.in_progress ?? 'unknown'}. Show cases in progress`} />
+          <StatCard value={counts?.resolved ?? '–'} label="Resolved" icon="checkmark-circle-outline" tone="mint" countUp index={2}
+            onPress={() => setStatus('resolved')} accessibilityLabel={`Resolved: ${counts?.resolved ?? 'unknown'}. Show resolved cases`} />
         </View>
 
-        <View style={styles.statsRow}>
-          {stat('⏳', counts?.pending, 'Pending', '#d97706', 'pending')}
-          {stat('🚑', counts?.in_progress, 'In Progress', '#2563eb', 'in_progress')}
-          {stat('✅', counts?.resolved, 'Resolved', '#16a34a', 'resolved')}
-        </View>
         {!isAdmin && counts && (
-          <TouchableOpacity onPress={() => { setAssigned('me'); setStatus('open'); }}>
-            <Text style={[styles.mine, { color: theme.primary }]}>🙋 {counts.assigned_to_me} active case{counts.assigned_to_me === 1 ? '' : 's'} assigned to you →</Text>
-          </TouchableOpacity>
+          <Card
+            tint="lavender"
+            elevated={false}
+            onPress={() => { setAssigned('me'); setStatus('open'); }}
+            accessibilityLabel={`${counts.assigned_to_me} active cases assigned to you. Show them`}
+          >
+            <View style={styles.mineRow}>
+              <View style={[styles.mineIcon, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
+                <Ionicons name="hand-left-outline" size={18} color={lav.fg} />
+              </View>
+              <Text style={[type.smallStrong, styles.flex, { color: lav.fg }]}>
+                {counts.assigned_to_me} active case{counts.assigned_to_me === 1 ? '' : 's'} assigned to you
+              </Text>
+              <Ionicons name="chevron-forward" size={18} color={lav.fg} />
+            </View>
+          </Card>
         )}
 
         {!embeddedForAdmin && (
           <View style={styles.actionsRow}>
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#fee2e2' }]} onPress={() => navigation.navigate('StreetReport')}>
-              <Text style={styles.actionEmoji}>📍</Text>
-              <Text style={styles.actionLabel}>Report Animal</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#dbeafe' }]} onPress={() => navigation.navigate('Adoption')}>
-              <Text style={styles.actionEmoji}>🏠</Text>
-              <Text style={styles.actionLabel}>Adoptions</Text>
-            </TouchableOpacity>
+            <QuickActionTile layout="row" icon="megaphone-outline" tone="rose" label="Report Animal" caption="Spotted one in need?"
+              index={0} onPress={() => navigation.navigate('StreetReport')} style={styles.flex} />
+            <QuickActionTile layout="row" icon="home-outline" tone="sky" label="Adoptions" caption="Your listings"
+              index={1} onPress={() => navigation.navigate('Adoption', { tab: 'mine' })} style={styles.flex} />
           </View>
         )}
 
-        <Text style={[styles.section, { color: theme.text }]}>🚑 Rescue Cases</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {STATUS_FILTERS.map((f) => <Chip key={f.label} label={f.label} active={status === f.value} onPress={() => setStatus(f.value)} theme={theme} />)}
-        </ScrollView>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          <Chip label="Any urgency" active={!urgency} onPress={() => setUrgency('')} theme={theme} />
-          {URGENCY_OPTIONS.slice().reverse().map((u) => (
-            <Chip key={u.value} label={`${u.emoji} ${u.label}`} active={urgency === u.value} onPress={() => setUrgency(u.value)} theme={theme} />
+        <SectionTitle title="Rescue Cases" emoji="🚑" subtitle="Filter by status, urgency or rescuer" />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
+          {STATUS_FILTERS.map((f) => (
+            <Chip key={f.label} size="sm" label={f.label} selected={status === f.value} onPress={() => setStatus(f.value)} />
           ))}
         </ScrollView>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
+          <Chip size="sm" label="Any urgency" selected={!urgency} onPress={() => setUrgency('')} />
+          {URGENCY_OPTIONS.slice().reverse().map((u) => (
+            <Chip key={u.value} size="sm" label={`${u.emoji} ${u.label}`} selected={urgency === u.value} onPress={() => setUrgency(u.value)} />
+          ))}
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
           {ASSIGN_FILTERS.filter((f) => !(isAdmin && f.value === 'me')).map((f) => (
-            <Chip key={f.label} label={f.label} active={assigned === f.value} onPress={() => setAssigned(f.value)} theme={theme} />
+            <Chip key={f.label} size="sm" label={f.label} selected={assigned === f.value} onPress={() => setAssigned(f.value)} />
           ))}
         </ScrollView>
 
         <View style={styles.locLine}>
-          {locState === 'locating' && <Text style={[styles.locText, { color: theme.textSecondary }]}>📡 Finding your location…</Text>}
-          {locState === 'ok' && <Text style={[styles.locText, { color: theme.textSecondary }]}>📍 Sorted by nearest to you</Text>}
+          {locState === 'locating' && (
+            <View style={styles.locRow}>
+              <PawSpinner size={13} color={theme.textSecondary} />
+              <Text style={[type.caption, { color: theme.textSecondary }]}>Finding your location…</Text>
+            </View>
+          )}
+          {locState === 'ok' && (
+            <View style={styles.locRow}>
+              <Ionicons name="navigate" size={13} color={theme.primary} />
+              <Text style={[type.caption, { color: theme.textSecondary }]}>Sorted by nearest to you</Text>
+            </View>
+          )}
           {locState === 'off' && (
-            <TouchableOpacity onPress={locate}>
-              <Text style={[styles.locText, { color: theme.warning }]}>⚠️ Location off — sorted by urgency. Tap to retry.</Text>
-            </TouchableOpacity>
+            <Pressable
+              onPress={locate}
+              accessibilityRole="button"
+              accessibilityLabel="Location off, sorted by urgency. Tap to retry."
+              style={({ pressed }) => [styles.locRow, styles.locOff, { backgroundColor: theme.warningSoft, borderRadius: radius.pill, opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Ionicons name="location-outline" size={13} color={theme.warning} />
+              <Text style={[type.caption, styles.shrink, { color: theme.warning }]}>Location off — sorted by urgency. Tap to retry.</Text>
+            </Pressable>
           )}
         </View>
 
-        {error && <Text style={[styles.locText, { color: theme.error, marginBottom: 8 }]}>⚠️ {error}</Text>}
+        {error && reports.length > 0 && <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />}
         {loading ? (
-          <ActivityIndicator color={theme.primary} style={{ marginTop: 20 }} />
+          <SkeletonList count={3} />
+        ) : error && reports.length === 0 ? (
+          <ErrorState message={error} onRetry={onRefresh} retrying={refreshing} />
         ) : reports.length === 0 ? (
-          <Card style={{ alignItems: 'center' }}>
-            <Text style={{ fontSize: 32 }}>🎉</Text>
-            <Text style={[styles.reportDesc, { color: theme.textSecondary, textAlign: 'center' }]}>No cases match these filters.</Text>
-          </Card>
-        ) : reports.map((r) => {
+          <EmptyState compact mascot="dog" title="No cases match these filters 🎉" message="Nothing waiting here right now — try another filter." />
+        ) : reports.map((r, i) => {
           const mineCase = r.assigned_to === user?.id;
           const open = r.status === 'pending' || r.status === 'in_progress';
           return (
-            <Card key={r.id} style={styles.reportCard}>
-              <TouchableOpacity activeOpacity={0.8} onPress={() => navigation.navigate('ReportDetail', { id: r.id })}>
+            <Card key={r.id} index={i}>
+              <PressableArea onPress={() => navigation.navigate('ReportDetail', { id: r.id })} accessibilityLabel={`Open report ${r.report_number}`}>
                 <View style={styles.cardTop}>
-                  {r.image_url ? <Image source={{ uri: r.image_url }} style={styles.thumb} /> : (
-                    <View style={[styles.thumb, styles.thumbEmpty, { backgroundColor: theme.surface }]}><Text style={{ fontSize: 20 }}>🐾</Text></View>
+                  {r.image_url ? (
+                    <Image source={{ uri: r.image_url }} style={[styles.thumb, { borderRadius: radius.md }]} />
+                  ) : (
+                    <View style={[styles.thumb, styles.thumbEmpty, { backgroundColor: theme.pastel.rose.bg, borderRadius: radius.md }]}>
+                      <PawIcon size={28} color={theme.pastel.rose.fg} />
+                    </View>
                   )}
-                  <View style={{ flex: 1 }}>
+                  <View style={styles.flex}>
                     <View style={styles.badgeRow}>
-                      <Text style={[styles.reportNum, { color: theme.text }]}>{r.report_number}</Text>
-                      {r.distance_km != null && <Text style={[styles.distance, { color: theme.primary }]}>{formatDistance(r.distance_km)}</Text>}
+                      <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>{r.report_number}</Text>
+                      {r.distance_km != null && (
+                        <View style={[styles.distance, { backgroundColor: theme.primaryLight, borderRadius: radius.pill }]}>
+                          <Ionicons name="navigate-outline" size={11} color={theme.primary} />
+                          <Text style={[type.caption, { color: theme.primary }]}>{formatDistance(r.distance_km)}</Text>
+                        </View>
+                      )}
                     </View>
-                    <View style={[styles.badgeRow, { justifyContent: 'flex-start', gap: 6, marginTop: 4 }]}>
-                      <Badge status={r.status} />
-                      {r.urgency && <Badge status={r.urgency} />}
+                    <View style={styles.pillRow}>
+                      <Badge status={r.status} size="sm" />
+                      {r.urgency && <Badge status={r.urgency} size="sm" dot />}
                     </View>
-                    <Text style={[styles.reportDesc, { color: theme.text }]} numberOfLines={2}>
+                    <Text style={[type.small, styles.desc, { color: theme.text }]} numberOfLines={2}>
                       {[r.species, r.animal_condition, r.description].filter(Boolean).join(' — ') || 'No description'}
-                    </Text>
-                    {r.address && <Text style={[styles.reportAddr, { color: theme.textSecondary }]} numberOfLines={1}>📍 {r.address}</Text>}
-                    <Text style={[styles.reportAddr, { color: theme.textSecondary }]} numberOfLines={1}>
-                      👤 {r.reporter?.name || 'Unknown'} · 🕒 {timeAgo(r.created_at)}
-                    </Text>
-                    <Text style={[styles.reportAddr, { color: mineCase ? theme.primary : theme.textSecondary }]}>
-                      🤝 {r.assignee?.name ? (mineCase ? 'You' : r.assignee.name) : 'Unassigned'}
                     </Text>
                   </View>
                 </View>
-              </TouchableOpacity>
+                <View style={[styles.metaBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
+                  {r.address && (
+                    <View style={styles.metaRow}>
+                      <Ionicons name="location-outline" size={13} color={theme.textMuted} />
+                      <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{r.address}</Text>
+                    </View>
+                  )}
+                  <View style={styles.metaRow}>
+                    <Ionicons name="person-outline" size={13} color={theme.textMuted} />
+                    <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+                      {r.reporter?.name || 'Unknown'} · {timeAgo(r.created_at)}
+                    </Text>
+                  </View>
+                  <View style={styles.metaRow}>
+                    <Ionicons name="people-outline" size={13} color={mineCase ? theme.primary : theme.textMuted} />
+                    <Text style={[type.caption, styles.flex, { color: mineCase ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
+                      {r.assignee?.name ? (mineCase ? 'You' : r.assignee.name) : 'Unassigned'}
+                    </Text>
+                  </View>
+                </View>
+              </PressableArea>
 
               <View style={styles.btnRow}>
                 {!isAdmin && open && !r.assigned_to && (
-                  <Button title="🙋 Accept" size="sm" onPress={() => accept(r)} loading={busyId === r.id} style={styles.btn} />
+                  <Button title="Accept" icon="hand-left-outline" size="sm" onPress={() => accept(r)} loading={busyId === r.id} style={styles.btn} />
                 )}
                 {isAdmin && open && (
-                  <Button title="👥 Assign" size="sm" onPress={() => openAssign(r)} loading={busyId === r.id} style={styles.btn} />
+                  <Button title="Assign" icon="people-outline" size="sm" onPress={() => openAssign(r)} loading={busyId === r.id} style={styles.btn} />
                 )}
                 {canEdit(r) && r.status !== 'closed' && (
-                  <Button title="🔄 Status" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'status' })} style={styles.btn} />
+                  <Button title="Status" icon="sync-outline" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'status' })} style={styles.btn} />
                 )}
-                <Button title="📝 Note" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'note' })} style={styles.btn} />
-                <Button title="🗺️ Map" size="sm" variant="secondary" onPress={() => openInMaps(r)} style={styles.btn} />
+                <Button title="Note" icon="create-outline" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'note' })} style={styles.btn} />
+                <Button title="Map" icon="map-outline" size="sm" variant="secondary" onPress={() => openInMaps(r)} style={styles.btn} />
               </View>
             </Card>
           );
         })}
-      </ScrollView>
+      </Screen>
 
       <ReportActionModal
         visible={!!action}
@@ -283,63 +375,80 @@ export default function NGODashboardScreen({ navigation, route }) {
       />
 
       <Modal visible={!!assignFor} transparent animationType="fade" onRequestClose={() => setAssignFor(null)}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => setAssignFor(null)}>
-          <View style={[styles.assignSheet, { backgroundColor: theme.card }]} onStartShouldSetResponder={() => true}>
-            <Text style={[styles.section, { color: theme.text }]}>👥 Assign {assignFor?.report_number}</Text>
-            {!rescuers ? <ActivityIndicator color={theme.primary} /> : rescuers.length === 0 ? (
-              <Text style={{ color: theme.textSecondary }}>No NGO rescuers registered yet.</Text>
+        <Pressable
+          style={[styles.backdrop, { backgroundColor: theme.overlay }]}
+          onPress={() => setAssignFor(null)}
+          accessible={false}
+        >
+          <Animated.View
+            entering={ZoomIn.springify().damping(16)}
+            style={[styles.assignSheet, { backgroundColor: theme.card, borderRadius: radius.xl }, shadow.lg]}
+            onStartShouldSetResponder={() => true}
+          >
+            <View style={styles.sheetHeader}>
+              <Text style={[type.h3, styles.flex, { color: theme.text }]} numberOfLines={1}>👥 Assign {assignFor?.report_number}</Text>
+              <IconButton name="close" size="sm" variant="surface" accessibilityLabel="Close" onPress={() => setAssignFor(null)} />
+            </View>
+            {!rescuers ? <PawLoader size="sm" label="Finding rescuers…" /> : rescuers.length === 0 ? (
+              <EmptyState compact mascot="cat" title="No NGO rescuers registered yet." />
             ) : (
-              <ScrollView style={{ maxHeight: 360 }}>
-                {rescuers.map((n) => (
-                  <TouchableOpacity key={n.id} onPress={() => assignTo(n)} style={[styles.rescuerRow, { borderColor: theme.border }]}>
-                    <Text style={{ color: theme.text, fontWeight: '700' }}>
-                      {n.name}{assignFor?.assigned_to === n.id ? '  (current)' : ''}
-                    </Text>
-                    <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{n.email}</Text>
-                  </TouchableOpacity>
-                ))}
+              <ScrollView style={styles.sheetList}>
+                {rescuers.map((n, i) => {
+                  const current = assignFor?.assigned_to === n.id;
+                  return (
+                    <Animated.View key={n.id} entering={i < 8 ? FadeIn.delay(i * 40) : undefined}>
+                      <Pressable
+                        onPress={() => assignTo(n)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Assign to ${n.name}${current ? ', current' : ''}`}
+                        android_ripple={{ color: theme.primaryLight }}
+                        style={({ pressed }) => [styles.rescuerRow, { borderColor: theme.border, opacity: pressed ? 0.7 : 1 }]}
+                      >
+                        <Avatar name={n.name} size={38} />
+                        <View style={styles.flex}>
+                          <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>
+                            {n.name}{current ? '  (current)' : ''}
+                          </Text>
+                          <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{n.email}</Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+                      </Pressable>
+                    </Animated.View>
+                  );
+                })}
               </ScrollView>
             )}
-          </View>
-        </TouchableOpacity>
+          </Animated.View>
+        </Pressable>
       </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  role: { fontSize: 13, fontWeight: '700' },
-  name: { fontSize: 22, fontWeight: '800' },
-  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  statCard: { alignItems: 'center', paddingVertical: 16 },
-  statEmoji: { fontSize: 22, marginBottom: 4 },
-  statNum: { fontSize: 20, fontWeight: '800' },
-  statLabel: { fontSize: 11, marginTop: 2 },
-  mine: { fontSize: 13, fontWeight: '700', marginBottom: 16 },
-  actionsRow: { flexDirection: 'row', gap: 12, marginBottom: 20 },
-  actionBtn: { flex: 1, padding: 16, borderRadius: 16, alignItems: 'center' },
-  actionEmoji: { fontSize: 28, marginBottom: 8 },
-  actionLabel: { fontSize: 13, fontWeight: '700', color: '#0f172a' },
-  section: { fontSize: 17, fontWeight: '700', marginBottom: 12 },
-  chipRow: { gap: 8, paddingBottom: 10 },
-  chip: { borderWidth: 1.5, borderRadius: 20, paddingVertical: 6, paddingHorizontal: 12 },
-  chipText: { fontSize: 12, fontWeight: '600' },
-  locLine: { marginBottom: 8 },
-  locText: { fontSize: 12 },
-  reportCard: { marginBottom: 8 },
+  flex: { flex: 1 },
+  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 2 },
+  mineRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  mineIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  actionsRow: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  locLine: { marginBottom: 6, marginTop: 2 },
+  locRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  locOff: { alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: 5, paddingHorizontal: 10 },
+  shrink: { flexShrink: 1 },
   cardTop: { flexDirection: 'row', gap: 12 },
-  thumb: { width: 64, height: 64, borderRadius: 12 },
+  thumb: { width: 72, height: 72 },
   thumbEmpty: { alignItems: 'center', justifyContent: 'center' },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  reportNum: { fontSize: 14, fontWeight: '800' },
-  distance: { fontSize: 12, fontWeight: '700' },
-  reportDesc: { fontSize: 13, marginTop: 6, lineHeight: 18 },
-  reportAddr: { fontSize: 11, marginTop: 3 },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  distance: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 2, paddingHorizontal: 8 },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  desc: { marginTop: 6 },
+  metaBox: { marginTop: 12, paddingVertical: 8, paddingHorizontal: 10, gap: 4 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   btnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   btn: { flexGrow: 1 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 24 },
-  assignSheet: { borderRadius: 20, padding: 20 },
-  rescuerRow: { paddingVertical: 12, borderBottomWidth: 1 },
+  backdrop: { flex: 1, justifyContent: 'center', padding: 24 },
+  assignSheet: { padding: 20 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  sheetList: { maxHeight: 360 },
+  rescuerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
 });

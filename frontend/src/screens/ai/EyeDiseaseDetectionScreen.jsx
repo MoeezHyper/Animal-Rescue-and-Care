@@ -1,18 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Image,
-  Alert,
-  ActivityIndicator,
-} from "react-native";
+import { View, Text, StyleSheet, Alert } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Button } from "../../components/Button";
+import { Badge, Button, Screen, ScreenHeader } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
 import { invalidateAICache } from "../../utils/petHealthCache";
 import {
@@ -23,16 +15,29 @@ import {
   toPercent,
   toFraction,
 } from "./aiHelpers";
+import {
+  AiNoticeCard,
+  AnalyzingCard,
+  ImageDropZone,
+  InfoNote,
+  ResultCard,
+  ResultHero,
+  ScoreBar,
+  TipBox,
+  confLabel,
+  confTone,
+} from "./aiUi";
 
-const SEVERITY_COLORS = {
-  normal: "#22c55e",
-  mild: "#eab308",
-  moderate: "#f97316",
-  severe: "#ef4444",
+// Pastel tone per severity level the model reports.
+const SEVERITY_TONES = {
+  normal: "mint",
+  mild: "butter",
+  moderate: "peach",
+  severe: "rose",
 };
 
 export default function EyeDiseaseDetectionScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, radius } = useTheme();
   const petType = route?.params?.petType || "cat";
   const routePetId = route?.params?.petId || null;
   const [selectedPetId, setSelectedPetId] = useState("");
@@ -45,6 +50,9 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   const [loading, setLoading] = useState(false);
   const [errorNote, setErrorNote] = useState(null);
   const mountedRef = useRef(true);
+  // Refs, not state: a fast double tap fires before `loading` re-renders.
+  const analyzingRef = useRef(false);
+  const pickingRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -54,11 +62,17 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   }, []);
 
   const pickImage = async (fromCamera = false) => {
-    const asset = await pickImageAsset(fromCamera);
-    if (asset && mountedRef.current) {
-      setImageAsset(asset);
-      setResult(null);
-      setErrorNote(null);
+    if (pickingRef.current) return;
+    pickingRef.current = true;
+    try {
+      const asset = await pickImageAsset(fromCamera);
+      if (asset && mountedRef.current) {
+        setImageAsset(asset);
+        setResult(null);
+        setErrorNote(null);
+      }
+    } finally {
+      pickingRef.current = false;
     }
   };
 
@@ -68,7 +82,8 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         "No Image",
         `Please select or capture a ${petLabel.toLowerCase()} eye image first.`,
       );
-    if (loading) return;
+    if (analyzingRef.current) return;
+    analyzingRef.current = true;
     setResult(null);
     setErrorNote(null);
     setLoading(true);
@@ -87,23 +102,16 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
       if (!mountedRef.current) return;
       setResult(prediction);
       // New scan saved — drop cached history so dashboards show it.
-      invalidateAICache(petId);
+      Promise.resolve(invalidateAICache(petId)).catch(() => {});
     } catch (err) {
       if (!mountedRef.current) return;
       const info = describeAiError(err, `${petLabel} eye`);
       if (info.inline) setErrorNote(info);
       Alert.alert(info.title, info.message);
     } finally {
+      analyzingRef.current = false;
       if (mountedRef.current) setLoading(false);
     }
-  };
-
-  const getConfLevel = (conf) => {
-    if (conf == null) return { label: "", color: "#64748b" };
-    const val = conf <= 1.0 ? conf * 100 : conf;
-    if (val >= 80) return { label: "High", color: "#22c55e" };
-    if (val >= 60) return { label: "Medium", color: "#eab308" };
-    return { label: "Low", color: "#ef4444" };
   };
 
   const detectedDisease = String(result?.disease || "").trim();
@@ -176,8 +184,6 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
     DISEASE_PRECAUTIONS[normalizedDisease] || DEFAULT_PRECAUTIONS;
 
   const severity = result?.severity ? String(result.severity) : null;
-  const severityColor =
-    SEVERITY_COLORS[severity?.toLowerCase()] || theme.textSecondary;
   const confidencePct = toPercent(result?.confidence) ?? 0;
   // Every condition the model scored, highest first (zero scores hidden).
   const otherFindings =
@@ -188,25 +194,16 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
           .sort(([, a], [, b]) => b - a)
       : [];
 
+  const confFraction = confidencePct / 100;
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-    >
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={[styles.backText, { color: theme.primary }]}>
-            ← Back
-          </Text>
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: theme.text }]}>
-          👁️ {petLabel} Eye Disease Detection
-        </Text>
-        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Upload or capture your {petLabel.toLowerCase()}'s eye photo for AI
-          analysis
-        </Text>
-      </View>
+    <Screen>
+      <ScreenHeader
+        title={`${petLabel} Eye Disease Detection`}
+        emoji="👁️"
+        tone="sky"
+        subtitle={`Upload or capture your ${petLabel.toLowerCase()}'s eye photo for AI analysis`}
+      />
 
       {!routePetId && (
         <PetPicker
@@ -219,239 +216,146 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         />
       )}
 
-      {/* Image preview */}
-      {imageUri ? (
-        <Card style={styles.imageCard}>
-          <Image
-            source={{ uri: imageUri }}
-            style={styles.previewImage}
-            resizeMode="cover"
-          />
-        </Card>
-      ) : (
-        <Card style={styles.placeholderCard}>
-          <Text style={styles.placeholderEmoji}>👁️</Text>
-          <Text
-            style={[styles.placeholderText, { color: theme.textSecondary }]}
-          >
-            No image selected
-          </Text>
-        </Card>
-      )}
+      <ImageDropZone
+        uri={imageUri}
+        placeholderEmoji="👁️"
+        label="No image selected"
+        hint={`Tap to pick a sharp close-up of your ${petLabel.toLowerCase()}'s eye ${petEmoji}`}
+        onPress={() => pickImage(false)}
+        disabled={loading}
+        scanning={loading}
+        tone="sky"
+      />
 
-      {/* Buttons */}
       <View style={styles.buttonRow}>
         <Button
-          title="📷 Camera"
+          title="Camera"
+          icon="camera-outline"
           onPress={() => pickImage(true)}
           disabled={loading}
           variant="secondary"
-          style={{ flex: 1 }}
+          style={styles.flex1}
         />
         <Button
-          title="🖼️ Gallery"
+          title="Gallery"
+          icon="images-outline"
           onPress={() => pickImage(false)}
           disabled={loading}
           variant="secondary"
-          style={{ flex: 1 }}
+          style={styles.flex1}
         />
       </View>
       <Button
-        title="✨ Analyze Eye"
+        title="Analyze Eye"
+        icon="sparkles"
         onPress={analyze}
         disabled={!imageUri}
         loading={loading}
         size="lg"
-        style={{ marginBottom: 16 }}
+        fullWidth
+        style={styles.mainCta}
       />
 
-      {/* Loading */}
-      {loading && (
-        <Card style={styles.loadingCard}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-            Scanning for eye diseases...
-          </Text>
-        </Card>
-      )}
+      {loading && <AnalyzingCard label="Scanning for eye diseases..." />}
 
       {errorNote && !loading && (
-        <Card style={[styles.noteCard, { backgroundColor: "#fff3cd", borderColor: "#f59e0b" }]}>
-          <Text style={styles.noteTitle}>⚠️ {errorNote.title}</Text>
-          <Text style={styles.noteBody}>{errorNote.message}</Text>
-        </Card>
+        <AiNoticeCard
+          title={errorNote.title}
+          message={errorNote.message}
+          mascot={errorNote.code === "no_detection" ? "cat" : "oops"}
+          tip="Tip: hold the camera close, in good light, with the eye open and in focus 📸"
+        />
       )}
 
-      {/* Result */}
       {result && (
-        <Card style={styles.resultCard}>
-          <View style={styles.resultHeader}>
-            <Text
-              style={[
-                styles.diseaseLabel,
-                { color: isHealthy ? theme.success : theme.error },
-              ]}
-            >
-              {isHealthy ? "" : "⚠️ "}{detectedDisease}
-            </Text>
-            <View
-              style={[
-                styles.severityBadge,
-                {
-                  backgroundColor: getConfLevel(result.confidence).color,
-                },
-              ]}
-            >
-              <Text style={styles.severityText}>
-                {getConfLevel(result.confidence).label}
-              </Text>
-            </View>
-          </View>
-          <Text style={[styles.confidence, { color: theme.textSecondary }]}>
-            Confidence: {confidencePct.toFixed(1)}%
-            {severity ? "  ·  Severity: " : ""}
+        <ResultCard tone={isHealthy ? "mint" : "rose"}>
+          <ResultHero
+            icon={isHealthy ? "checkmark-circle" : "alert-circle"}
+            tone={isHealthy ? "mint" : "rose"}
+            kicker="Screening result"
+            title={detectedDisease}
+            titleColor={isHealthy ? theme.success : theme.error}
+          >
+            <Badge label={confLabel(confFraction)} tone={confTone(confFraction)} icon="pulse" />
             {severity ? (
-              <Text style={{ color: severityColor, fontWeight: "800" }}>{severity}</Text>
+              <Badge
+                label={`Severity: ${severity}`}
+                tone={SEVERITY_TONES[severity.toLowerCase()] || "sky"}
+                icon="speedometer-outline"
+              />
             ) : null}
-          </Text>
+          </ResultHero>
+
+          <View style={styles.blockGap}>
+            <ScoreBar label="Confidence" value={confFraction} tone={confTone(confFraction)} strong />
+            <Text style={[type.caption, styles.center, { color: theme.textSecondary }]}>
+              Confidence: {confidencePct.toFixed(1)}%
+            </Text>
+          </View>
 
           {result.recommendation ? (
-            <Text style={[styles.recommendation, { color: theme.text }]}>
-              💡 {result.recommendation}
-            </Text>
+            <TipBox icon="bulb-outline" tone="sky" style={styles.blockGap}>
+              {result.recommendation}
+            </TipBox>
           ) : null}
 
           {!isHealthy && (
-            <View style={[styles.alertBox, { backgroundColor: "#fee2e2" }]}>
-              <Text style={styles.alertTitle}>
-                Please contact a vet as soon as possible.
-              </Text>
-              <Text style={styles.alertSubtitle}>
+            <Animated.View
+              entering={FadeIn.delay(300).duration(260)}
+              style={[styles.alertBox, { backgroundColor: theme.errorSoft, borderRadius: radius.md }]}
+            >
+              <View style={styles.alertHeader}>
+                <Ionicons name="medkit-outline" size={18} color={theme.error} />
+                <Text style={[type.bodyStrong, styles.flex1, { color: theme.error }]}>
+                  Please contact a vet as soon as possible.
+                </Text>
+              </View>
+              <Text style={[type.small, { color: theme.text, marginBottom: 8 }]}>
                 If a vet is not available right now, follow these precautions:
               </Text>
               {precautionTips.map((tip) => (
-                <Text key={tip} style={styles.alertBullet}>
-                  • {tip}
-                </Text>
+                <View key={tip} style={styles.bulletRow}>
+                  <Ionicons name="checkmark-circle-outline" size={15} color={theme.error} style={styles.bulletIcon} />
+                  <Text style={[type.small, styles.flex1, { color: theme.text }]}>{tip}</Text>
+                </View>
               ))}
-            </View>
+            </Animated.View>
           )}
 
           {otherFindings.length > 1 && (
-            <View style={{ marginTop: 14 }}>
-              <Text style={[styles.chartTitle, { color: theme.text }]}>
+            <View style={styles.blockGap}>
+              <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 10 }]}>
                 Detection Scores
               </Text>
-              {otherFindings.map(([name, score]) => (
-                <View key={name} style={styles.barRow}>
-                  <Text
-                    style={[styles.barLabel, { color: theme.textSecondary }]}
-                    numberOfLines={1}
-                  >
-                    {name}
-                  </Text>
-                  <View style={[styles.barTrack, { backgroundColor: theme.border }]}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          width: `${(score * 100).toFixed(0)}%`,
-                          backgroundColor:
-                            name.toLowerCase() === "healthy" ? theme.success : theme.error,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text style={[styles.barPct, { color: theme.textSecondary }]}>
-                    {(score * 100).toFixed(0)}%
-                  </Text>
-                </View>
+              {otherFindings.map(([name, score], i) => (
+                <ScoreBar
+                  key={name}
+                  label={name}
+                  value={score}
+                  tone={name.toLowerCase() === "healthy" ? "mint" : "rose"}
+                  index={i}
+                  stacked
+                  strong={name.toLowerCase() === normalizedDisease}
+                />
               ))}
             </View>
           )}
 
-          <Text style={[styles.disclaimer, { color: theme.textSecondary }]}>
-            AI screening only — not a diagnosis. Please confirm with a veterinarian.
-          </Text>
-        </Card>
+          <InfoNote>AI screening only — not a diagnosis. Please confirm with a veterinarian.</InfoNote>
+        </ResultCard>
       )}
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  header: { marginBottom: 20 },
-  backText: { fontSize: 15, fontWeight: "600", marginBottom: 10 },
-  title: { fontSize: 24, fontWeight: "800", marginBottom: 6 },
-  subtitle: { fontSize: 13, lineHeight: 20 },
-  imageCard: { padding: 0, overflow: "hidden", marginBottom: 16 },
-  previewImage: { width: "100%", height: 220, borderRadius: 16 },
-  placeholderCard: {
-    alignItems: "center",
-    paddingVertical: 50,
-    marginBottom: 16,
-  },
-  placeholderEmoji: { fontSize: 56, marginBottom: 8 },
-  placeholderText: { fontSize: 14 },
-  buttonRow: { flexDirection: "row", gap: 10, marginBottom: 10 },
-  loadingCard: { alignItems: "center", paddingVertical: 30, marginBottom: 16 },
-  loadingText: { marginTop: 12, fontSize: 14 },
-  resultCard: { marginBottom: 16 },
-  resultHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  diseaseLabel: { fontSize: 20, fontWeight: "800", flex: 1, marginRight: 8 },
-  recommendation: {
-    fontSize: 13,
-    lineHeight: 19,
-    marginBottom: 12,
-    padding: 12,
-    backgroundColor: "rgba(0,0,0,0.04)",
-    borderRadius: 10,
-  },
-  noteCard: { borderWidth: 2, borderRadius: 12, padding: 14, marginBottom: 16 },
-  noteTitle: { fontSize: 14, fontWeight: "800", color: "#92400e", marginBottom: 4 },
-  noteBody: { fontSize: 13, color: "#78350f", lineHeight: 19 },
-  disclaimer: { fontSize: 11, marginTop: 12, fontStyle: "italic", textAlign: "center" },
-  severityBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 20,
-  },
-  severityText: { color: "#fff", fontSize: 11, fontWeight: "700" },
-  confidence: { fontSize: 13, marginBottom: 12 },
-  alertBox: { padding: 12, borderRadius: 10, marginTop: 4 },
-  alertTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: "#991b1b",
-    marginBottom: 6,
-  },
-  alertSubtitle: {
-    fontSize: 12,
-    color: "#7f1d1d",
-    marginBottom: 6,
-    lineHeight: 18,
-  },
-  alertBullet: {
-    fontSize: 12,
-    color: "#7f1d1d",
-    lineHeight: 18,
-    marginBottom: 2,
-  },
-  chartTitle: { fontSize: 14, fontWeight: "700", marginBottom: 12 },
-  barRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 8,
-    gap: 8,
-  },
-  barLabel: { width: 90, fontSize: 11 },
-  barTrack: { flex: 1, height: 8, borderRadius: 4, overflow: "hidden" },
-  barFill: { height: "100%", borderRadius: 4 },
-  barPct: { width: 36, textAlign: "right", fontSize: 11 },
+  flex1: { flex: 1 },
+  center: { textAlign: "center" },
+  buttonRow: { flexDirection: "row", gap: 10, marginTop: 6, marginBottom: 10 },
+  mainCta: { marginBottom: 10 },
+  blockGap: { marginTop: 14 },
+  alertBox: { padding: 14, marginTop: 14 },
+  alertHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
+  bulletRow: { flexDirection: "row", gap: 8, marginBottom: 6 },
+  bulletIcon: { marginTop: 2 },
 });

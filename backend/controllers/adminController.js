@@ -1,4 +1,5 @@
 const supabase = require('../config/supabase');
+const { handleError } = require('../utils/http');
 
 // The trend/critical-case analysis only looks at the most recent predictions
 // so the endpoint stays fast as the table grows. Totals use exact counts.
@@ -164,8 +165,7 @@ const getHealthOverview = async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('Health overview error:', err);
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getHealthOverview');
   }
 };
 

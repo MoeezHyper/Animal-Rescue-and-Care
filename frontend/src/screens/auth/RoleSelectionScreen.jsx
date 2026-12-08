@@ -1,268 +1,256 @@
-import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Alert,
-  Animated,
-  StatusBar,
-} from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Pressable, Alert } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import Animated, {
+  FadeInDown,
+  ZoomIn,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useAuth } from "../../context/AuthContext";
-import { Button } from "../../components/Button";
+import { useTheme } from "../../context/ThemeContext";
+import {
+  Screen,
+  Button,
+  Mascot,
+  PawIcon,
+  AnimatedPressable,
+  usePressScale,
+  enteringFor,
+} from "../../ui";
+import { getErrorMessage } from "../../api/axiosClient";
 
 const ROLES = [
   {
     key: "user",
     label: "Pet Owner",
-    emoji: "👤",
+    icon: "paw",
+    tone: "mint",
     desc: "Track your pet's health, nutrition, and vaccinations",
   },
   {
     key: "vet",
     label: "Veterinarian",
-    emoji: "🩺",
+    icon: "medkit",
+    tone: "sky",
     desc: "Manage appointments and provide medical care",
   },
   {
     key: "ngo",
     label: "NGO Worker",
-    emoji: "🏢",
+    icon: "business",
+    tone: "peach",
     desc: "Coordinate rescues and manage adoption listings",
   },
 ];
 
+// Full-width selectable role card: fill + border animate, the icon pops and
+// the radio dot springs in when chosen.
+function RoleCard({ role, selected, onPress, index, disabled }) {
+  const { theme, type, radius, motion, shadow } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.97, disabled);
+  const on = useSharedValue(selected ? 1 : 0);
+  const pop = useSharedValue(1);
+  const p = theme.pastel[role.tone];
+
+  useEffect(() => {
+    on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
+    if (selected) {
+      pop.value = withSequence(withTiming(1.16, { duration: 120 }), withSpring(1, motion.springBouncy));
+    }
+  }, [selected, on, pop, motion.duration.base, motion.springBouncy]);
+
+  const offBg = theme.surface;
+  const onBg = theme.primaryLight;
+  const offBorder = theme.border;
+  const onBorder = theme.primary;
+  const fillStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(on.value, [0, 1], [offBg, onBg]),
+    borderColor: interpolateColor(on.value, [0, 1], [offBorder, onBorder]),
+  }));
+  const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
+  const dotStyle = useAnimatedStyle(() => ({
+    opacity: on.value,
+    transform: [{ scale: on.value }],
+  }));
+
+  return (
+    <Animated.View entering={enteringFor(index, { delay: 300 })}>
+      <AnimatedPressable
+        onPress={onPress}
+        disabled={disabled}
+        {...handlers}
+        accessibilityRole="radio"
+        accessibilityLabel={`${role.label}. ${role.desc}`}
+        accessibilityState={{ selected, checked: selected, disabled }}
+        style={[styles.roleCard, { borderRadius: radius.lg }, shadow.sm, fillStyle, animatedStyle]}
+      >
+        <Animated.View style={[styles.roleIcon, { backgroundColor: p.bg, borderRadius: radius.md }, iconStyle]}>
+          <Ionicons name={role.icon} size={24} color={p.fg} />
+        </Animated.View>
+        <View style={styles.flex}>
+          <Text style={[type.title, { color: selected ? theme.primary : theme.text }]}>{role.label}</Text>
+          <Text style={[type.small, styles.roleDesc, { color: theme.textSecondary }]}>{role.desc}</Text>
+        </View>
+        <View style={[styles.radio, { borderColor: selected ? theme.primary : theme.borderStrong }]}>
+          <Animated.View style={[styles.radioDot, { backgroundColor: theme.primary }, dotStyle]} />
+        </View>
+      </AnimatedPressable>
+    </Animated.View>
+  );
+}
+
 export default function RoleSelectionScreen() {
+  const { theme, type } = useTheme();
   const { confirmGoogleRole, logout } = useAuth();
   const [selectedRole, setSelectedRole] = useState(null);
   const [loading, setLoading] = useState(false);
+  const busyRef = useRef(false);
 
   const handleContinue = async () => {
     if (!selectedRole) {
       Alert.alert("Select a Role", "Please choose your role to continue.");
       return;
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setLoading(true);
     try {
       await confirmGoogleRole(selectedRole);
     } catch (err) {
-      Alert.alert("Error", err.message || "Failed to set role. Please retry.");
+      Alert.alert("Error", getErrorMessage(err, "Failed to set role. Please retry."));
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" />
-      <LinearGradient
-        colors={["#052e16", "#16a34a", "#22d3ee"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
-
-      {/* Decorative circles */}
-      <View
-        style={[
-          styles.circle,
-          styles.circleTopRight,
-          { borderColor: "rgba(255,255,255,0.15)" },
-        ]}
-      />
-      <View
-        style={[
-          styles.circle,
-          styles.circleBottomLeft,
-          { borderColor: "rgba(255,255,255,0.1)" },
-        ]}
-      />
-
-      <View style={styles.content}>
-        <Text style={styles.emoji}>🐾</Text>
-        <Text style={styles.title}>Almost There!</Text>
-        <Text style={styles.subtitle}>
-          Tell us how you'll be using{"\n"}Animal Rescue & Care
-        </Text>
-
-        <View style={styles.roleList}>
-          {ROLES.map((role) => {
-            const isSelected = selectedRole === role.key;
-            return (
-              <TouchableOpacity
-                key={role.key}
-                activeOpacity={0.85}
-                onPress={() => setSelectedRole(role.key)}
-                style={[
-                  styles.roleCard,
-                  isSelected && styles.roleCardSelected,
-                ]}
-              >
-                <View style={styles.roleHeader}>
-                  <Text style={styles.roleEmoji}>{role.emoji}</Text>
-                  <View style={styles.roleTextWrap}>
-                    <Text
-                      style={[
-                        styles.roleLabel,
-                        isSelected && styles.roleLabelSelected,
-                      ]}
-                    >
-                      {role.label}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.roleDesc,
-                        isSelected && styles.roleDescSelected,
-                      ]}
-                    >
-                      {role.desc}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.radio,
-                      isSelected && styles.radioSelected,
-                    ]}
-                  >
-                    {isSelected && <View style={styles.radioDot} />}
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
+    <Screen edges={["top", "bottom"]} pattern contentContainerStyle={styles.content}>
+      <View>
+        <View style={styles.hero}>
+          <Animated.View
+            entering={ZoomIn.springify().damping(14)}
+            style={[styles.halo, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft }]}
+          >
+            <Mascot name="paw" size={96} />
+          </Animated.View>
+          <Animated.Text
+            entering={FadeInDown.delay(120).springify().damping(18)}
+            style={[type.h1, styles.center, { color: theme.text }]}
+            accessibilityRole="header"
+          >
+            Almost There!
+          </Animated.Text>
+          <Animated.Text
+            entering={FadeInDown.delay(180).springify().damping(18)}
+            style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
+          >
+            Tell us how you'll be using the Integrated Animal Welfare and Rescue System
+          </Animated.Text>
         </View>
 
-        <TouchableOpacity
-          style={[
-            styles.continueBtn,
-            !selectedRole && styles.continueBtnDisabled,
-          ]}
-          onPress={handleContinue}
-          disabled={loading || !selectedRole}
-          activeOpacity={0.85}
-        >
-          {loading ? (
-            <Text style={styles.continueBtnText}>Setting up…</Text>
-          ) : (
-            <Text style={styles.continueBtnText}>Continue</Text>
-          )}
-        </TouchableOpacity>
+        <Animated.View entering={FadeInDown.delay(240).springify().damping(18)} style={styles.listHead}>
+          <PawIcon size={14} color={theme.primary} />
+          <Text style={[type.smallStrong, styles.flex, { color: theme.textSecondary }]}>
+            Pick the one that fits you best
+          </Text>
+        </Animated.View>
 
-        <TouchableOpacity
+        <View style={styles.roleList} accessibilityRole="radiogroup">
+          {ROLES.map((role, i) => (
+            <RoleCard
+              key={role.key}
+              role={role}
+              index={i}
+              selected={selectedRole === role.key}
+              onPress={() => setSelectedRole(role.key)}
+              disabled={loading}
+            />
+          ))}
+        </View>
+      </View>
+
+      <Animated.View entering={FadeInDown.delay(480).springify().damping(18)} style={styles.actions}>
+        <Button
+          title={loading ? "Setting up…" : "Continue"}
+          iconRight={loading ? undefined : "arrow-forward"}
+          onPress={handleContinue}
+          loading={loading}
+          disabled={!selectedRole}
+          size="lg"
+          fullWidth
+        />
+
+        <Pressable
           onPress={() =>
-            logout().catch((err) => Alert.alert("Error", err.message))
+            logout().catch((err) => Alert.alert("Error", getErrorMessage(err)))
           }
           disabled={loading}
-          style={styles.switchAccountBtn}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: loading }}
+          style={({ pressed }) => [
+            styles.switchAccountBtn,
+            { opacity: loading ? 0.5 : pressed ? 0.6 : 1 },
+          ]}
         >
-          <Text style={styles.switchAccountText}>Use a different account</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+          <Ionicons name="swap-horizontal" size={16} color={theme.textSecondary} />
+          <Text style={[type.bodyStrong, { color: theme.textSecondary }]}>Use a different account</Text>
+        </Pressable>
+      </Animated.View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: {
-    flex: 1,
-    justifyContent: "center",
+  content: { justifyContent: "space-between" },
+  flex: { flex: 1 },
+  center: { textAlign: "center" },
+  hero: { alignItems: "center", paddingTop: 24, marginBottom: 24 },
+  halo: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 1,
     alignItems: "center",
-    paddingHorizontal: 28,
-    paddingTop: 60,
-    paddingBottom: 40,
+    justifyContent: "center",
+    marginBottom: 16,
   },
-  emoji: { fontSize: 56, marginBottom: 12 },
-  title: {
-    fontSize: 30,
-    fontWeight: "900",
-    color: "#fff",
-    textAlign: "center",
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 15,
-    color: "rgba(255,255,255,0.8)",
-    textAlign: "center",
-    lineHeight: 22,
-    marginBottom: 36,
-  },
-  roleList: { width: "100%", gap: 12, marginBottom: 32 },
+  subtitle: { marginTop: 6, paddingHorizontal: 12 },
+  listHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 10 },
+  roleList: { gap: 12 },
   roleCard: {
-    backgroundColor: "rgba(255,255,255,0.15)",
-    borderRadius: 16,
-    paddingVertical: 16,
-    paddingHorizontal: 18,
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.2)",
-  },
-  roleCardSelected: {
-    backgroundColor: "rgba(255,255,255,0.95)",
-    borderColor: "#16a34a",
-  },
-  roleHeader: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 14,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    borderWidth: 1.5,
   },
-  roleEmoji: { fontSize: 32, marginRight: 14 },
-  roleTextWrap: { flex: 1 },
-  roleLabel: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#fff",
-    marginBottom: 2,
-  },
-  roleLabelSelected: { color: "#052e16" },
-  roleDesc: {
-    fontSize: 12,
-    color: "rgba(255,255,255,0.7)",
-    lineHeight: 16,
-  },
-  roleDescSelected: { color: "#4b5563" },
+  roleIcon: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  roleDesc: { marginTop: 2 },
   radio: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.5)",
     alignItems: "center",
     justifyContent: "center",
   },
-  radioSelected: {
-    borderColor: "#16a34a",
-  },
-  radioDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: "#16a34a",
-  },
-  continueBtn: {
-    backgroundColor: "#fff",
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 60,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 5,
-    width: "100%",
+  radioDot: { width: 12, height: 12, borderRadius: 6 },
+  actions: { marginTop: 28 },
+  switchAccountBtn: {
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    alignSelf: "center",
+    paddingVertical: 12,
+    marginTop: 8,
   },
-  continueBtnDisabled: {
-    opacity: 0.5,
-  },
-  continueBtnText: {
-    color: "#16a34a",
-    fontSize: 17,
-    fontWeight: "800",
-    letterSpacing: 0.3,
-  },
-  switchAccountBtn: { marginTop: 16, paddingVertical: 8 },
-  switchAccountText: { color: "rgba(255,255,255,0.85)", fontSize: 14 },
-  circle: { position: "absolute", borderRadius: 999, borderWidth: 60 },
-  circleTopRight: { width: 280, height: 280, top: -100, right: -100 },
-  circleBottomLeft: { width: 200, height: 200, bottom: -60, left: -80 },
 });

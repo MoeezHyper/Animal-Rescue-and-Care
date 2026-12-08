@@ -1,196 +1,186 @@
-import React, { useEffect, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  RefreshControl,
-} from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { donationApi, reportApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Badge } from "../../components/Badge";
+import { getErrorMessage } from "../../api/axiosClient";
+import {
+  Screen,
+  Card,
+  Badge,
+  StatCard,
+  SectionTitle,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  SkeletonList,
+} from "../../ui";
+import { DashboardHero, QuickActionTile, greetingFor } from "./DashboardKit";
+
+const ADMIN_ACTIONS = [
+  { icon: "analytics-outline", tone: "sky", label: "Health Overview", caption: "AI health trends", screen: "HealthOverview" },
+  { icon: "heart-circle-outline", tone: "mint", label: "Pet Health", caption: "Pets & checks", screen: "PetHealth" },
+  { icon: "megaphone-outline", tone: "rose", label: "Rescue Cases", caption: "Coordinate rescues", screen: "RescueCoordination" },
+  { icon: "gift-outline", tone: "peach", label: "Donations", caption: "Campaigns & gifts", screen: "DonationManage" },
+  { icon: "home-outline", tone: "lavender", label: "Adoptions", caption: "Listings", screen: "Adoption" },
+  { icon: "calendar-outline", tone: "butter", label: "Appointments", caption: "Vet bookings", screen: "Appointments" },
+];
 
 export default function AdminDashboardScreen({ navigation }) {
-  const { theme } = useTheme();
-  const { user, logout } = useAuth();
-  const [stats, setStats] = useState({ users: 0, reports: 0, donations: 0 });
+  const { theme, type, radius } = useTheme();
+  const { user } = useAuth();
   const [donStats, setDonStats] = useState(null);
   const [reports, setReports] = useState([]);
   const [reportTotal, setReportTotal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+  const [loaded, setLoaded] = useState(false); // UI only (skeletons + count-up)
+  const mountedRef = useRef(true);
 
-  useEffect(() => {
-    load();
+  // allSettled: one failing endpoint shouldn't blank the other section.
+  const load = useCallback(async () => {
+    const [donRes, repRes] = await Promise.allSettled([
+      donationApi.getStats(),
+      reportApi.getAll({ sort: "newest", limit: 5 }),
+    ]);
+    if (!mountedRef.current) return;
+    if (donRes.status === "fulfilled") setDonStats(donRes.value?.data?.stats || null);
+    if (repRes.status === "fulfilled") {
+      const list = repRes.value?.data?.reports || [];
+      setReports(list);
+      setReportTotal(repRes.value?.data?.total ?? list.length);
+    }
+    const failed = [donRes, repRes].find((r) => r.status === "rejected");
+    setError(failed ? getErrorMessage(failed.reason, "Couldn't load the dashboard.") : null);
   }, []);
 
-  const load = async () => {
-    try {
-      const [donRes, repRes] = await Promise.all([
-        donationApi.getStats(),
-        reportApi.getAll({ sort: "newest", limit: 5 }),
-      ]);
-      setDonStats(donRes.data.stats);
-      setReports(repRes.data.reports || []);
-      setReportTotal(repRes.data.total ?? (repRes.data.reports || []).length);
-    } catch (e) {}
-  };
+  useEffect(() => {
+    mountedRef.current = true;
+    load().finally(() => {
+      if (mountedRef.current) setLoaded(true);
+    });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [load]);
 
   const onRefresh = async () => {
+    if (refreshing) return;
     setRefreshing(true);
-    await load();
-    setRefreshing(false);
+    try {
+      await load();
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
   };
 
-  const ADMIN_ACTIONS = [
-    { emoji: "🏥", label: "Health Overview", screen: "HealthOverview" },
-    { emoji: "🐾", label: "Pet Health", screen: "PetHealth" },
-    { emoji: "📊", label: "Rescue Cases", screen: "RescueCoordination" },
-    { emoji: "💰", label: "Donations", screen: "Donation" },
-    { emoji: "🏠", label: "Adoptions", screen: "Adoption" },
-    { emoji: "🩺", label: "Appointments", screen: "Appointments" },
-  ];
+  const name = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.name;
+  const greeting = greetingFor();
+  const rose = theme.pastel.rose;
+  const donorCount = Number(donStats?.donor_count ?? donStats?.count ?? 0) || 0;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-      }
-    >
-      <View style={styles.header}>
-        <View>
-          <Text style={[styles.role, { color: theme.primary }]}>🛡️ Admin</Text>
-          <Text style={[styles.name, { color: theme.text }]}>
-            {user?.user_metadata?.full_name ||
-              user?.user_metadata?.name ||
-              user?.name}
-          </Text>
-        </View>
-      </View>
+    <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
+      <DashboardHero
+        kicker={`${greeting.text} ${greeting.emoji}`}
+        title={name}
+        subtitle="Here's how the rescue network is doing."
+        mascot="paw"
+        badge={{ icon: "shield-checkmark", label: "Admin" }}
+      />
+
+      {error ? (
+        <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />
+      ) : null}
 
       {/* Analytics */}
-      <Text style={[styles.section, { color: theme.text }]}>
-        Analytics Overview
-      </Text>
-      <View style={styles.row}>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>💰</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            PKR {donStats?.total?.toFixed(0) || 0}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Total Donations
-          </Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>📍</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {reportTotal}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Street Reports
-          </Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>📋</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {donStats?.count || 0}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Donors
-          </Text>
-        </Card>
-      </View>
+      <SectionTitle title="Analytics Overview" icon="stats-chart-outline" />
+      {loaded ? (
+        <View style={styles.row}>
+          <StatCard
+            value={`PKR ${Math.round(Number(donStats?.total) || 0)}`}
+            label="Total Donations"
+            icon="cash-outline"
+            tone="peach"
+            index={0}
+            accessibilityLabel={`Total Donations: PKR ${Math.round(Number(donStats?.total) || 0)}`}
+          />
+          <StatCard value={reportTotal} label="Street Reports" icon="megaphone-outline" tone="rose" countUp index={1} />
+          <StatCard value={donorCount} label="Donors" icon="people-outline" tone="mint" countUp index={2} />
+        </View>
+      ) : (
+        <View style={styles.row}>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} height={112} radius={radius.lg} style={styles.statSkeleton} />
+          ))}
+        </View>
+      )}
 
       {/* Quick Actions */}
-      <Text style={[styles.section, { color: theme.text }]}>Manage</Text>
+      <SectionTitle title="Manage" icon="grid-outline" subtitle="Jump into any area of the platform" />
       <View style={styles.grid}>
         {ADMIN_ACTIONS.map((a, i) => (
-          <View key={i} style={styles.gridItem}>
-            <TouchableOpacity
-              onPress={() => navigation.navigate(a.screen)}
-              style={styles.actionBtn}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.actionEmoji}>{a.emoji}</Text>
-              <Text style={[styles.actionLabel, { color: "#0f172a" }]}>
-                {a.label}
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <QuickActionTile
+            key={a.screen}
+            layout="row"
+            icon={a.icon}
+            tone={a.tone}
+            label={a.label}
+            caption={a.caption}
+            index={i}
+            onPress={() => navigation.navigate(a.screen)}
+            style={styles.gridItem}
+          />
         ))}
       </View>
 
       {/* Recent Reports */}
-      <Text style={[styles.section, { color: theme.text }]}>
-        Recent Street Reports
-      </Text>
-      {reports.slice(0, 5).map((r) => (
-        <Card key={r.id} style={styles.reportCard}>
-          <TouchableOpacity
-            style={{ flex: 1 }}
+      <SectionTitle title="Recent Street Reports" icon="paw-outline" />
+      {!loaded ? (
+        <SkeletonList count={3} />
+      ) : reports.length === 0 && !error ? (
+        <EmptyState
+          compact
+          mascot="cat"
+          title="No street reports yet"
+          message="Nothing reported — the streets are paws-itively calm."
+        />
+      ) : (
+        reports.slice(0, 5).map((r, i) => (
+          <Card
+            key={r.id}
+            index={i}
             onPress={() => navigation.navigate("ReportDetail", { id: r.id })}
+            accessibilityLabel={`Open report ${r.report_number}`}
           >
-            <Text style={[styles.reportNum, { color: theme.text }]}>
-              {r.report_number}
-            </Text>
-            <Text
-              style={[styles.reportDesc, { color: theme.textSecondary }]}
-              numberOfLines={1}
-            >
-              {r.description}
-            </Text>
-          </TouchableOpacity>
-          <Badge status={r.status} />
-        </Card>
-      ))}
-    </ScrollView>
+            <View style={styles.reportRow}>
+              <View style={[styles.reportIcon, { backgroundColor: rose.bg, borderRadius: radius.md }]}>
+                <Ionicons name="location" size={20} color={rose.fg} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
+                  {r.report_number}
+                </Text>
+                <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>
+                  {r.description}
+                </Text>
+              </View>
+              <Badge status={r.status} size="sm" />
+            </View>
+          </Card>
+        ))
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 24,
-  },
-  role: { fontSize: 13, fontWeight: "700" },
-  name: { fontSize: 22, fontWeight: "800" },
-  section: { fontSize: 17, fontWeight: "700", marginBottom: 12, marginTop: 12 },
-  row: { flexDirection: "row", gap: 10, marginBottom: 16 },
-  statCard: { flex: 1, alignItems: "center", paddingVertical: 16 },
-  statEmoji: { fontSize: 22, marginBottom: 4 },
-  statNum: { fontSize: 18, fontWeight: "800" },
-  statLabel: { fontSize: 10, marginTop: 2, textAlign: "center" },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginHorizontal: -6,
-    marginBottom: 16,
-  },
-  gridItem: { width: "50%", paddingHorizontal: 6, marginBottom: 12 },
-  actionBtn: {
-    paddingVertical: 18,
-    paddingHorizontal: 10,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    width: "100%",
-    backgroundColor: "#fff",
-  },
-  actionEmoji: { fontSize: 32, marginBottom: 8 },
-  actionLabel: { fontSize: 13, fontWeight: "700" },
-  reportCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  reportNum: { fontSize: 14, fontWeight: "700" },
-  reportDesc: { fontSize: 12, marginTop: 2 },
+  flex: { flex: 1 },
+  row: { flexDirection: "row", gap: 10 },
+  statSkeleton: { flex: 1, marginVertical: 6 },
+  grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -5 },
+  gridItem: { width: "50%", padding: 5 },
+  reportRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  reportIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
 });

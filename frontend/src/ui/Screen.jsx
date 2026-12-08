@@ -1,0 +1,145 @@
+// Safe-area aware screen container. Replaces the old
+//   <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 60 }}>
+// pattern (the hard-coded paddingTop: 60 guessed the status-bar height).
+//
+//   <Screen>…</Screen>                                   scrolling, padded, safe top
+//   <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>…</Screen>
+//   <Screen scroll={false}>…<FlatList contentContainerStyle={useScreenPadding()} /></Screen>
+//   <Screen edges={['top', 'bottom']}>…</Screen>         screens outside the tab bar (auth)
+//   <Screen footer={<Button title="Save" … />}>…</Screen> sticky bottom action
+//
+// Props
+//   scroll (true)        ScrollView vs plain View
+//   refreshing/onRefresh pull-to-refresh (tinted brand green)
+//   pattern (false)      faint paw-print background
+//   padded (true)        horizontal padding = space.screen (20)
+//   edges (['top'])      which safe-area edges to pad. Tab screens: ['top'] (the
+//                        tab bar handles the bottom). Auth/full-screen: ['top','bottom'].
+//   keyboard (true)      KeyboardAvoidingView on iOS (Android resizes natively)
+//   header / footer      fixed nodes above / below the scrolling area
+//   contentContainerStyle, style, scrollRef, scrollProps (passed to ScrollView)
+import React from 'react';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '../context/ThemeContext';
+import { PawPattern } from './Paw';
+
+// contentContainerStyle for FlatList/SectionList screens.
+export function useScreenPadding({ edges = ['top'], padded = true, extraBottom = 0 } = {}) {
+  const insets = useSafeAreaInsets();
+  const { space } = useTheme();
+  return {
+    paddingHorizontal: padded ? space.screen : 0,
+    paddingTop: (edges.includes('top') ? insets.top : 0) + space.md,
+    paddingBottom: (edges.includes('bottom') ? insets.bottom : 0) + space.xxxl + extraBottom,
+  };
+}
+
+export function Screen({
+  children,
+  scroll = true,
+  refreshing,
+  onRefresh,
+  pattern = false,
+  padded = true,
+  edges = ['top'],
+  keyboard = true,
+  header,
+  footer,
+  style,
+  contentContainerStyle,
+  scrollRef,
+  scrollProps,
+  testID,
+}) {
+  const { theme, space } = useTheme();
+  const insets = useSafeAreaInsets();
+  const padTop = edges.includes('top') ? insets.top : 0;
+  const padBottom = edges.includes('bottom') ? insets.bottom : 0;
+  const hasFixedHeader = !!header;
+
+  const content = scroll ? (
+    <ScrollView
+      ref={scrollRef}
+      style={styles.flex}
+      contentContainerStyle={[
+        {
+          paddingHorizontal: padded ? space.screen : 0,
+          paddingTop: hasFixedHeader ? space.sm : padTop + space.md,
+          paddingBottom: (footer ? space.lg : padBottom + space.xxxl),
+          flexGrow: 1,
+        },
+        contentContainerStyle,
+      ]}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl
+            refreshing={!!refreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+            progressBackgroundColor={theme.surface}
+            progressViewOffset={hasFixedHeader ? 0 : padTop}
+          />
+        ) : undefined
+      }
+      {...scrollProps}
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    <View
+      style={[
+        styles.flex,
+        { paddingTop: hasFixedHeader ? 0 : padTop, paddingHorizontal: padded ? space.screen : 0 },
+        contentContainerStyle,
+      ]}
+    >
+      {children}
+    </View>
+  );
+
+  const body = (
+    <>
+      {header ? <View style={{ paddingTop: padTop + space.sm, paddingHorizontal: padded ? space.screen : 0 }}>{header}</View> : null}
+      {content}
+      {footer ? (
+        <View
+          style={[
+            styles.footer,
+            {
+              paddingHorizontal: space.screen,
+              paddingBottom: padBottom + space.md,
+              backgroundColor: theme.background,
+              borderTopColor: theme.border,
+            },
+          ]}
+        >
+          {footer}
+        </View>
+      ) : null}
+    </>
+  );
+
+  return (
+    <View style={[styles.flex, { backgroundColor: theme.background }, style]} testID={testID}>
+      {pattern ? <PawPattern color={theme.pattern} opacity={0.045} /> : null}
+      {keyboard && Platform.OS === 'ios' ? (
+        <KeyboardAvoidingView behavior="padding" style={styles.flex}>
+          {body}
+        </KeyboardAvoidingView>
+      ) : (
+        body
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  footer: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
+});
+
+export default Screen;

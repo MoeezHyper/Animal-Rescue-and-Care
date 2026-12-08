@@ -1,5 +1,7 @@
 const supabase = require('../config/supabase');
-const { uploadFile } = require('../utils/storageUpload');
+const { uploadFile, removeStoredFile } = require('../utils/storageUpload');
+const { fail, handleError } = require('../utils/http');
+const { isUuid, cleanText, clampInt } = require('../utils/validation');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module 8 — Street Animal Reporting & Rescue Coordination
@@ -25,7 +27,6 @@ const REPORT_SELECT =
   '*, reporter:users!reporter_id(name, email), assignee:users!assigned_to(name, email)';
 const TIMELINE_SELECT = 'id, status, note, created_at, user_id, user:users!user_id(name, role)';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REPORT_NUMBER_RE = /^RPT-[A-Z0-9]{4,20}$/;
 
 const MAX_TEXT = 2000;
@@ -34,12 +35,10 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 const SORT_WINDOW = 500; // rows fetched when sorting by distance/urgency in JS
 
+const MAX_OFFSET = 10000;
+
 const isStaff = (role) => role === 'ngo' || role === 'admin';
-const clean = (v, max = MAX_TEXT) => {
-  if (v === undefined || v === null) return null;
-  const s = String(v).trim();
-  return s ? s.slice(0, max) : null;
-};
+const clean = (v, max = MAX_TEXT) => cleanText(v, max);
 
 // Parse a coordinate; returns undefined when absent, NaN when invalid.
 const parseCoord = (v, min, max) => {
@@ -59,8 +58,6 @@ const haversineKm = (lat1, lng1, lat2, lng2) => {
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 };
-
-const fail = (res, code, message) => res.status(code).json({ success: false, message });
 
 // Append a row to the coordination log. Never throws — the log is secondary to
 // the main write, so a failure here is logged rather than surfaced.
@@ -153,13 +150,16 @@ const createReport = async (req, res) => {
       })
       .select(REPORT_SELECT)
       .single();
-    if (error) throw error;
+    if (error) {
+      removeStoredFile(image_url, { prefix: 'reports/', label: 'Report image' });
+      throw error;
+    }
 
     await logUpdate(data.id, req.user.id, 'pending', 'Report submitted');
 
     res.status(201).json({ success: true, report: data, report_number: data.report_number });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'createReport');
   }
 };
 
@@ -173,8 +173,8 @@ const getReports = async (req, res) => {
     const role = req.user.role;
     const staff = isStaff(role);
 
-    const limit = Math.min(Math.max(parseInt(q.limit, 10) || DEFAULT_LIMIT, 1), MAX_LIMIT);
-    const offset = Math.max(parseInt(q.offset, 10) || 0, 0);
+    const limit = clampInt(q.limit, { min: 1, max: MAX_LIMIT, fallback: DEFAULT_LIMIT });
+    const offset = clampInt(q.offset, { min: 0, max: MAX_OFFSET, fallback: 0 });
 
     const statusList = q.status === 'open'
       ? ['pending', 'in_progress']
@@ -218,6 +218,8 @@ const getReports = async (req, res) => {
     query = jsSort ? query.range(0, SORT_WINDOW - 1) : query.range(offset, offset + limit - 1);
 
     const { data, error, count } = await query;
+    // Offset past the last row: an empty page, not an error.
+    if (error?.code === 'PGRST103') return res.json({ success: true, reports: [], total: count ?? 0, limit, offset, sort });
     if (error) throw error;
 
     let reports = data || [];
@@ -246,40 +248,45 @@ const getReports = async (req, res) => {
 
     res.json({ success: true, reports, total: count ?? reports.length, limit, offset, sort });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getReports');
   }
 };
 
 // ── GET /api/reports/stats ───────────────────────────────────────────────────
 const getReportStats = async (req, res) => {
   try {
-    let query = supabase.from('street_reports').select('status, assigned_to');
-    if (!isStaff(req.user.role) && req.user.role !== 'vet') query = query.eq('reporter_id', req.user.id);
-    const { data, error } = await query;
-    if (error) throw error;
-    const counts = { pending: 0, in_progress: 0, resolved: 0, closed: 0, total: 0, assigned_to_me: 0 };
-    for (const r of data || []) {
-      counts.total += 1;
-      if (counts[r.status] !== undefined) counts[r.status] += 1;
-      if (r.assigned_to === req.user.id && (r.status === 'pending' || r.status === 'in_progress')) {
-        counts.assigned_to_me += 1;
-      }
-    }
+    // Exact counts (not a row fetch) so totals stay right past PostgREST's row cap.
+    const scoped = !isStaff(req.user.role) && req.user.role !== 'vet';
+    const countWhere = (apply) => {
+      let query = supabase.from('street_reports').select('id', { count: 'exact', head: true });
+      if (scoped) query = query.eq('reporter_id', req.user.id);
+      return apply(query).then(({ count, error }) => {
+        if (error) throw error;
+        return count || 0;
+      });
+    };
+    const [total, assignedToMe, ...byStatus] = await Promise.all([
+      countWhere((q) => q),
+      countWhere((q) => q.eq('assigned_to', req.user.id).in('status', ['pending', 'in_progress'])),
+      ...STATUSES.map((status) => countWhere((q) => q.eq('status', status))),
+    ]);
+    const counts = { pending: 0, in_progress: 0, resolved: 0, closed: 0, total, assigned_to_me: assignedToMe };
+    STATUSES.forEach((status, i) => { counts[status] = byStatus[i]; });
     res.json({ success: true, counts });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getReportStats');
   }
 };
 
 // ── GET /api/reports/:id ─────────────────────────────────────────────────────
 const getReport = async (req, res) => {
   try {
-    if (!UUID_RE.test(req.params.id)) return fail(res, 404, 'Report not found');
+    if (!isUuid(req.params.id)) return fail(res, 404, 'Report not found');
     const report = await loadVisibleReport(req, 'id', req.params.id);
     if (!report) return fail(res, 404, 'Report not found');
     res.json({ success: true, report: await withTimeline(report) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getReport');
   }
 };
 
@@ -294,13 +301,13 @@ const trackReport = async (req, res) => {
     if (!report) return fail(res, 404, 'No report found with that ID');
     res.json({ success: true, report: await withTimeline(report) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'trackReport');
   }
 };
 
 // Loads a report for a write action (no visibility filtering — callers check).
 const loadForWrite = async (id) => {
-  if (!UUID_RE.test(id)) return null;
+  if (!isUuid(id)) return null;
   const { data, error } = await supabase
     .from('street_reports')
     .select('id, reporter_id, assigned_to, status, report_number')
@@ -363,7 +370,7 @@ const updateReportStatus = async (req, res) => {
 
     res.json({ success: true, report: await reloadDetail(report.id) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'updateReportStatus');
   }
 };
 
@@ -380,7 +387,7 @@ const assignReport = async (req, res) => {
     let assigneeName = req.user.name;
     if (req.user.role === 'admin') {
       const target = clean(req.body?.user_id, 64);
-      if (!target || !UUID_RE.test(target)) return fail(res, 400, 'user_id of an NGO rescuer is required.');
+      if (!target || !isUuid(target)) return fail(res, 400, 'user_id of an NGO rescuer is required.');
       const { data: ngo, error } = await supabase
         .from('users').select('id, name, role').eq('id', target).maybeSingle();
       if (error) throw error;
@@ -396,11 +403,19 @@ const assignReport = async (req, res) => {
       return fail(res, 400, 'Report is already assigned to this rescuer.');
     }
 
-    const { error } = await supabase
+    // Optimistic guard: only write if status and assignee are still what we checked,
+    // so two rescuers can't both accept, and a just-closed report isn't reopened.
+    let query = supabase
       .from('street_reports')
       .update({ assigned_to: assigneeId, status: 'in_progress', updated_at: new Date().toISOString() })
-      .eq('id', report.id);
+      .eq('id', report.id)
+      .eq('status', report.status);
+    query = report.assigned_to ? query.eq('assigned_to', report.assigned_to) : query.is('assigned_to', null);
+    const { data: updated, error } = await query.select('id');
     if (error) throw error;
+    if (!updated?.length) {
+      return fail(res, 409, 'This case was just updated by another rescuer. Please refresh.');
+    }
 
     const note = clean(req.body?.note, MAX_NOTE);
     const text = assigneeId === req.user.id
@@ -410,7 +425,7 @@ const assignReport = async (req, res) => {
 
     res.json({ success: true, report: await reloadDetail(report.id) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'assignReport');
   }
 };
 
@@ -435,11 +450,13 @@ const addReportNote = async (req, res) => {
       .single();
     if (error) throw error;
 
-    await supabase.from('street_reports').update({ updated_at: new Date().toISOString() }).eq('id', report.id);
+    const { error: touchErr } = await supabase
+      .from('street_reports').update({ updated_at: new Date().toISOString() }).eq('id', report.id);
+    if (touchErr) console.error('report updated_at touch failed:', touchErr.message);
 
     res.status(201).json({ success: true, update: data });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'addReportNote');
   }
 };
 
@@ -451,7 +468,7 @@ const getRescuers = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, rescuers: data || [] });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getRescuers');
   }
 };
 

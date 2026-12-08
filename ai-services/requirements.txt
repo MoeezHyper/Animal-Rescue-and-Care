@@ -1,9 +1,11 @@
 # Animal Rescue AI Services - Requirements
+# Packages marked (runtime) are not imported by app.py directly but are needed
+# at runtime; (pin) entries lock a transitive dependency to the tested version.
 
 # Core web framework
 flask==3.1.3
 flask-cors==6.0.2
-gunicorn==22.0.0
+gunicorn==22.0.0          # (runtime) production WSGI server: gunicorn app:app
 
 # tensorflow-hub imports pkg_resources, which setuptools removed in v81+
 setuptools<81
@@ -12,23 +14,23 @@ setuptools<81
 python-dotenv==1.2.2
 
 # Image processing
-Pillow==10.3.0
+Pillow==12.3.0            # version installed and tested in the venv
 
 # Audio processing
 librosa==0.10.2
-imageio-ffmpeg==0.5.1
+imageio-ffmpeg==0.5.1     # ffmpeg fallback for m4a/aac/webm/3gp recordings
 
 # Deep learning
 tensorflow==2.16.1
 tensorflow-hub==0.16.1
 numpy==1.26.4
-scipy==1.13.1
-scikit-learn==1.6.1
+scipy==1.13.1             # (pin) used by librosa / scikit-learn
+scikit-learn==1.6.1       # (runtime) needed to unpickle the emotion classifiers
 joblib==1.4.2
 
 # OCR for veterinary reports (models ship inside the wheel; PDFs via PyMuPDF)
 rapidocr-onnxruntime==1.3.24
-onnxruntime==1.23.2
+onnxruntime==1.23.2       # (runtime) inference backend for RapidOCR
 pymupdf==1.24.10
 
 # YOLOv8 (pulls in torch/torchvision)

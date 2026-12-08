@@ -1,17 +1,24 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Alert } from "react-native";
+import { Alert, AppState } from "react-native";
 import { supabase } from "../config/supabase";
 import { axiosClient } from "../api/axiosClient";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import { clearAppointmentReminders } from "../utils/appointmentReminders";
+import { clearVaccineReminders } from "../utils/vaccineReminders";
 
 WebBrowser.maybeCompleteAuthSession();
 
 const AuthContext = createContext(null);
 const RECOVERY_FLAG_KEY = "auth:recovery-session";
 const APP_SCHEME = "animalrescue";
+// Last role /auth/me returned, per user id. Only a UI fallback for when the
+// backend is briefly unreachable — every request is still checked server-side.
+const ROLE_CACHE_PREFIX = "auth:role:";
+const KNOWN_ROLES = ["user", "vet", "ngo", "admin"];
+// Retry delays after a transient /auth/me failure (503, 5xx, timeout, offline).
+const ROLE_RETRY_DELAYS_MS = [3000, 8000, 20000, 45000];
 
 const createAppRedirectUrl = (path) =>
   Linking.createURL(path, { scheme: APP_SCHEME });
@@ -28,6 +35,12 @@ export const AuthProvider = ({ children }) => {
   // user_metadata is user-editable and must not decide what the UI shows.
   const [role, setRole] = useState("user");
   const profileRequestId = useRef(0);
+  // User whose role is being resolved, and whether the last /auth/me attempt
+  // failed transiently (so it gets retried instead of sticking on "user").
+  const roleUserIdRef = useRef(null);
+  const roleFetchFailedRef = useRef(false);
+  const roleRetryTimer = useRef(null);
+  const roleRetryAttempt = useRef(0);
   // Bumped on every handleSession call so a slow, older call (e.g. still
   // waiting on /auth/me) can't overwrite a newer state such as a sign-out.
   const sessionSeq = useRef(0);
@@ -165,9 +178,18 @@ export const AuthProvider = ({ children }) => {
       handleDeepLink(url);
     });
 
+    // Back in the foreground: retry a role lookup that failed earlier.
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active" && roleFetchFailedRef.current && roleUserIdRef.current) {
+        retryProfileRole();
+      }
+    });
+
     return () => {
       subscription.unsubscribe();
       linkingSub.remove();
+      appStateSub.remove();
+      clearRoleRetry();
     };
   }, []);
 
@@ -175,17 +197,59 @@ export const AuthProvider = ({ children }) => {
   const hasChosenRole = (userObj) =>
     Boolean(userObj?.user_metadata?.role || userObj?.user_metadata?.role_selected);
 
-  const loadProfileRole = async () => {
+  const clearRoleRetry = () => {
+    if (roleRetryTimer.current) clearTimeout(roleRetryTimer.current);
+    roleRetryTimer.current = null;
+  };
+
+  const retryProfileRole = () => {
+    clearRoleRetry();
+    const userId = roleUserIdRef.current;
+    if (userId) loadProfileRole(userId, { isRetry: true });
+  };
+
+  const loadProfileRole = async (userId, { isRetry = false } = {}) => {
     const requestId = ++profileRequestId.current;
+    clearRoleRetry();
+    if (!isRetry) roleRetryAttempt.current = 0;
+    roleUserIdRef.current = userId || null;
+    const cacheKey = userId ? `${ROLE_CACHE_PREFIX}${userId}` : null;
     try {
       // Short timeout so a slow/offline backend doesn't stall sign-in.
       const { data } = await axiosClient.get("/auth/me", { timeout: 8000 });
-      if (requestId === profileRequestId.current) {
-        setRole(data?.user?.role || "user");
+      if (requestId !== profileRequestId.current) return;
+      const nextRole = KNOWN_ROLES.includes(data?.user?.role) ? data.user.role : "user";
+      roleFetchFailedRef.current = false;
+      roleRetryAttempt.current = 0;
+      setRole(nextRole);
+      if (cacheKey) AsyncStorage.setItem(cacheKey, nextRole).catch(() => {});
+    } catch (err) {
+      if (requestId !== profileRequestId.current) return;
+      if (err?.status === 401 || err?.status === 403) {
+        // A real auth answer: least privilege.
+        roleFetchFailedRef.current = false;
+        setRole("user");
+        return;
       }
-    } catch (_err) {
-      // Backend unreachable: fall back to least privilege.
-      if (requestId === profileRequestId.current) setRole("user");
+      // Transient (503 "Authentication service unavailable", 5xx, timeout,
+      // offline): keep the last known role for this account and try again,
+      // instead of showing a vet/NGO/admin the pet-owner UI all session.
+      roleFetchFailedRef.current = true;
+      let cached = null;
+      if (cacheKey) {
+        try {
+          cached = await AsyncStorage.getItem(cacheKey);
+        } catch (_storageErr) {
+          cached = null;
+        }
+      }
+      if (requestId !== profileRequestId.current) return;
+      setRole(KNOWN_ROLES.includes(cached) ? cached : "user");
+      const delay = ROLE_RETRY_DELAYS_MS[roleRetryAttempt.current];
+      if (delay !== undefined) {
+        roleRetryAttempt.current += 1;
+        roleRetryTimer.current = setTimeout(retryProfileRole, delay);
+      }
     }
   };
 
@@ -199,11 +263,19 @@ export const AuthProvider = ({ children }) => {
     if (session?.access_token) {
       axiosClient.defaults.headers.common["Authorization"] =
         `Bearer ${session.access_token}`;
-      // A token refresh doesn't change who the user is — only the header.
-      if (event !== "TOKEN_REFRESHED") await loadProfileRole();
+      // A token refresh doesn't change who the user is — only the header —
+      // unless the last role lookup failed and is still worth retrying.
+      if (event !== "TOKEN_REFRESHED") {
+        await loadProfileRole(userObj?.id);
+      } else if (roleFetchFailedRef.current) {
+        retryProfileRole();
+      }
     } else {
       delete axiosClient.defaults.headers.common["Authorization"];
       profileRequestId.current += 1;
+      roleUserIdRef.current = null;
+      roleFetchFailedRef.current = false;
+      clearRoleRetry();
       setRole("user");
     }
 
@@ -245,6 +317,8 @@ export const AuthProvider = ({ children }) => {
         "/auth/email-available",
         {
           params: { email: normalizedEmail },
+          // Only a pre-check: don't make sign-up wait 30 s if the backend is down.
+          timeout: 8000,
         },
       );
 
@@ -410,6 +484,11 @@ export const AuthProvider = ({ children }) => {
       await clearAppointmentReminders();
     } catch (_err) {
       // Reminders are best-effort; never block logout.
+    }
+    try {
+      await clearVaccineReminders();
+    } catch (_err) {
+      // Same: best-effort.
     }
     await signOutSafely();
   };

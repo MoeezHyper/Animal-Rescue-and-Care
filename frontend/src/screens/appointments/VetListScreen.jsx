@@ -1,14 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, FlatList, RefreshControl } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { vetApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Input } from "../../components/Input";
-import { Badge } from "../../components/Badge";
+import { Screen, useScreenPadding, ScreenHeader, Card, Input, Badge, Avatar, EmptyState, ErrorState, SkeletonList, PawIcon } from "../../ui";
 import { formatFee } from "../../utils/appointmentFormat";
+import { errorMessage } from "../../utils/screenHelpers";
+
+function Meta({ icon, label }) {
+  const { theme, type } = useTheme();
+  return (
+    <View style={[styles.meta, { backgroundColor: theme.surfaceAlt }]}>
+      <Ionicons name={icon} size={12} color={theme.textSecondary} />
+      <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{label}</Text>
+    </View>
+  );
+}
 
 export default function VetListScreen({ navigation }) {
-  const { theme } = useTheme();
+  const { theme, type } = useTheme();
+  const pad = useScreenPadding();
   const [vets, setVets] = useState([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -23,7 +34,7 @@ export default function VetListScreen({ navigation }) {
       const res = await vetApi.list(q);
       if (id === reqId.current) setVets(res.data.vets || []);
     } catch (e) {
-      if (id === reqId.current) setError(e.message);
+      if (id === reqId.current) setError(errorMessage(e, "Could not load vets."));
     } finally {
       if (id === reqId.current) setLoading(false);
     }
@@ -35,77 +46,123 @@ export default function VetListScreen({ navigation }) {
     return () => clearTimeout(t);
   }, [query, load]);
 
+  // Responses that arrive after unmount are ignored.
+  useEffect(() => () => { reqId.current += 1; }, []);
+
   const onRefresh = async () => {
     setRefreshing(true);
     await load(query.trim());
     setRefreshing(false);
   };
 
-  const renderVet = ({ item: v }) => (
-    <TouchableOpacity activeOpacity={0.85} onPress={() => navigation.navigate("VetProfile", { vetId: v.id, vetName: v.name })}>
-      <Card style={styles.card}>
-        <View style={[styles.avatar, { backgroundColor: theme.primaryLight }]}>
-          <Text style={styles.avatarText}>🩺</Text>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.name, { color: theme.text }]}>Dr. {v.name}</Text>
-          <Text style={[styles.spec, { color: theme.accent }]}>{v.specialization || "General veterinarian"}</Text>
-          {!!v.clinic_name && <Text style={[styles.meta, { color: theme.textSecondary }]}>🏥 {v.clinic_name}</Text>}
-          <View style={styles.row}>
-            {v.experience_years !== null && v.experience_years !== undefined && (
-              <Text style={[styles.meta, { color: theme.textSecondary }]}>⭐ {v.experience_years} yrs exp.</Text>
+  const renderVet = ({ item: v, index }) => {
+    const fee = formatFee(v.consultation_fee);
+    const hasExp = v.experience_years !== null && v.experience_years !== undefined;
+    return (
+      <Card
+        index={index}
+        onPress={() => navigation.navigate("VetProfile", { vetId: v.id, vetName: v.name })}
+        accessibilityLabel={`Open Dr. ${v.name}'s profile`}
+      >
+        <View style={styles.cardRow}>
+          <Avatar name={`Dr. ${v.name}`} size={54} ring />
+          <View style={styles.flex}>
+            <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {v.name}</Text>
+            <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1}>
+              {v.specialization || "General veterinarian"}
+            </Text>
+            {!!v.clinic_name && (
+              <View style={styles.clinicRow}>
+                <Ionicons name="business-outline" size={13} color={theme.textMuted} />
+                <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{v.clinic_name}</Text>
+              </View>
             )}
-            {!!formatFee(v.consultation_fee) && <Text style={[styles.meta, { color: theme.textSecondary }]}>💵 {formatFee(v.consultation_fee)}</Text>}
+            {(hasExp || !!fee) && (
+              <View style={styles.metaRow}>
+                {hasExp && <Meta icon="ribbon-outline" label={`${v.experience_years} yrs exp.`} />}
+                {!!fee && <Meta icon="cash-outline" label={fee} />}
+              </View>
+            )}
+          </View>
+          <View style={styles.right}>
+            {v.has_availability
+              ? <Badge label="BOOKABLE" status="available" size="sm" dot />
+              : <Badge label="NO HOURS" status="closed" size="sm" />}
+            <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
           </View>
         </View>
-        <View style={{ alignItems: "flex-end", gap: 8 }}>
-          {v.has_availability ? <Badge label="BOOKABLE" status="available" /> : <Badge label="NO HOURS" status="closed" />}
-          <Text style={{ color: theme.textSecondary, fontSize: 18 }}>→</Text>
-        </View>
       </Card>
-    </TouchableOpacity>
-  );
+    );
+  };
+
+  const showCount = !loading && !error && vets.length > 0;
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.background }}>
+    <Screen scroll={false} padded={false} edges={[]}>
       <FlatList
         data={vets}
-        keyExtractor={(v) => v.id}
+        keyExtractor={(v, i) => String(v.id ?? i)}
         renderItem={renderVet}
-        contentContainerStyle={styles.container}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}
+        contentContainerStyle={pad}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+            progressBackgroundColor={theme.surface}
+            progressViewOffset={pad.paddingTop}
+          />
+        }
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View>
-            <TouchableOpacity onPress={() => navigation.goBack()}>
-              <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-            </TouchableOpacity>
-            <Text style={[styles.title, { color: theme.text }]}>🩺 Find a Vet</Text>
-            <Input placeholder="Search by name, specialization or clinic" value={query} onChangeText={setQuery} leftIcon={<Text>🔍</Text>} autoCapitalize="none" />
-            {loading && <ActivityIndicator color={theme.primary} style={{ marginVertical: 20 }} />}
-            {!!error && <Text style={[styles.empty, { color: theme.error }]}>{error}</Text>}
+            <ScreenHeader title="Find a Vet" emoji="🩺" tone="sky" subtitle="Trusted care, a tap away" />
+            <Input
+              placeholder="Search by name, specialization or clinic"
+              value={query}
+              onChangeText={setQuery}
+              leftIcon="search"
+              autoCapitalize="none"
+              returnKeyType="search"
+              accessibilityLabel="Search vets"
+            />
+            {showCount && (
+              <View style={styles.countRow}>
+                <PawIcon size={14} color={theme.primary} />
+                <Text style={[type.caption, { color: theme.textSecondary }]}>
+                  {vets.length} {vets.length === 1 ? "vet" : "vets"} {query.trim() ? "found" : "ready to help"}
+                </Text>
+              </View>
+            )}
+            {/* Skeletons only when nothing is on screen yet; keep earlier results visible otherwise. */}
+            {loading && vets.length === 0 && <SkeletonList count={4} />}
+            {!!error && (
+              <ErrorState compact={vets.length > 0} message={error} onRetry={() => { setLoading(true); load(query.trim()); }} retrying={loading} />
+            )}
           </View>
         }
         ListEmptyComponent={
           !loading && !error ? (
-            <Text style={[styles.empty, { color: theme.textSecondary }]}>{query ? "No vets match your search" : "No vets registered yet"}</Text>
+            query ? (
+              <EmptyState compact emoji="🔍" tone="sky" title="No vets match your search" message="Try a different name, clinic or specialization." />
+            ) : (
+              <EmptyState compact mascot="cat" tone="sky" title="No vets registered yet" message="Check back soon — new vets are joining all the time." />
+            )
           ) : null
         }
       />
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  title: { fontSize: 24, fontWeight: "800", marginBottom: 16 },
-  card: { flexDirection: "row", alignItems: "center", gap: 12 },
-  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
-  avatarText: { fontSize: 24 },
-  name: { fontSize: 16, fontWeight: "700" },
-  spec: { fontSize: 13, fontWeight: "600", marginTop: 2 },
-  meta: { fontSize: 12, marginTop: 3 },
-  row: { flexDirection: "row", gap: 12, flexWrap: "wrap" },
-  empty: { textAlign: "center", fontSize: 14, marginTop: 30 },
+  flex: { flex: 1 },
+  cardRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  clinicRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
+  metaRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
+  meta: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999 },
+  right: { alignItems: "flex-end", justifyContent: "space-between", alignSelf: "stretch", gap: 8 },
+  countRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2, marginBottom: 4, marginLeft: 2 },
 });

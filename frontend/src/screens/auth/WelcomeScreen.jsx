@@ -1,114 +1,213 @@
-import React, { useRef, useEffect } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Animated, ImageBackground, Dimensions, StatusBar,
-} from 'react-native';
+import React from 'react';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useTheme } from '../../context/ThemeContext';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../context/ThemeContext';
+import { Screen, Button, Mascot, PawIcon, enteringFor } from '../../ui';
 
-const { width, height } = Dimensions.get('window');
+const FEATURES = [
+  { key: 'ai', label: 'AI Health Checks', icon: 'sparkles', tone: 'sky' },
+  { key: 'report', label: 'Report Street Animals', icon: 'location', tone: 'peach' },
+  { key: 'adopt', label: 'Pet Adoption', icon: 'home', tone: 'mint' },
+  { key: 'vaccine', label: 'Vaccination Tracking', icon: 'medkit', tone: 'sky' },
+];
+
+// Little paws that pop in around the mascot, all in the brand mint so the
+// pastels stay with the feature tiles. [top, left, size, rotation]
+const HERO_PAWS = [
+  [6, 18, 22, -24],
+  [22, 182, 18, 18],
+  [128, 4, 16, 12],
+  [140, 190, 24, -14],
+];
+
+const HERO = 200;
+
+// Mascot in a soft halo with paws popping in around it (plays once on mount).
+function WelcomeHero() {
+  const { theme, shadow } = useTheme();
+  return (
+    <View style={styles.hero}>
+      <Animated.View
+        entering={ZoomIn.springify().damping(14).stiffness(140)}
+        style={[styles.halo, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft }]}
+      >
+        <View style={[styles.haloInner, { backgroundColor: theme.surface }, shadow.lg]}>
+          <Mascot name="dog" size={122} />
+        </View>
+      </Animated.View>
+      {HERO_PAWS.map(([top, left, size, rot], i) => (
+        <Animated.View
+          key={i}
+          entering={ZoomIn.delay(380 + i * 110).springify().damping(12)}
+          style={[styles.heroPaw, { top, left }]}
+          pointerEvents="none"
+        >
+          <View style={{ transform: [{ rotate: `${rot}deg` }] }}>
+            <PawIcon size={size} color={theme.pastel.mint.fg} heart={i === 3} />
+          </View>
+        </Animated.View>
+      ))}
+    </View>
+  );
+}
+
+function FeatureTile({ feature, index }) {
+  const { theme, type, radius } = useTheme();
+  const p = theme.pastel[feature.tone];
+  return (
+    <Animated.View
+      entering={enteringFor(index, { delay: 420 })}
+      style={[
+        styles.tile,
+        { backgroundColor: theme.surface, borderColor: theme.border, borderRadius: radius.lg },
+      ]}
+    >
+      <View style={[styles.tileIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+        <Ionicons name={feature.icon} size={18} color={p.fg} />
+      </View>
+      <Text style={[type.smallStrong, styles.tileText, { color: theme.text }]} numberOfLines={2}>
+        {feature.label}
+      </Text>
+    </Animated.View>
+  );
+}
 
 export default function WelcomeScreen({ navigation }) {
-  const { theme } = useTheme();
   const { completeWelcome } = useAuth();
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(40)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(fadeAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
-      Animated.spring(slideAnim, { toValue: 0, tension: 60, friction: 8, useNativeDriver: true }),
-    ]).start();
-  }, []);
+  const { theme, type, radius } = useTheme();
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" />
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
       <LinearGradient
-        colors={['#052e16', '#16a34a', '#22d3ee']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        colors={[theme.primarySoft, theme.primaryLight, theme.background]}
+        locations={[0, 0.42, 0.85]}
         style={StyleSheet.absoluteFill}
+        pointerEvents="none"
       />
+      <Screen
+        edges={['top', 'bottom']}
+        pattern
+        style={styles.transparent}
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.top}>
+          <WelcomeHero />
 
-      {/* Decorative circles */}
-      <View style={[styles.circle, styles.circleTopRight, { borderColor: 'rgba(255,255,255,0.15)' }]} />
-      <View style={[styles.circle, styles.circleBottomLeft, { borderColor: 'rgba(255,255,255,0.1)' }]} />
+          <Animated.View
+            entering={FadeInDown.delay(160).springify().damping(18)}
+            style={[styles.kicker, { backgroundColor: theme.surface, borderColor: theme.primarySoft, borderRadius: radius.pill }]}
+          >
+            <Text style={[type.caption, { color: theme.primary }]}>Welcome, friend!</Text>
+          </Animated.View>
 
-      <Animated.View style={[styles.content, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-        <Text style={styles.emoji}>🐾</Text>
-        <Text style={styles.title}>Animal Rescue{'\n'}& Care</Text>
-        <Text style={styles.subtitle}>
-          Protecting, healing, and connecting{'\n'}animals with loving homes.
-        </Text>
+          <Animated.View entering={FadeInDown.delay(230).springify().damping(18)} style={styles.titleWrap}>
+            <Text
+              style={[type.display, styles.center, { color: theme.text }]}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              numberOfLines={3}
+              accessibilityRole="header"
+            >
+              Integrated Animal{'\n'}Welfare and{'\n'}
+              <Text style={{ color: theme.primary }}>Rescue System</Text>
+            </Text>
+          </Animated.View>
 
-        <View style={styles.features}>
-          {['🏥 AI-Powered Health Detection', '🗺️ Report Street Animals', '🏠 Pet Adoption Platform', '💉 Vaccination Tracking'].map((feat, i) => (
-            <View key={i} style={styles.featureItem}>
-              <Text style={styles.featureText}>{feat}</Text>
-            </View>
-          ))}
+          <Animated.Text
+            entering={FadeInDown.delay(300).springify().damping(18)}
+            style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
+          >
+            Protecting, healing, and connecting animals with loving homes.
+          </Animated.Text>
+
+          <View style={styles.grid}>
+            {FEATURES.map((f, i) => (
+              <FeatureTile key={f.key} feature={f} index={i} />
+            ))}
+          </View>
         </View>
 
-        <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={async () => {
-            await completeWelcome();
-            navigation.navigate('Login');
-          }}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryBtnText}>Get Started</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          onPress={async () => {
-            await completeWelcome();
-            navigation.navigate('Register');
-          }} 
-          style={styles.secondaryBtn}
-        >
-          <Text style={styles.secondaryBtnText}>
-            New here? <Text style={{ fontWeight: '700' }}>Create Account</Text>
-          </Text>
-        </TouchableOpacity>
-      </Animated.View>
+        <Animated.View entering={FadeInDown.delay(640).springify().damping(18)} style={styles.actions}>
+          <Button
+            title="Get Started"
+            iconRight="arrow-forward"
+            size="lg"
+            fullWidth
+            onPress={async () => {
+              await completeWelcome();
+              navigation.navigate('Login');
+            }}
+          />
+          <Pressable
+            onPress={async () => {
+              await completeWelcome();
+              navigation.navigate('Register');
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="New here? Create Account"
+            style={({ pressed }) => [styles.secondaryBtn, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Text style={[type.body, { color: theme.textSecondary }]}>
+              New here? <Text style={{ color: theme.primary, fontWeight: '700' }}>Create Account</Text>
+            </Text>
+          </Pressable>
+        </Animated.View>
+      </Screen>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 32, paddingTop: 60 },
-  emoji: { fontSize: 72, marginBottom: 16 },
-  title: { fontSize: 38, fontWeight: '900', color: '#fff', textAlign: 'center', lineHeight: 46, marginBottom: 12 },
-  subtitle: { fontSize: 15, color: 'rgba(255,255,255,0.8)', textAlign: 'center', lineHeight: 22, marginBottom: 36 },
-  features: { width: '100%', marginBottom: 40, gap: 10 },
-  featureItem: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+  root: { flex: 1 },
+  transparent: { backgroundColor: 'transparent' },
+  content: { justifyContent: 'space-between' },
+  top: { alignItems: 'center' },
+  hero: { width: HERO + 16, height: HERO - 24, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  halo: {
+    width: 164,
+    height: 164,
+    borderRadius: 82,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  featureText: { color: '#fff', fontSize: 14, fontWeight: '500' },
-  primaryBtn: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 60,
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 5,
+  haloInner: { width: 138, height: 138, borderRadius: 69, alignItems: 'center', justifyContent: 'center' },
+  heroPaw: { position: 'absolute' },
+  kicker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    marginTop: 8,
   },
-  primaryBtnText: { color: '#16a34a', fontSize: 17, fontWeight: '800', letterSpacing: 0.3 },
-  secondaryBtn: { paddingVertical: 8 },
-  secondaryBtnText: { color: 'rgba(255,255,255,0.85)', fontSize: 14 },
-  circle: { position: 'absolute', borderRadius: 999, borderWidth: 60 },
-  circleTopRight: { width: 280, height: 280, top: -100, right: -100 },
-  circleBottomLeft: { width: 200, height: 200, bottom: -60, left: -80 },
+  titleWrap: { alignSelf: 'stretch', marginTop: 12 },
+  center: { textAlign: 'center' },
+  subtitle: { marginTop: 8, paddingHorizontal: 12 },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+    alignSelf: 'stretch',
+    marginTop: 22,
+  },
+  tile: {
+    width: '48.5%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderWidth: 1,
+    minHeight: 58,
+  },
+  tileIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  tileText: { flex: 1 },
+  actions: { alignSelf: 'stretch', marginTop: 24 },
+  secondaryBtn: { alignSelf: 'center', paddingVertical: 12, marginTop: 4 },
 });

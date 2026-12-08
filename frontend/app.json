@@ -1,28 +1,30 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "Integrated Animal Welfare and Rescue System",
     "slug": "frontend",
     "scheme": "animalrescue",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "primaryColor": "#16A34A",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#16A34A"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.animalrescue.care"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#16A34A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.anonymous.frontend"
+      "package": "com.animalrescue.care"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -42,7 +44,8 @@
           "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to geo-tag street animal reports."
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      "expo-font"
     ],
     "extra": {
       "eas": {

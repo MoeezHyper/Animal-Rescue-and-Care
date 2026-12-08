@@ -1,14 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
-  ActivityIndicator,
-  Linking,
-} from "react-native";
+import { View, Text, StyleSheet, Alert, Linking } from "react-native";
 import {
   useAudioRecorder,
   useAudioRecorderState,
@@ -18,10 +9,11 @@ import {
   createAudioPlayer,
 } from "expo-audio";
 import * as DocumentPicker from "expo-document-picker";
+import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Button } from "../../components/Button";
+import { Badge, Button, Card, Screen, ScreenHeader } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
 import { invalidateAICache } from "../../utils/petHealthCache";
 import {
@@ -30,26 +22,45 @@ import {
   extractPrediction,
   toFraction,
 } from "./aiHelpers";
+import {
+  AiNoticeCard,
+  AnalyzingCard,
+  InfoNote,
+  MicButton,
+  OrDivider,
+  ResultCard,
+  ResultHero,
+  RoundIconButton,
+  ScoreBar,
+  TipBox,
+  Waveform,
+  confLabel,
+  confTone,
+} from "./aiUi";
 
-const EMOTION_COLORS = {
-  Angry: "#ef4444",
-  Defense: "#f59e0b",
-  Distressed: "#8b5cf6",
-  Fighting: "#dc2626",
-  Happy: "#22c55e",
-  Calm: "#10b981",
-  Neutral: "#64748b",
+// Pastel tone + emoji per emotion the models can return.
+const EMOTION_META = {
+  Angry: { tone: "rose", emoji: "😠" },
+  Defense: { tone: "peach", emoji: "🛡️" },
+  Distressed: { tone: "lavender", emoji: "😟" },
+  Fighting: { tone: "rose", emoji: "💢" },
+  Happy: { tone: "mint", emoji: "😊" },
+  Calm: { tone: "mint", emoji: "😌" },
+  Neutral: { tone: "sky", emoji: "😐" },
 };
+const metaFor = (emotion) => EMOTION_META[emotion] || { tone: "lavender", emoji: "🐾" };
 
 const PET_CONFIG = {
   cat: {
-    title: "🐱 Cat Emotion Detection",
+    emoji: "🐱",
+    title: "Cat Emotion Detection",
     subtitle: "Record or upload cat sounds to detect feline emotion using AI",
     detect: (formData) => aiApi.detectCatEmotion(formData),
     showBreakdown: true,
   },
   dog: {
-    title: "🐶 Dog Emotion Detection",
+    emoji: "🐶",
+    title: "Dog Emotion Detection",
     subtitle: "Record or upload dog sounds to detect canine emotion using AI",
     detect: (formData) => aiApi.detectDogEmotion(formData),
     showBreakdown: true,
@@ -66,7 +77,7 @@ const formatDuration = (ms = 0) => {
 };
 
 export default function EmotionDetectionBaseScreen({ navigation, route, petType }) {
-  const { theme } = useTheme();
+  const { theme, type, radius } = useTheme();
   const routePetId = route?.params?.petId || null;
   const [selectedPetId, setSelectedPetId] = useState("");
   const petId = routePetId || selectedPetId || null;
@@ -77,6 +88,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
   const lastUploadAtRef = useRef(0);
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
+  const sendingRef = useRef(false);
 
   // Recorded audio preview state
   const [recordedUri, setRecordedUri] = useState(null);
@@ -268,7 +280,9 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
 
   /** Returns true when a prediction was produced. */
   const sendAudio = async (uri, name, mimeType = null) => {
-    if (loading) return false;
+    // Ref, not state: a fast double tap fires before `loading` re-renders.
+    if (sendingRef.current) return false;
+    sendingRef.current = true;
 
     setLoading(true);
     setResult(null);
@@ -305,6 +319,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
       return false;
     } finally {
       lastUploadAtRef.current = Date.now();
+      sendingRef.current = false;
       if (mountedRef.current) setLoading(false);
     }
   };
@@ -317,27 +332,20 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           .sort(([, a], [, b]) => b - a)
       : [];
 
+  const recordDisabled = loading || !!recordedUri;
+  const recordLabel = isRecording
+    ? `Stop Recording  ${formatDuration(recorderState?.durationMillis)}`
+    : "Start Recording";
+  const meta = result ? metaFor(result.emotion) : null;
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-    >
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          style={styles.backBtn}
-        >
-          <Text style={[styles.backText, { color: theme.primary }]}>
-            ← Back
-          </Text>
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: theme.text }]}>
-          {config.title}
-        </Text>
-        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          {config.subtitle}
-        </Text>
-      </View>
+    <Screen>
+      <ScreenHeader
+        title={config.title}
+        emoji={config.emoji}
+        tone="lavender"
+        subtitle={config.subtitle}
+      />
 
       {!routePetId && (
         <PetPicker
@@ -350,272 +358,181 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         />
       )}
 
-      <Card style={styles.controlCard}>
-        <Text style={[styles.cardTitle, { color: theme.text }]}>
-          Capture Audio
-        </Text>
-        <TouchableOpacity
+      <Card index={0} style={styles.captureCard}>
+        <View style={styles.cardTitleRow}>
+          <Ionicons name="radio-outline" size={18} color={theme.primary} />
+          <Text style={[type.title, styles.flex1, { color: theme.text }]}>Capture Audio</Text>
+          {isRecording ? <Badge label="REC" status="critical" dot size="sm" /> : null}
+        </View>
+
+        <MicButton
+          recording={isRecording}
           onPress={isRecording ? stopRecording : startRecording}
-          disabled={loading || !!recordedUri}
+          disabled={recordDisabled}
+          accessibilityLabel={recordLabel}
+        />
+        <Text
           style={[
-            styles.recordBtn,
-            { backgroundColor: isRecording ? theme.error : theme.primary },
-            (loading || !!recordedUri) && { opacity: 0.6 },
+            type.title,
+            styles.center,
+            { color: isRecording ? theme.error : recordDisabled ? theme.textMuted : theme.text },
           ]}
-          activeOpacity={0.8}
         >
-          <Text style={styles.recordBtnText}>
-            {isRecording
-              ? `Stop Recording  ${formatDuration(recorderState?.durationMillis)}`
-              : "Start Recording"}
-          </Text>
-        </TouchableOpacity>
+          {recordLabel}
+        </Text>
+        <Text style={[type.small, styles.center, { color: theme.textSecondary, marginTop: 2 }]}>
+          {isRecording
+            ? `Listening… keep the phone close to your ${petLabel}.`
+            : recordedUri
+            ? "Your clip is ready below. Analyze it, or discard it to record again."
+            : `Tap the mic and let your ${petLabel} do the talking.`}
+        </Text>
+
+        <OrDivider />
         <Button
-          title="📁 Upload Audio File"
+          title="Upload Audio File"
+          icon="folder-open-outline"
           onPress={pickAudio}
           variant="secondary"
           disabled={loading || !!recordedUri || isRecording}
-          style={{ marginTop: 10 }}
+          fullWidth
         />
       </Card>
 
       {/* Recorded audio preview */}
       {recordedUri && !loading && (
-        <Card style={[styles.previewCard, { borderColor: theme.border, backgroundColor: theme.card }]}>
-          <View style={styles.previewHeader}>
-            <Text style={[styles.previewTitle, { color: theme.text }]}>
-              {uploadedName ? '📁 File Ready' : '🎙️ Recording Ready'}
-            </Text>
-            {uploadedName && (
-              <Text style={[styles.previewFilename, { color: theme.textSecondary }]} numberOfLines={1}>
-                {uploadedName}
-              </Text>
-            )}
-          </View>
-
-          <View style={[styles.playerRow, { backgroundColor: theme.background }]}>
-            <TouchableOpacity
-              onPress={isPlaying ? stopPreview : playPreview}
-              style={[styles.playCircle, { backgroundColor: isPlaying ? theme.error : theme.primary }]}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.playCircleText, !isPlaying && { marginLeft: 2 }]}>
-                {isPlaying ? "⏹" : "▶"}
-              </Text>
-            </TouchableOpacity>
-
-            <View style={styles.waveformContainer}>
-               <Text style={[styles.waveformText, { color: isPlaying ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
-                 ılılılllıılılıllllıılılllılılı
-               </Text>
+        <Animated.View entering={FadeInDown.springify().damping(16)}>
+          <Card style={styles.previewCard}>
+            <View style={styles.cardTitleRow}>
+              <View style={[styles.iconBubble, { backgroundColor: theme.pastel.lavender.bg, borderRadius: radius.md }]}>
+                <Ionicons
+                  name={uploadedName ? "document-attach-outline" : "mic-outline"}
+                  size={18}
+                  color={theme.pastel.lavender.fg}
+                />
+              </View>
+              <View style={styles.flex1}>
+                <Text style={[type.title, { color: theme.text }]}>
+                  {uploadedName ? "File Ready" : "Recording Ready"}
+                </Text>
+                {uploadedName ? (
+                  <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>
+                    {uploadedName}
+                  </Text>
+                ) : null}
+              </View>
             </View>
-          </View>
 
-          <View style={styles.previewActions}>
-            <TouchableOpacity
-              onPress={discardRecording}
-              style={[styles.actionBtn, styles.deleteBtn, { borderColor: theme.border }]}
-              activeOpacity={0.8}
-            >
-              <Text style={[styles.deleteBtnText, { color: theme.textSecondary }]}>Discard</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={analyzeRecording}
-              style={[styles.actionBtn, { backgroundColor: theme.primary }]}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.analyzeBtnText}>✨ Analyze AI</Text>
-            </TouchableOpacity>
-          </View>
-        </Card>
+            <View style={[styles.playerRow, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+              <RoundIconButton
+                name={isPlaying ? "stop" : "play"}
+                onPress={isPlaying ? stopPreview : playPreview}
+                color={isPlaying ? theme.error : theme.primary}
+                iconColor={isPlaying ? theme.onError : theme.onPrimary}
+                accessibilityLabel={isPlaying ? "Stop preview" : "Play preview"}
+              />
+              <Waveform playing={isPlaying} color={isPlaying ? theme.primary : theme.borderStrong} />
+            </View>
+
+            <View style={styles.previewActions}>
+              <Button
+                title="Discard"
+                icon="trash-outline"
+                onPress={discardRecording}
+                variant="secondary"
+                style={styles.flex1}
+              />
+              <Button
+                title="Analyze AI"
+                icon="sparkles"
+                onPress={analyzeRecording}
+                style={styles.flex1}
+              />
+            </View>
+          </Card>
+        </Animated.View>
       )}
 
-      {loading && (
-        <Card style={styles.loadingCard}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-            Analyzing pet emotions...
-          </Text>
-        </Card>
-      )}
+      {loading && <AnalyzingCard label="Analyzing pet emotions..." />}
 
       {mismatchNote && !loading && (
-        <Card
-          style={[
-            styles.mismatchCard,
-            { backgroundColor: '#fff3cd', borderColor: '#f59e0b' },
-          ]}
-        >
-          <Text style={styles.mismatchIcon}>⚠️</Text>
-          <Text style={styles.mismatchTitle}>{mismatchNote.title}</Text>
-          <Text style={styles.mismatchBody}>{mismatchNote.message}</Text>
-        </Card>
+        <AiNoticeCard
+          title={mismatchNote.title}
+          message={mismatchNote.message}
+          mascot="oops"
+          tip={`Tip: record close to your ${petLabel} in a quiet room 🎧`}
+        />
       )}
 
-      {result && (
-        <Card
-          style={[
-            styles.resultCard,
-            { borderColor: EMOTION_COLORS[result.emotion] || theme.primary },
-          ]}
-        >
-          <Text
-            style={[
-              styles.emotionLabel,
-              { color: EMOTION_COLORS[result.emotion] || theme.primary },
-            ]}
+      {result && meta && (
+        <ResultCard tone={meta.tone}>
+          <ResultHero
+            emoji={meta.emoji}
+            tone={meta.tone}
+            kicker={`Your ${petLabel} sounds…`}
+            title={result.emotion}
           >
-            {result.emotion}
-          </Text>
-          <Text style={[styles.confidence, { color: theme.textSecondary }]}>
+            <Badge
+              label={`${confLabel(confidencePct / 100)} confidence`}
+              tone={confTone(confidencePct / 100)}
+              icon="pulse"
+            />
+          </ResultHero>
+
+          <ScoreBar
+            label="Confidence"
+            value={confidencePct / 100}
+            tone={meta.tone}
+            labelWidth={84}
+            strong
+          />
+          <Text style={[type.caption, styles.center, { color: theme.textSecondary, marginBottom: 12 }]}>
             Confidence: {confidencePct.toFixed(1)}%
           </Text>
-          {result.advice && (
-            <Text style={[styles.advice, { color: theme.text }]}>
-              💡 {result.advice}
-            </Text>
-          )}
+
+          {result.advice ? (
+            <Animated.View entering={FadeIn.delay(300).duration(260)}>
+              <TipBox icon="bulb-outline" tone="butter" style={styles.blockGap}>
+                {result.advice}
+              </TipBox>
+            </Animated.View>
+          ) : null}
 
           {config.showBreakdown && breakdown.length > 0 && (
-            <>
-              <Text style={[styles.chartTitle, { color: theme.text }]}>
+            <View style={styles.blockGap}>
+              <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 10 }]}>
                 Emotion Breakdown
               </Text>
-              {breakdown.map(([emotion, score]) => (
-                <View key={emotion} style={styles.barRow}>
-                  <Text
-                    style={[styles.barLabel, { color: theme.textSecondary }]}
-                    numberOfLines={1}
-                  >
-                    {emotion}
-                  </Text>
-                  <View
-                    style={[
-                      styles.barTrack,
-                      { backgroundColor: theme.border },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          width: `${(score * 100).toFixed(0)}%`,
-                          backgroundColor:
-                            EMOTION_COLORS[emotion] || theme.primary,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text
-                    style={[styles.barPct, { color: theme.textSecondary }]}
-                  >
-                    {(score * 100).toFixed(0)}%
-                  </Text>
-                </View>
+              {breakdown.map(([emotion, score], i) => (
+                <ScoreBar
+                  key={emotion}
+                  label={emotion}
+                  value={score}
+                  tone={metaFor(emotion).tone}
+                  index={i}
+                  labelWidth={80}
+                  strong={emotion === result.emotion}
+                />
               ))}
-            </>
+            </View>
           )}
-          <Text style={[styles.disclaimer, { color: theme.textSecondary }]}>
+          <InfoNote>
             AI estimate from sound only — always consider your {petLabel}'s body language too.
-          </Text>
-        </Card>
+          </InfoNote>
+        </ResultCard>
       )}
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  header: { marginBottom: 24 },
-  backBtn: { marginBottom: 12 },
-  backText: { fontSize: 15, fontWeight: "600" },
-  title: { fontSize: 24, fontWeight: "800", marginBottom: 6 },
-  subtitle: { fontSize: 13, lineHeight: 20 },
-  controlCard: { marginBottom: 16 },
-  cardTitle: { fontSize: 16, fontWeight: "700", marginBottom: 16 },
-  recordBtn: { paddingVertical: 16, borderRadius: 12, alignItems: "center" },
-  recordBtnText: { color: "#fff", fontSize: 16, fontWeight: "700" },
-  previewCard: {
-    borderWidth: 1,
-    borderRadius: 16,
-    marginBottom: 16,
-    padding: 16,
-  },
-  previewHeader: { marginBottom: 16 },
-  previewTitle: { fontSize: 16, fontWeight: "700" },
-  previewFilename: { fontSize: 12, marginTop: 4 },
-  playerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 16,
-  },
-  playCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 12,
-  },
-  playCircleText: { color: "#fff", fontSize: 18 },
-  waveformContainer: { flex: 1, overflow: "hidden" },
-  waveformText: { fontSize: 16, letterSpacing: 2 },
-  previewActions: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  actionBtn: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  deleteBtn: {
-    backgroundColor: "transparent",
-    borderWidth: 1,
-  },
-  deleteBtnText: { fontSize: 15, fontWeight: "600" },
-  analyzeBtnText: { color: "#fff", fontSize: 15, fontWeight: "700" },
-  loadingCard: { alignItems: "center", paddingVertical: 30, marginBottom: 16 },
-  loadingText: { marginTop: 12, fontSize: 14 },
-  mismatchCard: {
-    borderWidth: 2,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
-    alignItems: 'center',
-  },
-  mismatchIcon: { fontSize: 28, marginBottom: 6 },
-  mismatchTitle: { fontSize: 15, fontWeight: '800', color: '#92400e', marginBottom: 6 },
-  mismatchBody: { fontSize: 13, color: '#78350f', textAlign: 'center', lineHeight: 20 },
-  resultCard: { borderWidth: 2, marginBottom: 16 },
-  emotionLabel: {
-    fontSize: 36,
-    fontWeight: "900",
-    textAlign: "center",
-    marginBottom: 4,
-  },
-  confidence: { textAlign: "center", fontSize: 13, marginBottom: 12 },
-  advice: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 16,
-    padding: 12,
-    backgroundColor: "rgba(0,0,0,0.04)",
-    borderRadius: 10,
-  },
-  chartTitle: { fontSize: 14, fontWeight: "700", marginBottom: 12 },
-  barRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 8,
-    gap: 8,
-  },
-  barLabel: { width: 76, fontSize: 12 },
-  barTrack: { flex: 1, height: 8, borderRadius: 4, overflow: "hidden" },
-  barFill: { height: "100%", borderRadius: 4 },
-  barPct: { width: 36, textAlign: "right", fontSize: 11 },
-  disclaimer: { fontSize: 11, marginTop: 8, fontStyle: "italic", textAlign: "center" },
+  flex1: { flex: 1 },
+  center: { textAlign: "center" },
+  captureCard: { paddingVertical: 18 },
+  cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 6 },
+  iconBubble: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  previewCard: { marginTop: 10 },
+  playerRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, marginVertical: 12 },
+  previewActions: { flexDirection: "row", gap: 12 },
+  blockGap: { marginTop: 12 },
 });

@@ -1,5 +1,15 @@
+"""Animal Rescue AI Services (Flask).
+
+Endpoints: /health, /predict/emotion[/cat|/dog], /predict/eye-disease/<cat|dog>,
+/predict/breed[/cat|/dog], /ocr/extract. Every error is JSON shaped
+{error, message, details, code, ...}; the Node backend relies on these fields.
+
+Models are loaded lazily on first use, so importing this module is cheap enough
+for gunicorn workers (`gunicorn app:app`); see the bottom of the file.
+"""
 import datetime
 import json
+import logging
 import os
 import re
 import subprocess
@@ -8,18 +18,29 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from io import BytesIO
 from threading import Lock
 
+# ─── Logging ─────────────────────────────────────────────────────────────────
+# Configured before the heavy imports so our handler/format wins.
+logging.basicConfig(
+    level=os.environ.get('LOG_LEVEL', 'INFO').upper(),
+    format='%(asctime)s %(levelname)s [%(name)s] %(message)s',
+)
+log = logging.getLogger('ai-services')
+
 # ── Load .env and apply TFHUB_CACHE_DIR BEFORE importing tensorflow_hub ───────
 # TFHub reads the cache directory at import time; setting the var after import
 # has no effect and leads to stale/corrupt Temp-folder cache being used.
 from dotenv import load_dotenv
-load_dotenv()
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(APP_DIR, '.env'))
 
 _tfhub_cache = os.environ.get('TFHUB_CACHE_DIR')
 if _tfhub_cache:
-    _tfhub_cache = os.path.abspath(_tfhub_cache)
+    # Relative paths are resolved against this file's folder, not the CWD, so
+    # gunicorn/launchers started elsewhere still share the same cache.
+    _tfhub_cache = os.path.abspath(os.path.join(APP_DIR, _tfhub_cache))
     os.makedirs(_tfhub_cache, exist_ok=True)
     os.environ['TFHUB_CACHE_DIR'] = _tfhub_cache
-    print(f'TFHub cache directory set to: {_tfhub_cache}')
+    log.info('TFHub cache directory set to: %s', _tfhub_cache)
 # ─────────────────────────────────────────────────────────────────────────────
 
 import joblib
@@ -31,34 +52,73 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from PIL import Image, ImageOps
 from ultralytics import YOLO
-from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 try:
     import imageio_ffmpeg
 except Exception:
     imageio_ffmpeg = None
 
-app = Flask(__name__)
-CORS(app)
-MAX_UPLOAD_MB = int(os.environ.get('MAX_UPLOAD_MB', 20))
+
+def _env_int(name, default):
+    return int(os.environ.get(name, default))
+
+
+def _env_float(name, default):
+    return float(os.environ.get(name, default))
+
+
+# ─── Configuration (all env-overridable) ─────────────────────────────────────
+# Upload / inference limits
+MAX_UPLOAD_MB = _env_int('MAX_UPLOAD_MB', 20)
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
-INFERENCE_TIMEOUT_SECONDS = int(os.environ.get('INFERENCE_TIMEOUT_SECONDS', 20))
-IMAGE_MAX_DIM = int(os.environ.get('IMAGE_MAX_DIM', 640))
+INFERENCE_TIMEOUT_SECONDS = _env_int('INFERENCE_TIMEOUT_SECONDS', 20)
+INFERENCE_WORKERS = _env_int('INFERENCE_WORKERS', 4)
+IMAGE_MAX_DIM = _env_int('IMAGE_MAX_DIM', 640)
 # Audio longer than this is truncated at decode time (keeps YAMNet latency bounded);
 # shorter than MIN_AUDIO_SECONDS is rejected as too short to classify.
-MAX_AUDIO_SECONDS = float(os.environ.get('MAX_AUDIO_SECONDS', 30))
-MIN_AUDIO_SECONDS = float(os.environ.get('MIN_AUDIO_SECONDS', 0.5))
-app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
+MAX_AUDIO_SECONDS = _env_float('MAX_AUDIO_SECONDS', 30)
+MIN_AUDIO_SECONDS = _env_float('MIN_AUDIO_SECONDS', 0.5)
+FFMPEG_TIMEOUT_SECONDS = _env_int('FFMPEG_TIMEOUT_SECONDS', 60)
 
-CAT_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_emotion_model.pkl')
-DOG_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'dog_emotion_model.pkl')
-AUDIO_CLASSIFIER_PATH = os.path.join(os.path.dirname(__file__), 'models', 'audio_classifier.keras')
-CAT_EYE_DISEASE_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_eyes_disease.pt')
+# OCR (images via RapidOCR; PDFs via text layer or rendered pages)
+OCR_MAX_DIM = _env_int('OCR_MAX_DIM', 2400)
+OCR_MIN_DIM = _env_int('OCR_MIN_DIM', 2000)
+OCR_PDF_DPI = _env_int('OCR_PDF_DPI', 200)
+OCR_MAX_PAGES = _env_int('OCR_MAX_PAGES', 10)
+OCR_TIMEOUT_SECONDS = _env_int('OCR_TIMEOUT_SECONDS', 90)
+OCR_MIN_SCORE = _env_float('OCR_MIN_SCORE', 0.5)
+
+# Model files
+MODELS_DIR = os.path.abspath(os.path.join(APP_DIR, os.environ.get('AI_MODELS_DIR', 'models')))
+CAT_MODEL_PATH = os.path.join(MODELS_DIR, 'cat_emotion_model.pkl')
+DOG_MODEL_PATH = os.path.join(MODELS_DIR, 'dog_emotion_model.pkl')
+AUDIO_CLASSIFIER_PATH = os.path.join(MODELS_DIR, 'audio_classifier.keras')
+LABELS_JSON_PATH = os.path.join(MODELS_DIR, 'labels.json')
+CAT_EYE_DISEASE_MODEL_PATH = os.path.join(MODELS_DIR, 'cat_eyes_disease.pt')
+DOG_EYE_DISEASE_MODEL_PATH = os.path.join(MODELS_DIR, 'dog_eyes_disease.pt')
+CAT_DOG_DETECTION_MODEL_PATH = os.path.join(MODELS_DIR, 'cat_dog_detection.pt')
+PET_BREED_MODEL_PATH = os.path.join(MODELS_DIR, 'pet_breed.pt')
+YAMNET_HANDLE = os.environ.get('YAMNET_HANDLE', 'https://tfhub.dev/google/yamnet/1')
+
+# Detection thresholds
+BREED_CONFIDENCE_THRESHOLD = _env_float('BREED_CONFIDENCE_THRESHOLD', 0.50)
+# YOLO candidate threshold for breed boxes: lower than the default (0.25) so a
+# secondary breed on the same animal survives and can drive the mixed-breed flag.
+BREED_CANDIDATE_CONF = _env_float('BREED_CANDIDATE_CONF', 0.15)
+# Mixed-breed heuristic: top breed is not dominant and a different breed of the
+# same species is detected on (roughly) the same animal.
+MIXED_BREED_TOP1_MAX = _env_float('MIXED_BREED_TOP1_MAX', 0.60)
+MIXED_BREED_TOP2_MIN = _env_float('MIXED_BREED_TOP2_MIN', 0.25)
+MIXED_BREED_IOU_MIN = _env_float('MIXED_BREED_IOU_MIN', 0.50)
+# Eye-disease detections below this are not reported as a diagnosis.
+EYE_DISEASE_CONFIDENCE_THRESHOLD = _env_float('EYE_DISEASE_CONFIDENCE_THRESHOLD', 0.40)
+# Cat/dog species gate threshold for image endpoints.
+SPECIES_GATE_THRESHOLD = _env_float('SPECIES_GATE_THRESHOLD', 0.40)
+
+# Fixed model metadata (must match training; not configurable)
 CAT_EYE_DISEASE_CLASSES = ['Cataracts', 'Conjunctivitis', 'Corneal_Ulcer', 'Glaucoma', 'Healthy', 'Uveitis']
-DOG_EYE_DISEASE_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'dog_eyes_disease.pt')
 DOG_EYE_DISEASE_CLASSES = ['cataract', 'cherry eye', 'conjunctivitis', 'glaucoma', 'iris atrophy']
-CAT_DOG_DETECTION_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'cat_dog_detection.pt')
-PET_BREED_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'pet_breed.pt')
 PET_BREED_CLASSES = [
     'cat_bengal', 'cat_burmese', 'cat_dragon_li', 'cat_khao_manee', 'cat_persian',
     'cat_russian_blue', 'cat_scottish_fold', 'cat_siamese', 'cat_singapura',
@@ -69,20 +129,6 @@ PET_BREED_CLASSES = [
 ]
 CAT_BREED_CLASSES = [c for c in PET_BREED_CLASSES if c.startswith('cat_') or c.endswith('-cat')]
 DOG_BREED_CLASSES = [c for c in PET_BREED_CLASSES if c.startswith('dog_') or c.endswith('-husky')]
-BREED_CONFIDENCE_THRESHOLD = 0.50
-# YOLO candidate threshold for breed boxes: lower than the default (0.25) so a
-# secondary breed on the same animal survives and can drive the mixed-breed flag.
-BREED_CANDIDATE_CONF = 0.15
-# Mixed-breed heuristic: top breed is not dominant and a different breed of the
-# same species is detected on (roughly) the same animal.
-MIXED_BREED_TOP1_MAX = 0.60
-MIXED_BREED_TOP2_MIN = 0.25
-MIXED_BREED_IOU_MIN = 0.50
-# Eye-disease detections below this are not reported as a diagnosis.
-EYE_DISEASE_CONFIDENCE_THRESHOLD = float(os.environ.get('EYE_DISEASE_CONFIDENCE_THRESHOLD', 0.40))
-# Cat/dog species gate threshold for image endpoints.
-SPECIES_GATE_THRESHOLD = 0.40
-YAMNET_HANDLE = 'https://tfhub.dev/google/yamnet/1'
 TARGET_SAMPLE_RATE = 16000
 TARGET_DURATION_SECONDS = 3
 TARGET_SAMPLES = TARGET_SAMPLE_RATE * TARGET_DURATION_SECONDS
@@ -105,9 +151,8 @@ EMOTION_LABELS_BY_PET = {
 }
 
 # Load classifier labels from labels.json; order must match Colab training exactly.
-_LABELS_JSON_PATH = os.path.join(os.path.dirname(__file__), 'models', 'labels.json')
 try:
-    with open(_LABELS_JSON_PATH) as _lf:
+    with open(LABELS_JSON_PATH) as _lf:
         _raw_labels = json.load(_lf)
     if isinstance(_raw_labels, list):
         AUDIO_CLASSIFIER_LABELS = {i: lbl for i, lbl in enumerate(_raw_labels)}
@@ -115,13 +160,13 @@ try:
         AUDIO_CLASSIFIER_LABELS = {int(k): v for k, v in _raw_labels.items()}
     else:
         raise ValueError('Unexpected labels.json format.')
-    print(f'Loaded classifier labels from labels.json: {AUDIO_CLASSIFIER_LABELS}')
+    log.info('Loaded classifier labels from labels.json: %s', AUDIO_CLASSIFIER_LABELS)
 except FileNotFoundError:
     AUDIO_CLASSIFIER_LABELS = {0: 'cat', 1: 'dog', 2: 'none'}
-    print('Warning: models/labels.json not found — using hardcoded label order.')
+    log.warning('models/labels.json not found - using hardcoded label order.')
 except Exception as _lbl_err:
     AUDIO_CLASSIFIER_LABELS = {0: 'cat', 1: 'dog', 2: 'none'}
-    print(f'Warning: Failed to load labels.json ({_lbl_err}) — using hardcoded fallback.')
+    log.warning('Failed to load labels.json (%s) - using hardcoded fallback.', _lbl_err)
 
 # Keras compat: Dense layers saved with Keras >= 3.1 include a 'quantization_config'
 # field that older TF 2.16 Keras 3 doesn't recognise. Patch __init__ to accept and
@@ -133,10 +178,16 @@ try:
         _orig_dense_init(self, *args, **kwargs)
 
     tf.keras.layers.Dense.__init__ = _compat_dense_init
-    print('Keras Dense compatibility patch applied (quantization_config ignored).')
+    log.info('Keras Dense compatibility patch applied (quantization_config ignored).')
 except Exception as _patch_err:
-    print(f'Note: Dense patch skipped ({_patch_err}).')
+    log.info('Dense patch skipped (%s).', _patch_err)
 
+
+# ─── App + shared state ──────────────────────────────────────────────────────
+app = Flask(__name__)
+CORS(app)
+# Werkzeug rejects bodies over this with RequestEntityTooLarge (handled below).
+app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
 
 cat_rf_model = None
 dog_rf_model = None
@@ -146,9 +197,10 @@ cat_eye_disease_model = None
 dog_eye_disease_model = None
 cat_dog_detection_model = None
 pet_breed_model = None
+ocr_engine = None
 # Per-model load errors so one missing/broken model never blocks unrelated ones.
 model_load_errors = {}
-# Serialises every TF/Keras/YOLO/sklearn inference call: none of them are
+# Serialises every TF/Keras/YOLO/sklearn/OCR inference call: none of them are
 # guaranteed thread-safe under Flask's threaded dev server / gunicorn threads.
 model_inference_lock = Lock()
 model_load_lock = Lock()
@@ -156,10 +208,13 @@ model_load_lock = Lock()
 # would block on __exit__ until the worker finished, making the timeout useless.
 # Note: Python cannot kill a running thread; a timed-out job keeps running in the
 # background (holding model_inference_lock) but the HTTP request returns 504.
-_inference_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='inference')
+# Threads are started lazily on first submit, so this is fork-safe for gunicorn.
+_inference_executor = ThreadPoolExecutor(max_workers=INFERENCE_WORKERS, thread_name_prefix='inference')
 
 
-def error_response(error, message, status, details=None, code=None, extra=None):
+# ─── Error helpers ───────────────────────────────────────────────────────────
+def error_payload(error, message, details=None, code=None, extra=None):
+    """The shared error body: {error, message, details, code, **extra}."""
     payload = {
         'error': error,
         'message': message,
@@ -168,28 +223,71 @@ def error_response(error, message, status, details=None, code=None, extra=None):
     }
     if extra:
         payload.update(extra)
-    return jsonify(payload), status
+    return payload
 
 
-@app.errorhandler(RequestEntityTooLarge)
-def handle_request_too_large(_exc):
+def error_response(error, message, status, details=None, code=None, extra=None):
+    return jsonify(error_payload(error, message, details=details, code=code, extra=extra)), status
+
+
+def too_large_response(subject='Upload'):
     return error_response(
         error='upload_too_large',
-        message=f'Upload exceeds {MAX_UPLOAD_MB} MB limit.',
+        message=f'{subject} exceeds {MAX_UPLOAD_MB} MB limit.',
         status=413,
         code='UPLOAD_TOO_LARGE',
     )
 
 
+def internal_error_response(tag, message):
+    """Log the active exception with its traceback; never send exception text to the client."""
+    log.exception('[%s] %s', tag, message)
+    return error_response('inference_failed', message, 500, code='INFERENCE_FAILED')
+
+
+def model_unavailable_response(message, *model_keys):
+    """500 for a model that failed to load. Raw load errors stay in logs and /health."""
+    failed = [key for key in model_keys if key in model_load_errors]
+    details = f"Failed to load: {', '.join(failed)}. See /health." if failed else None
+    return error_response('model_unavailable', message, 500, details=details, code='MODEL_UNAVAILABLE')
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_request_too_large(_exc):
+    return too_large_response()
+
+
+@app.errorhandler(HTTPException)
+def handle_http_exception(exc):
+    """JSON (not HTML) for 404/405/malformed requests, in the shared error shape."""
+    name = re.sub(r'\W+', '_', (exc.name or 'error').lower()).strip('_')
+    return error_response(name, exc.description or exc.name, exc.code or 500, code=name.upper())
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_exception(_exc):
+    log.exception('Unhandled error on %s %s', request.method, request.path)
+    return error_response('internal_error', 'Unexpected server error.', 500, code='INTERNAL_ERROR')
+
+
+# ─── Upload helpers ──────────────────────────────────────────────────────────
 def enforce_request_size_limit():
     if request.content_length is not None and request.content_length > MAX_UPLOAD_BYTES:
-        return error_response(
-            error='upload_too_large',
-            message=f'Upload exceeds {MAX_UPLOAD_MB} MB limit.',
-            status=413,
-            code='UPLOAD_TOO_LARGE',
-        )
+        return too_large_response()
     return None
+
+
+def get_upload(kind, *field_names, missing_noun=None):
+    """Return (FileStorage, None) or (None, error_response) for the first present field."""
+    size_error = enforce_request_size_limit()
+    if size_error:
+        return None, size_error
+    if not any(name in request.files for name in field_names):
+        return None, error_response('no_file', f'No {missing_noun or kind} provided.', 400, code='NO_FILE')
+    file = next(request.files[name] for name in field_names if name in request.files)
+    if not file or file.filename == '':
+        return None, error_response('no_file', f'No valid {kind} file provided.', 400, code='NO_FILE')
+    return file, None
 
 
 def read_limited_file(file_storage, max_bytes):
@@ -201,21 +299,38 @@ def read_limited_file(file_storage, max_bytes):
             break
         total += len(chunk)
         if total > max_bytes:
-            return None, error_response(
-                error='upload_too_large',
-                message=f'File exceeds {MAX_UPLOAD_MB} MB limit.',
-                status=413,
-                code='UPLOAD_TOO_LARGE',
-            )
+            return None, too_large_response('File')
         chunks.append(chunk)
     return b''.join(chunks), None
 
 
+def read_upload_bytes(file, kind):
+    """Read the whole upload (size-capped). Returns (bytes, None) or (None, error_response)."""
+    data, size_err = read_limited_file(file, MAX_UPLOAD_BYTES)
+    if size_err:
+        return None, size_err
+    if not data:
+        return None, error_response('empty_file', f'{kind.capitalize()} file is empty.', 400, code='EMPTY_FILE')
+    return data, None
+
+
+def remove_quietly(path):
+    """Delete a temp file if it exists; never raise from cleanup."""
+    if path:
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            log.warning('Could not delete temp file %s', path)
+
+
+# ─── Inference helpers ───────────────────────────────────────────────────────
 def run_with_timeout(fn, timeout_seconds, locked=True):
     """Run fn on the shared inference pool, returning (result, error_response).
 
     When locked=True the call is serialised on model_inference_lock inside the
     worker, so the timeout also covers time spent waiting for the lock.
+    Exceptions raised by fn propagate to the caller.
     """
     def _task():
         if locked:
@@ -228,6 +343,7 @@ def run_with_timeout(fn, timeout_seconds, locked=True):
         return future.result(timeout=timeout_seconds), None
     except TimeoutError:
         future.cancel()
+        log.warning('Inference timed out after %ss', timeout_seconds)
         return None, error_response(
             error='inference_timeout',
             message='Inference timed out. Please try again with a clearer file.',
@@ -235,7 +351,7 @@ def run_with_timeout(fn, timeout_seconds, locked=True):
             code='INFERENCE_TIMEOUT',
         )
 
-
+# ─── Image helpers ───────────────────────────────────────────────────────────
 def decode_image_rgb(image_bytes):
     """Decode image bytes, fix EXIF orientation and flatten to RGB (no resizing)."""
     try:
@@ -252,7 +368,7 @@ def decode_image_rgb(image_bytes):
         else:
             image = image.convert('RGB')
     except Exception as exc:
-        print(f'[ImageDecode] {exc}')
+        log.info('[ImageDecode] rejected upload: %s', exc)
         raise ValueError('Invalid or unsupported image file. Please upload a JPEG, PNG or WEBP photo.')
     return image
 
@@ -273,15 +389,17 @@ def normalize_image_to_temp(image_bytes):
         with os.fdopen(fd, 'wb') as tmp:
             image.save(tmp, format='JPEG', quality=90)
     except Exception:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
+        remove_quietly(temp_path)
         raise
     return temp_path
 
 
+# ─── Lazy model loading ──────────────────────────────────────────────────────
+# Each loader records its own failure in model_load_errors (shown by /health)
+# so a broken model only disables the endpoints that need it.
 def _record_load_error(key, message):
     model_load_errors[key] = message
-    print(f'[ModelLoad] {key}: {message}')
+    log.error('[ModelLoad] %s: %s', key, message)
     return message
 
 
@@ -292,7 +410,7 @@ def _load_yamnet():
     try:
         yamnet_model = hub.load(YAMNET_HANDLE)
         model_load_errors.pop('yamnet', None)
-        print('YAMNet loaded successfully.')
+        log.info('YAMNet loaded successfully.')
         return None
     except Exception as exc:
         return _record_load_error('yamnet', f'Failed to load YAMNet: {exc}')
@@ -317,7 +435,7 @@ def _load_emotion_model(pet_type):
     else:
         dog_rf_model = model
     model_load_errors.pop(key, None)
-    print(f'{pet_type.capitalize()} emotion model loaded successfully.')
+    log.info('%s emotion model loaded successfully.', pet_type.capitalize())
     return None
 
 
@@ -344,7 +462,7 @@ def _load_audio_classifier():
 
     if audio_classifier_model is not None:
         model_load_errors.pop('audio_classifier', None)
-        print('Audio classifier loaded successfully - species gate ACTIVE.')
+        log.info('Audio classifier loaded successfully - species gate ACTIVE.')
     else:
         _record_load_error('audio_classifier', 'All classifier loading strategies failed. Species gate disabled. ' + '; '.join(errors))
     return None
@@ -359,7 +477,7 @@ def _load_yolo(key, path, label):
     except Exception as exc:
         return None, _record_load_error(key, f'Failed to load {label} model: {exc}')
     model_load_errors.pop(key, None)
-    print(f'{label} YOLOv8 model loaded successfully.')
+    log.info('%s YOLOv8 model loaded successfully.', label)
     return model, None
 
 
@@ -416,6 +534,7 @@ def ensure_breed_assets():
         return _load_breed_model()
 
 
+# ─── Audio preprocessing ─────────────────────────────────────────────────────
 def colab_preprocess_audio(audio):
     """Normalise waveform to RMS 0.1 and hard-clip to [-1, 1].
 
@@ -510,9 +629,8 @@ def preprocess_audio_for_yamnet(audio_bytes, filename):
             )
         except Exception as exc:
             if imageio_ffmpeg is None:
-                raise ValueError(
-                    f'Audio decoding failed ({exc}). Install imageio-ffmpeg in ai-services for m4a/aac/webm input.'
-                )
+                log.warning('[AudioDecode] librosa failed and imageio-ffmpeg is not installed: %s', exc)
+                raise ValueError('Unsupported or corrupt audio file. Please upload a WAV, MP3, M4A, AAC, OGG or WEBM recording.')
 
             converted_path = f'{temp_path}.wav'
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
@@ -524,13 +642,13 @@ def preprocess_audio_for_yamnet(audio_bytes, filename):
                     stderr=subprocess.PIPE,
                     text=True,
                     check=False,
-                    timeout=60,
+                    timeout=FFMPEG_TIMEOUT_SECONDS,
                 )
             except subprocess.TimeoutExpired:
                 raise ValueError('Audio conversion timed out.')
             if conversion.returncode != 0 or not os.path.exists(converted_path):
                 err_lines = (conversion.stderr or '').strip().splitlines()
-                print(f'[AudioDecode] ffmpeg failed: {err_lines[-1] if err_lines else "unknown error"}')
+                log.info('[AudioDecode] ffmpeg failed: %s', err_lines[-1] if err_lines else 'unknown error')
                 raise ValueError('Unsupported or corrupt audio file. Please upload a WAV, MP3, M4A, AAC, OGG or WEBM recording.')
 
             waveform, _ = librosa.load(converted_path, sr=TARGET_SAMPLE_RATE, mono=True)
@@ -547,10 +665,8 @@ def preprocess_audio_for_yamnet(audio_bytes, filename):
 
         return waveform.astype(np.float32)
     finally:
-        if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
-        if converted_path and os.path.exists(converted_path):
-            os.remove(converted_path)
+        remove_quietly(temp_path)
+        remove_quietly(converted_path)
 
 
 def classify_audio_species(waveform):
@@ -591,7 +707,8 @@ def classify_audio_species(waveform):
     species = AUDIO_CLASSIFIER_LABELS.get(predicted_index, 'none')
     confidence = float(probs[predicted_index])
 
-    print(f'[Classifier] detected={species} confidence={confidence:.3f} probs={dict(zip(AUDIO_CLASSIFIER_LABELS.values(), probs.tolist()))}')
+    log.info('[Classifier] detected=%s confidence=%.3f probs=%s', species, confidence,
+             dict(zip(AUDIO_CLASSIFIER_LABELS.values(), probs.tolist())))
     return species, confidence
 
 
@@ -647,15 +764,26 @@ def predict_from_waveform(waveform, rf_model, pet_type='cat'):
     return predicted_label, confidence, rounded_all
 
 
-
-
 # ─── Health Check ─────────────────────────────────────────────────────────────
 @app.route('/health', methods=['GET'])
 def health():
+    """Liveness + per-model status. Models load lazily, so False can simply mean
+    "not requested yet"; failed loads are listed in model_load_errors."""
     return jsonify({
         'status': 'OK',
         'service': 'Animal Rescue AI Services',
         'model_load_errors': model_load_errors,
+        'models_loaded': {
+            'yamnet': yamnet_model is not None,
+            'emotion_cat': cat_rf_model is not None,
+            'emotion_dog': dog_rf_model is not None,
+            'audio_classifier': audio_classifier_model is not None,
+            'eye_cat': cat_eye_disease_model is not None,
+            'eye_dog': dog_eye_disease_model is not None,
+            'cat_dog_detection': cat_dog_detection_model is not None,
+            'breed': pet_breed_model is not None,
+            'ocr': ocr_engine is not None,
+        },
     })
 
 
@@ -665,34 +793,21 @@ def resolve_emotion_model(pet_type):
 
 
 def predict_emotion_for_pet(pet_type):
-    size_error = enforce_request_size_limit()
-    if size_error:
-        return size_error
-
-    if 'file' not in request.files:
-        return error_response('no_file', 'No audio file provided.', 400, code='NO_FILE')
-
-    file = request.files['file']
-    if not file or file.filename == '':
-        return error_response('no_file', 'No valid audio file provided.', 400, code='NO_FILE')
+    file, upload_err = get_upload('audio', 'file', missing_noun='audio file')
+    if upload_err:
+        return upload_err
 
     load_error = ensure_emotion_assets(pet_type)
     active_model = resolve_emotion_model(pet_type)
     if load_error or active_model is None or yamnet_model is None:
-        return error_response(
-            error='model_unavailable',
-            message='Emotion model is not available. Check server logs.',
-            status=500,
-            details=load_error or model_load_errors.get(f'emotion_{pet_type}') or model_load_errors.get('yamnet'),
-            code='MODEL_UNAVAILABLE',
+        return model_unavailable_response(
+            'Emotion model is not available. Check server logs.', 'yamnet', f'emotion_{pet_type}',
         )
 
     try:
-        audio_bytes, size_err = read_limited_file(file, MAX_UPLOAD_BYTES)
-        if size_err:
-            return size_err
-        if not audio_bytes:
-            return error_response('empty_file', 'Audio file is empty.', 400, code='EMPTY_FILE')
+        audio_bytes, read_err = read_upload_bytes(file, 'audio')
+        if read_err:
+            return read_err
 
         raw_waveform = preprocess_audio_for_yamnet(audio_bytes, file.filename)
 
@@ -716,15 +831,17 @@ def predict_emotion_for_pet(pet_type):
                         f'not a {pet_type}. Please upload the correct audio for this section.'
                     )
 
-                return jsonify({
-                    'error': 'audio_mismatch',
-                    'message': reason,
-                    'details': None,
-                    'code': 'AUDIO_MISMATCH',
-                    'detected_species': detected_species,
-                    'expected_species': pet_type,
-                    'classifier_confidence': round(classifier_confidence, 6),
-                }), 422
+                return error_response(
+                    error='audio_mismatch',
+                    message=reason,
+                    status=422,
+                    code='AUDIO_MISMATCH',
+                    extra={
+                        'detected_species': detected_species,
+                        'expected_species': pet_type,
+                        'classifier_confidence': round(classifier_confidence, 6),
+                    },
+                )
 
         prediction, timeout_err = run_with_timeout(
             lambda: predict_from_waveform(raw_waveform, active_model, pet_type), INFERENCE_TIMEOUT_SECONDS,
@@ -743,8 +860,8 @@ def predict_emotion_for_pet(pet_type):
         })
     except ValueError as exc:
         return error_response('invalid_input', str(exc), 400, code='INVALID_INPUT')
-    except Exception as exc:
-        return error_response('inference_failed', 'Emotion inference failed.', 500, details=str(exc), code='INFERENCE_FAILED')
+    except Exception:
+        return internal_error_response(f'Emotion:{pet_type}', 'Emotion inference failed.')
 
 
 @app.route('/predict/emotion', methods=['POST'])
@@ -863,9 +980,9 @@ def image_species_gate(image_path, expected_species, subject):
     if timeout_err:
         return timeout_err
     if detected_species == 'unavailable':
-        print('[SpeciesGate] cat_dog_detection model unavailable - gate skipped.')
+        log.warning('[SpeciesGate] cat_dog_detection model unavailable - gate skipped.')
         return None
-    print(f'[SpeciesGate] expected={expected_species} detected={detected_species} conf={det_conf:.3f}')
+    log.info('[SpeciesGate] expected=%s detected=%s conf=%.3f', expected_species, detected_species, det_conf)
     if detected_species is None:
         return error_response(
             error='image_mismatch',
@@ -894,37 +1011,24 @@ def image_species_gate(image_path, expected_species, subject):
 
 def _predict_eye_disease(pet_type):
     """Shared cat/dog eye disease flow using the matching YOLOv8 model."""
-    size_error = enforce_request_size_limit()
-    if size_error:
-        return size_error
-
-    if 'file' not in request.files:
-        return error_response('no_file', 'No image provided.', 400, code='NO_FILE')
-
-    file = request.files['file']
-    if not file or file.filename == '':
-        return error_response('no_file', 'No valid image file provided.', 400, code='NO_FILE')
+    file, upload_err = get_upload('image', 'file')
+    if upload_err:
+        return upload_err
 
     load_error = ensure_eye_disease_assets(pet_type)
     model = cat_eye_disease_model if pet_type == 'cat' else dog_eye_disease_model
     class_names = CAT_EYE_DISEASE_CLASSES if pet_type == 'cat' else DOG_EYE_DISEASE_CLASSES
     tag = 'CatEyeDisease' if pet_type == 'cat' else 'DogEyeDisease'
     if load_error or model is None:
-        return error_response(
-            'model_unavailable',
-            f'{pet_type.capitalize()} eye disease model is not loaded. Check server logs.',
-            500,
-            details=load_error,
-            code='MODEL_UNAVAILABLE',
+        return model_unavailable_response(
+            f'{pet_type.capitalize()} eye disease model is not loaded. Check server logs.', f'eye_{pet_type}',
         )
 
     temp_path = None
     try:
-        image_bytes, size_err = read_limited_file(file, MAX_UPLOAD_BYTES)
-        if size_err:
-            return size_err
-        if not image_bytes:
-            return error_response('empty_file', 'Image file is empty.', 400, code='EMPTY_FILE')
+        image_bytes, read_err = read_upload_bytes(file, 'image')
+        if read_err:
+            return read_err
 
         temp_path = normalize_image_to_temp(image_bytes)
 
@@ -959,7 +1063,7 @@ def _predict_eye_disease(pet_type):
                     best_conf = conf
                     best_cls = cls_name
 
-        print(f'[{tag}] best={best_cls} confidence={best_conf:.3f} all={all_detections}')
+        log.info('[%s] best=%s confidence=%.3f all=%s', tag, best_cls, best_conf, all_detections)
 
         if best_cls is None or best_conf < EYE_DISEASE_CONFIDENCE_THRESHOLD:
             # Never invent a diagnosis. The dog model has no "Healthy" class, so
@@ -1000,12 +1104,10 @@ def _predict_eye_disease(pet_type):
         })
     except ValueError as exc:
         return error_response('invalid_input', str(exc), 400, code='INVALID_INPUT')
-    except Exception as exc:
-        print(f'[{tag}] Inference error: {exc}')
-        return error_response('inference_failed', 'Eye disease inference failed.', 500, details=str(exc), code='INFERENCE_FAILED')
+    except Exception:
+        return internal_error_response(tag, 'Eye disease inference failed.')
     finally:
-        if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
+        remove_quietly(temp_path)
 
 
 @app.route('/predict/eye-disease/cat', methods=['POST'])
@@ -1065,9 +1167,8 @@ def _box_iou(a, b):
 
 
 def _breed_error(error, message, code, status=422, **extra):
-    payload = {'error': error, 'message': message, 'details': None, 'code': code, 'http_status': status}
-    payload.update(extra)
-    return payload
+    """Error dict for _run_breed_inference; http_status is popped by the route."""
+    return error_payload(error, message, code=code, extra={'http_status': status, **extra})
 
 
 def _run_breed_inference(image_path, species_filter=None):
@@ -1204,8 +1305,8 @@ def _run_breed_inference(image_path, species_filter=None):
         mixed_breeds = [best_display] + [_format_breed_name(n) for n, _ in secondary_sorted[:2]]
         mixed_label = ' / '.join(mixed_breeds) + ' mix'
 
-    print(f'[BreedDetection] species_filter={species_filter} detected={best_display} ({best_species}) '
-          f'confidence={best_conf:.3f} mixed={is_mixed} gate={detected_species}:{det_conf:.2f}')
+    log.info('[BreedDetection] species_filter=%s detected=%s (%s) confidence=%.3f mixed=%s gate=%s:%.2f',
+             species_filter, best_display, best_species, best_conf, is_mixed, detected_species, det_conf)
 
     return {
         'breed': best_display,
@@ -1220,28 +1321,19 @@ def _run_breed_inference(image_path, species_filter=None):
 
 
 def _predict_breed(species_filter, tag):
-    size_error = enforce_request_size_limit()
-    if size_error:
-        return size_error
-
-    if 'file' not in request.files:
-        return error_response('no_file', 'No image provided.', 400, code='NO_FILE')
-
-    file = request.files['file']
-    if not file or file.filename == '':
-        return error_response('no_file', 'No valid image file provided.', 400, code='NO_FILE')
+    file, upload_err = get_upload('image', 'file')
+    if upload_err:
+        return upload_err
 
     load_error = ensure_breed_assets()
     if load_error or pet_breed_model is None:
-        return error_response('model_unavailable', 'Pet breed model is not loaded. Check server logs.', 500, details=load_error, code='MODEL_UNAVAILABLE')
+        return model_unavailable_response('Pet breed model is not loaded. Check server logs.', 'breed')
 
     temp_path = None
     try:
-        image_bytes, size_err = read_limited_file(file, MAX_UPLOAD_BYTES)
-        if size_err:
-            return size_err
-        if not image_bytes:
-            return error_response('empty_file', 'Image file is empty.', 400, code='EMPTY_FILE')
+        image_bytes, read_err = read_upload_bytes(file, 'image')
+        if read_err:
+            return read_err
 
         temp_path = normalize_image_to_temp(image_bytes)
 
@@ -1254,12 +1346,10 @@ def _predict_breed(species_filter, tag):
         return jsonify(result)
     except ValueError as exc:
         return error_response('invalid_input', str(exc), 400, code='INVALID_INPUT')
-    except Exception as exc:
-        print(f'[{tag}] Inference error: {exc}')
-        return error_response('inference_failed', 'Breed inference failed.', 500, details=str(exc), code='INFERENCE_FAILED')
+    except Exception:
+        return internal_error_response(tag, 'Breed inference failed.')
     finally:
-        if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
+        remove_quietly(temp_path)
 
 
 @app.route('/predict/breed/cat', methods=['POST'])
@@ -1285,13 +1375,7 @@ def predict_breed():
 # read from their embedded text layer when present, otherwise each page is
 # rendered with PyMuPDF and OCR'd. A rule-based parser then turns the text into
 # structured fields (pet, vet, visit date, diagnosis, medications, ...).
-OCR_MAX_DIM = int(os.environ.get('OCR_MAX_DIM', 2400))
-OCR_MIN_DIM = int(os.environ.get('OCR_MIN_DIM', 2000))
-OCR_PDF_DPI = int(os.environ.get('OCR_PDF_DPI', 200))
-OCR_MAX_PAGES = int(os.environ.get('OCR_MAX_PAGES', 10))
-OCR_TIMEOUT_SECONDS = int(os.environ.get('OCR_TIMEOUT_SECONDS', 90))
-OCR_MIN_SCORE = float(os.environ.get('OCR_MIN_SCORE', 0.5))
-ocr_engine = None
+# OCR_* limits are defined in the Configuration section at the top.
 
 
 def ensure_ocr_engine():
@@ -1304,6 +1388,7 @@ def ensure_ocr_engine():
             from rapidocr_onnxruntime import RapidOCR
             ocr_engine = RapidOCR()
             model_load_errors.pop('ocr', None)
+            log.info('RapidOCR engine initialised.')
             return None
         except Exception as exc:
             return _record_load_error('ocr', f'Failed to initialise RapidOCR: {exc}')
@@ -1398,13 +1483,14 @@ def _alnum_count(text):
 
 
 def _extract_pdf_pages(pdf_bytes):
-    """Return a list of page jobs: ('text', lines) or ('image', PIL image)."""
+    """Return (jobs, truncated): page jobs are ('text', lines) or ('image', PIL image);
+    truncated is True when the PDF has more than OCR_MAX_PAGES pages."""
     import fitz  # PyMuPDF
 
     try:
         doc = fitz.open(stream=pdf_bytes, filetype='pdf')
     except Exception as exc:
-        print(f'[OCR] PDF open failed: {exc}')
+        log.info('[OCR] PDF open failed: %s', exc)
         raise ValueError('Invalid or corrupted PDF file.')
     try:
         if doc.needs_pass:
@@ -1427,11 +1513,11 @@ def _extract_pdf_pages(pdf_bytes):
             pix = page.get_pixmap(matrix=fitz.Matrix(page_zoom, page_zoom), alpha=False)
             image = Image.frombytes('RGB', (pix.width, pix.height), pix.samples)
             jobs.append(('image', image))
-        return jobs
+        return jobs, doc.page_count > OCR_MAX_PAGES
     except ValueError:
         raise
     except Exception as exc:
-        print(f'[OCR] PDF read failed: {exc}')
+        log.info('[OCR] PDF read failed: %s', exc)
         raise ValueError('Invalid or corrupted PDF file.')
     finally:
         doc.close()
@@ -1900,7 +1986,8 @@ def extract_structured(lines):
             continue
         if continuation in _TEXT_FIELDS and len(line) > 3 and not _DOSE_RE.search(line) \
                 and not _STOP_LINE_RE.search(line):
-            data[continuation] = f'{data[continuation]} {line}'[:500]
+            # A label on its own line ("Diagnosis:") leaves no value yet, so this line starts it.
+            data[continuation] = (f'{data[continuation]} {line}' if continuation in data else line)[:500]
             continue
         continuation = None
         if section == 'lab_results':
@@ -2018,27 +2105,26 @@ def ocr_extract():
     if size_error:
         return size_error
 
+    # Accepts the upload as 'file' (backend) or 'document'.
     file = request.files.get('file') or request.files.get('document')
     if not file or file.filename == '':
         return error_response('no_file', 'No document provided.', 400, code='NO_FILE')
 
-    file_bytes, size_err = read_limited_file(file, MAX_UPLOAD_BYTES)
-    if size_err:
-        return size_err
-    if not file_bytes:
-        return error_response('empty_file', 'Document file is empty.', 400, code='EMPTY_FILE')
+    file_bytes, read_err = read_upload_bytes(file, 'document')
+    if read_err:
+        return read_err
 
     load_error = ensure_ocr_engine()
     if load_error or ocr_engine is None:
-        return error_response('model_unavailable', 'OCR engine is not available. Check server logs.', 500,
-                              details=load_error, code='MODEL_UNAVAILABLE')
+        return model_unavailable_response('OCR engine is not available. Check server logs.', 'ocr')
 
     mimetype = (file.mimetype or '').lower()
     is_pdf = file_bytes[:1024].lstrip().startswith(b'%PDF') or mimetype == 'application/pdf' \
         or file.filename.lower().endswith('.pdf')
+    truncated = False
     try:
         if is_pdf:
-            jobs = _extract_pdf_pages(file_bytes)
+            jobs, truncated = _extract_pdf_pages(file_bytes)
         else:
             jobs = [('image', decode_image_rgb(file_bytes))]
     except ValueError as exc:
@@ -2058,10 +2144,8 @@ def ocr_extract():
         pages, timeout_err = run_with_timeout(_run_ocr_jobs, OCR_TIMEOUT_SECONDS)
         if timeout_err:
             return timeout_err
-    except Exception as exc:
-        print(f'[OCR] Inference error: {exc}')
-        return error_response('inference_failed', 'OCR failed to process the document.', 500,
-                              details=str(exc), code='INFERENCE_FAILED')
+    except Exception:
+        return internal_error_response('OCR', 'OCR failed to process the document.')
 
     all_lines = [ln for page in pages for ln in page['lines']]
     text = '\n\n'.join('\n'.join(page['lines']) for page in pages if page['lines']).strip()
@@ -2072,21 +2156,30 @@ def ocr_extract():
     weights = [max(_alnum_count('\n'.join(p['lines'])), 1) for p in pages if p['lines']]
     confs = [p['confidence'] for p in pages if p['lines']]
     confidence = round(sum(c * w for c, w in zip(confs, weights)) / sum(weights), 4)
-    structured = extract_structured(all_lines)
+    try:
+        structured = extract_structured(all_lines)
+        summary = build_summary(structured, len(all_lines))
+    except Exception:
+        return internal_error_response('OCR', 'Failed to parse the extracted text.')
     return jsonify({
         'text': text,
         'structured': structured,
-        'summary': build_summary(structured, len(all_lines)),
+        'summary': summary,
         'confidence': confidence,
         'pages': len(pages),
         'page_sources': [p['source'] for p in pages],
-        'truncated_pages': is_pdf and len(jobs) >= OCR_MAX_PAGES,
+        'truncated_pages': truncated,
     })
 
 
 # ─── Run ─────────────────────────────────────────────────────────────────────
+# Development: `python app.py` (PORT env, default 5001).
+# Production (Linux): serve `app:app` with gunicorn, e.g.
+#   gunicorn -w 1 --threads 4 --timeout 120 -b 0.0.0.0:$PORT app:app
+# Use one worker (each worker loads its own copy of every model) and keep
+# --timeout above OCR_TIMEOUT_SECONDS so gunicorn doesn't kill slow OCR jobs.
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5001))
-    print(f'\nAnimal Rescue AI Services')
+    print('\nAnimal Rescue AI Services')
     print(f'Running on http://localhost:{port}\n')
     app.run(host='0.0.0.0', port=port, debug=False, use_reloader=False)

@@ -1,5 +1,7 @@
 const multer = require("multer");
-const path = require("path");
+const { HttpError } = require("../utils/http");
+
+const MAX_FILE_MB = 20;
 
 const storage = multer.memoryStorage();
 
@@ -33,15 +35,21 @@ const fileFilter = (req, file, cb) => {
   if (allowedTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    // app.js maps errors starting with "Unsupported file type" to a 400.
-    cb(new Error(`Unsupported file type: ${file.mimetype}`), false);
+    // HttpError → 400 with this message from the global error handler.
+    cb(new HttpError(400, `Unsupported file type: ${file.mimetype}`), false);
   }
 };
 
 const upload = multer({
   storage,
   fileFilter,
-  limits: { fileSize: 20 * 1024 * 1024 }, // 20MB max
+  limits: {
+    fileSize: MAX_FILE_MB * 1024 * 1024,
+    files: 10, // per request; routes set their own lower caps
+    fields: 50,
+    fieldSize: 1024 * 1024, // 1 MB per text field
+  },
 });
 
 module.exports = upload;
+module.exports.MAX_FILE_MB = MAX_FILE_MB;

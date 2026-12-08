@@ -1,32 +1,58 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Linking, Alert, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, Linking, Alert } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { vetApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Button } from "../../components/Button";
+import {
+  Screen, ScreenHeader, Card, Button, Badge, Avatar, StatCard, ListRow, Divider, EmptyState, ErrorState,
+  FullScreenLoader, FadeInView, PawIcon,
+} from "../../ui";
 import { DAY_NAMES, formatClockTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
+import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
+
+const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+// Day of week at the clinic (Pakistan time, UTC+05:00).
+const clinicToday = () => new Date(Date.now() + 5 * 3600 * 1000).getUTCDay();
+
+function CardHeading({ icon, title }) {
+  const { theme, type } = useTheme();
+  return (
+    <View style={styles.heading}>
+      <View style={[styles.headingIcon, { backgroundColor: theme.pastel.sky.bg }]}>
+        <Ionicons name={icon} size={15} color={theme.pastel.sky.fg} />
+      </View>
+      <Text style={[type.title, styles.flex, { color: theme.text }]}>{title}</Text>
+    </View>
+  );
+}
 
 export default function VetProfileScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, space, radius } = useTheme();
   const { role, user } = useAuth();
   const vetId = route.params?.vetId;
   const [vet, setVet] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const mounted = useMountedRef();
 
   const load = useCallback(async () => {
     setError(null);
     try {
+      if (!vetId) throw Object.assign(new Error("Vet not found"), { status: 404 });
       const res = await vetApi.getOne(vetId);
-      setVet(res.data.vet);
+      if (mounted.current) setVet(res.data.vet);
     } catch (e) {
-      setError(e.message);
+      if (mounted.current) setError(e.status === 404 ? "This vet profile is not available." : errorMessage(e, "Could not load this vet."));
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
-  }, [vetId]);
+  }, [vetId, mounted]);
+
+  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
+  const retry = () => { setLoading(true); load(); };
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -36,140 +62,192 @@ export default function VetProfileScreen({ navigation, route }) {
     try {
       await Linking.openURL(url);
     } catch (e) {
-      Alert.alert("Could not open maps", vet.clinic_address);
+      Alert.alert("Could not open maps", vet.clinic_address || "");
     }
   };
 
-  const callPhone = () => Linking.openURL(`tel:${String(vet.phone).replace(/[^\d+]/g, "")}`).catch(() => {});
+  const callPhone = () => Linking.openURL(`tel:${String(vet.phone).replace(/[^\d+]/g, "")}`).catch(() => Alert.alert("Phone", String(vet.phone)));
 
-  if (loading) {
+  if (loading) return <FullScreenLoader message="Fetching the vet's profile…" />;
+
+  if (!vet) {
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
-        <ActivityIndicator color={theme.primary} />
-      </View>
+      <Screen pattern>
+        <ScreenHeader title="Vet Profile" compact />
+        <EmptyState
+          mascot="oops"
+          title="Oops! Ruff moment."
+          message={error || "Vet not found"}
+          action={vetId ? { label: "Try again", icon: "refresh", variant: "secondary", onPress: retry } : undefined}
+        />
+      </Screen>
     );
   }
 
-  // Group weekly hours by day
   const byDay = DAY_NAMES.map((name, dow) => ({
     name,
-    ranges: (vet?.availability || []).filter((a) => a.day_of_week === dow),
+    dow,
+    ranges: (vet.availability || []).filter((a) => a.day_of_week === dow),
   }));
-  const isSelf = vet?.id === user?.id;
-  const canBook = vet?.has_availability && !isSelf && role !== "vet";
+  const isSelf = vet.id === user?.id;
+  const canBook = vet.has_availability && !isSelf && role !== "vet";
+  const today = clinicToday();
+  const fee = formatFee(vet.consultation_fee);
+  const hasClinicRows = !!vet.clinic_address || !!vet.phone || !!vet.email;
+
+  const footer = canBook ? (
+    <Button
+      title="Book Appointment"
+      icon="calendar"
+      size="lg"
+      fullWidth
+      onPress={() => navigation.navigate("BookAppointment", { vetId: vet.id, vetName: vet.name, fee: vet.consultation_fee })}
+    />
+  ) : null;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={theme.primary} />}
-    >
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
+    <Screen refreshing={refreshing} onRefresh={onRefresh} footer={footer}>
+      <ScreenHeader title="Vet Profile" compact />
 
-      {error || !vet ? (
-        <Text style={[styles.empty, { color: theme.error }]}>{error || "Vet not found"}</Text>
-      ) : (
-        <>
-          <View style={styles.header}>
-            <View style={[styles.avatar, { backgroundColor: theme.primaryLight }]}>
-              <Text style={{ fontSize: 34 }}>🩺</Text>
+      {!!error && <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />}
+
+      <FadeInView>
+        <Card tint="sky" elevated={false} style={styles.hero}>
+          <View style={styles.heroPaw} pointerEvents="none">
+            <PawIcon size={64} color={theme.pastel.sky.fg} style={{ opacity: 0.08 }} />
+          </View>
+          <Avatar name={`Dr. ${vet.name}`} size={88} ring />
+          <Text style={[type.h2, styles.center, { color: theme.text, marginTop: space.md }]}>Dr. {vet.name}</Text>
+          <Text style={[type.bodyStrong, styles.center, { color: theme.pastel.sky.fg }]}>
+            {vet.specialization || "General veterinarian"}
+          </Text>
+          {!!vet.clinic_name && (
+            <View style={styles.heroClinic}>
+              <Ionicons name="business-outline" size={14} color={theme.textSecondary} />
+              <Text style={[type.small, { color: theme.textSecondary, flexShrink: 1 }]} numberOfLines={1}>{vet.clinic_name}</Text>
             </View>
-            <Text style={[styles.name, { color: theme.text }]}>Dr. {vet.name}</Text>
-            <Text style={[styles.spec, { color: theme.accent }]}>{vet.specialization || "General veterinarian"}</Text>
-          </View>
-
-          <View style={styles.statsRow}>
-            <Card style={styles.statCard}>
-              <Text style={styles.statEmoji}>⭐</Text>
-              <Text style={[styles.statNum, { color: theme.text }]}>{vet.experience_years ?? "—"}</Text>
-              <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Years exp.</Text>
-            </Card>
-            <Card style={styles.statCard}>
-              <Text style={styles.statEmoji}>💵</Text>
-              <Text style={[styles.statNum, { color: theme.text, fontSize: 16 }]}>{formatFee(vet.consultation_fee) || "—"}</Text>
-              <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Consultation</Text>
-            </Card>
-          </View>
-
-          {!!vet.bio && (
-            <Card>
-              <Text style={[styles.section, { color: theme.text }]}>📝 About</Text>
-              <Text style={[styles.body, { color: theme.textSecondary }]}>{vet.bio}</Text>
-            </Card>
           )}
+          <View style={{ marginTop: space.md }}>
+            {vet.has_availability
+              ? <Badge label="BOOKABLE" status="available" dot />
+              : <Badge label="NO HOURS" status="closed" />}
+          </View>
+        </Card>
+      </FadeInView>
 
-          <Card>
-            <Text style={[styles.section, { color: theme.text }]}>🏥 Clinic</Text>
-            <Text style={[styles.bodyStrong, { color: theme.text }]}>{vet.clinic_name || "Clinic not specified"}</Text>
-            {!!vet.clinic_address && (
-              <TouchableOpacity onPress={openMap}>
-                <Text style={[styles.body, { color: theme.textSecondary }]}>📍 {vet.clinic_address}</Text>
-                <Text style={[styles.link, { color: theme.primary }]}>Open in Maps →</Text>
-              </TouchableOpacity>
-            )}
-            {!!vet.phone && (
-              <TouchableOpacity onPress={callPhone}>
-                <Text style={[styles.link, { color: theme.primary }]}>📞 {vet.phone}</Text>
-              </TouchableOpacity>
-            )}
-            <Text style={[styles.body, { color: theme.textSecondary }]}>✉️ {vet.email}</Text>
-          </Card>
+      <View style={styles.statsRow}>
+        <StatCard
+          index={1}
+          value={vet.experience_years ?? "—"}
+          label="Years exp."
+          icon="ribbon-outline"
+          tone="butter"
+          countUp
+        />
+        <StatCard index={2} value={fee || "—"} label="Consultation" icon="cash-outline" tone="peach" />
+      </View>
 
-          <Card>
-            <Text style={[styles.section, { color: theme.text }]}>🕒 Weekly Hours</Text>
-            {byDay.map((d) => (
-              <View key={d.name} style={[styles.dayRow, { borderBottomColor: theme.border }]}>
-                <Text style={[styles.dayName, { color: theme.text }]}>{d.name}</Text>
-                <Text style={[styles.dayHours, { color: d.ranges.length ? theme.text : theme.textSecondary }]}>
-                  {d.ranges.length ? d.ranges.map((r) => `${formatClockTime(r.start_time)} – ${formatClockTime(r.end_time)}`).join("\n") : "Closed"}
+      {!!vet.bio && (
+        <Card index={3}>
+          <CardHeading icon="document-text-outline" title="About" />
+          <Text style={[type.body, { color: theme.textSecondary }]}>{vet.bio}</Text>
+        </Card>
+      )}
+
+      <Card index={4} padding={hasClinicRows ? 4 : undefined}>
+        <View style={hasClinicRows ? styles.headingPad : null}>
+          <CardHeading icon="business-outline" title="Clinic" />
+          <Text style={[type.bodyStrong, { color: vet.clinic_name ? theme.text : theme.textSecondary, marginBottom: hasClinicRows ? 2 : 0 }]}>
+            {vet.clinic_name || "Clinic not specified"}
+          </Text>
+        </View>
+        {!!vet.clinic_address && (
+          <ListRow icon="location-outline" tone="sky" title="Open in Maps" subtitle={vet.clinic_address} onPress={openMap}
+            accessibilityLabel={`Open ${vet.clinic_address} in Maps`} />
+        )}
+        {!!vet.clinic_address && !!vet.phone && <Divider inset />}
+        {!!vet.phone && (
+          <ListRow icon="call-outline" tone="mint" title={String(vet.phone)} subtitle="Tap to call" onPress={callPhone}
+            accessibilityLabel={`Call ${vet.phone}`} />
+        )}
+        {(!!vet.clinic_address || !!vet.phone) && !!vet.email && <Divider inset />}
+        {!!vet.email && <ListRow icon="mail-outline" tone="lavender" title={vet.email} />}
+      </Card>
+
+      <Card index={5}>
+        <CardHeading icon="time-outline" title="Weekly Hours" />
+        {DISPLAY_ORDER.map((dow, i) => {
+          const d = byDay[dow];
+          const isToday = dow === today;
+          return (
+            <View
+              key={d.name}
+              style={[
+                styles.dayRow,
+                i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
+                isToday && { backgroundColor: theme.primaryLight, borderRadius: radius.sm, borderTopWidth: 0 },
+              ]}
+            >
+              <View style={styles.dayNameWrap}>
+                <Text style={[isToday ? type.smallStrong : type.small, { color: isToday ? theme.primary : theme.text }]}>
+                  {d.name.slice(0, 3)}
                 </Text>
+                {isToday && <Text style={[type.caption, { color: theme.primary, fontSize: 10 }]}>Today</Text>}
               </View>
-            ))}
-            <Text style={[styles.note, { color: theme.textSecondary }]}>
-              Hours are Pakistan time (PKT).{deviceDiffersFromClinic() ? " Booking slots are shown in your device's time zone." : ""}
-            </Text>
-          </Card>
+              <View style={styles.pills}>
+                {d.ranges.length ? (
+                  d.ranges.map((r) => (
+                    <Badge
+                      key={`${r.start_time}-${r.end_time}`}
+                      tone="mint"
+                      label={`${formatClockTime(r.start_time)} – ${formatClockTime(r.end_time)}`}
+                    />
+                  ))
+                ) : (
+                  <View style={[styles.closedPill, { backgroundColor: theme.surfaceAlt }]}>
+                    <Text style={[type.caption, { color: theme.textMuted }]}>Closed</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          );
+        })}
+        <View style={[styles.note, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
+          <Ionicons name="information-circle-outline" size={15} color={theme.textSecondary} />
+          <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
+            Hours are Pakistan time (PKT).{deviceDiffersFromClinic() ? " Booking slots are shown in your device's time zone." : ""}
+          </Text>
+        </View>
+      </Card>
 
-          {canBook ? (
-            <Button
-              title="📅 Book Appointment"
-              size="lg"
-              style={{ marginTop: 12 }}
-              onPress={() => navigation.navigate("BookAppointment", { vetId: vet.id, vetName: vet.name, fee: vet.consultation_fee })}
-            />
-          ) : (
-            <Text style={[styles.empty, { color: theme.textSecondary }]}>
+      {!canBook && (
+        <FadeInView delay={200}>
+          <View style={[styles.info, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+            <Ionicons name={isSelf ? "eye-outline" : "information-circle-outline"} size={18} color={theme.textSecondary} />
+            <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>
               {isSelf ? "This is your public profile." : role === "vet" ? "Vets cannot book appointments." : "This vet hasn't published their hours yet."}
             </Text>
-          )}
-        </>
+          </View>
+        </FadeInView>
       )}
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  header: { alignItems: "center", marginBottom: 16 },
-  avatar: { width: 76, height: 76, borderRadius: 38, alignItems: "center", justifyContent: "center", marginBottom: 10 },
-  name: { fontSize: 22, fontWeight: "800" },
-  spec: { fontSize: 14, fontWeight: "600", marginTop: 4 },
-  statsRow: { flexDirection: "row", gap: 10, marginBottom: 6 },
-  statCard: { flex: 1, alignItems: "center", paddingVertical: 14 },
-  statEmoji: { fontSize: 20, marginBottom: 4 },
-  statNum: { fontSize: 20, fontWeight: "800" },
-  statLabel: { fontSize: 11, marginTop: 2 },
-  section: { fontSize: 15, fontWeight: "700", marginBottom: 8 },
-  body: { fontSize: 14, lineHeight: 20, marginTop: 4 },
-  bodyStrong: { fontSize: 14, fontWeight: "600" },
-  link: { fontSize: 13, fontWeight: "600", marginTop: 6 },
-  dayRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
-  dayName: { fontSize: 14, fontWeight: "600" },
-  dayHours: { fontSize: 14, textAlign: "right" },
-  note: { fontSize: 12, marginTop: 10, fontStyle: "italic" },
-  empty: { textAlign: "center", fontSize: 14, marginTop: 20 },
+  flex: { flex: 1 },
+  center: { textAlign: "center" },
+  hero: { alignItems: "center", paddingVertical: 24, overflow: "hidden" },
+  heroPaw: { position: "absolute", top: 10, right: 14, transform: [{ rotate: "18deg" }] },
+  heroClinic: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 6, maxWidth: "90%" },
+  statsRow: { flexDirection: "row", gap: 12 },
+  heading: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
+  headingIcon: { width: 30, height: 30, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  headingPad: { paddingHorizontal: 12, paddingTop: 12 },
+  dayRow: { flexDirection: "row", alignItems: "center", paddingVertical: 9, paddingHorizontal: 8, gap: 12 },
+  dayNameWrap: { width: 44 },
+  pills: { flex: 1, flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 },
+  closedPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  note: { flexDirection: "row", alignItems: "flex-start", gap: 6, padding: 10, marginTop: 10 },
+  info: { flexDirection: "row", alignItems: "center", gap: 10, padding: 14, marginTop: 12 },
 });

@@ -1,117 +1,172 @@
-import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import { View, Text, StyleSheet } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
+import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { appointmentApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { formatDate } from "../../utils/appointmentFormat";
+import { Screen, ScreenHeader, Card, Button, Badge, EmptyState, ErrorState, SkeletonList, PawIcon, AnimatedListItem } from "../../ui";
+import { formatDate, describeDate } from "../../utils/appointmentFormat";
+import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
+
+// Chevron that rotates smoothly when its card opens/closes.
+function Chevron({ open }) {
+  const { theme, motion } = useTheme();
+  const r = useSharedValue(open ? 180 : 0);
+  useEffect(() => { r.value = withSpring(open ? 180 : 0, motion.spring); }, [open, r, motion.spring]);
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
+  return (
+    <Animated.View style={style}>
+      <Ionicons name="chevron-down" size={18} color={theme.textMuted} />
+    </Animated.View>
+  );
+}
+
+const Field = ({ icon, label, value }) => {
+  const { theme, type } = useTheme();
+  return (
+    <View style={styles.field}>
+      <Ionicons name={icon} size={15} color={theme.primary} style={styles.fieldIcon} />
+      <View style={styles.flex}>
+        <Text style={[type.caption, { color: theme.textSecondary }]}>{label}</Text>
+        <Text style={[type.body, { color: theme.text }]}>{value}</Text>
+      </View>
+    </View>
+  );
+};
 
 // Params: { petId?, petName? } — without petId shows all of the caller's consultations.
 export default function ConsultationHistoryScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, space } = useTheme();
   const { petId, petName } = route.params || {};
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [expanded, setExpanded] = useState(null);
+  const mounted = useMountedRef();
 
   const load = useCallback(async () => {
     setError(null);
     try {
       const res = await appointmentApi.getHistory(petId);
-      setHistory(res.data.history || []);
+      if (mounted.current) setHistory(res.data.history || []);
     } catch (e) {
-      setError(e.message);
+      if (mounted.current) setError(errorMessage(e, "Could not load consultation history."));
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
-  }, [petId]);
+  }, [petId, mounted]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
+  const retry = () => { setLoading(true); load(); };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}
-    >
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
-      <Text style={[styles.title, { color: theme.text }]}>📚 Consultation History</Text>
-      {!!petName && <Text style={[styles.subtitle, { color: theme.textSecondary }]}>🐾 {petName}</Text>}
+    <Screen refreshing={refreshing} onRefresh={onRefresh}>
+      <ScreenHeader
+        title="Consultation History"
+        emoji="📚"
+        tone="sky"
+        subtitle={petName ? `🐾 ${petName}` : "Every vet visit, all in one place"}
+      />
 
       {loading ? (
-        <ActivityIndicator color={theme.primary} style={{ marginTop: 20 }} />
+        <SkeletonList count={3} />
       ) : error ? (
-        <Text style={[styles.empty, { color: theme.error }]}>{error}</Text>
+        <ErrorState message={error} onRetry={retry} retrying={loading} />
       ) : history.length === 0 ? (
-        <Card>
-          <Text style={[styles.empty, { color: theme.textSecondary, marginTop: 0 }]}>No completed consultations yet.</Text>
-        </Card>
+        <EmptyState
+          mascot="cat"
+          tone="sky"
+          title="No completed consultations yet."
+          message="Notes from finished vet visits will appear here."
+        />
       ) : (
-        history.map((h, i) => {
-          const open = expanded === h.id || (expanded === null && i === 0);
-          return (
-            <TouchableOpacity key={h.id} activeOpacity={0.85} onPress={() => setExpanded(open ? "" : h.id)}>
-              <View style={styles.timelineRow}>
-                <View style={styles.timeline}>
-                  <View style={[styles.dot, { backgroundColor: theme.primary }]} />
-                  {i < history.length - 1 && <View style={[styles.line, { backgroundColor: theme.border }]} />}
-                </View>
-                <Card style={{ flex: 1 }}>
-                  <View style={styles.cardTop}>
-                    <Text style={[styles.date, { color: theme.accent }]}>{formatDate(h.appointment_date)}</Text>
-                    <Text style={{ color: theme.textSecondary }}>{open ? "▲" : "▼"}</Text>
+        <View>
+          <View style={styles.summary}>
+            <PawIcon size={14} color={theme.primary} />
+            <Text style={[type.caption, { color: theme.textSecondary }]}>
+              {history.length} {history.length === 1 ? "visit" : "visits"} · newest first
+            </Text>
+          </View>
+          {history.map((h, i) => {
+            const open = expanded === h.id || (expanded === null && i === 0);
+            const last = i === history.length - 1;
+            return (
+              <AnimatedListItem key={h.id} index={i} style={styles.timelineRow}>
+                <View style={styles.rail}>
+                  <View style={[styles.dot, { backgroundColor: i === 0 ? theme.primary : theme.primaryLight, borderColor: theme.primary }]}>
+                    <PawIcon size={11} color={i === 0 ? theme.onPrimary : theme.primary} />
                   </View>
-                  {!petId && <Text style={[styles.meta, { color: theme.text }]}>🐾 {h.pets?.name}</Text>}
-                  <Text style={[styles.meta, { color: theme.textSecondary }]}>🩺 Dr. {h.vet?.name || "—"}</Text>
-                  <Text style={[styles.diagnosis, { color: theme.text }]} numberOfLines={open ? undefined : 1}>
-                    🩻 {h.diagnosis || "No diagnosis recorded"}
+                  {!last && <View style={[styles.line, { backgroundColor: theme.border }]} />}
+                </View>
+                <Card
+                  style={styles.flex}
+                  onPress={() => setExpanded(open ? "" : h.id)}
+                  accessibilityLabel={`${formatDate(h.appointment_date)}, ${h.diagnosis || "no diagnosis recorded"}. ${open ? "Collapse" : "Expand"}`}
+                >
+                  <View style={styles.cardTop}>
+                    <Text style={[type.smallStrong, styles.flex, { color: theme.pastel.sky.fg }]}>{formatDate(h.appointment_date)}</Text>
+                    <Chevron open={open} />
+                  </View>
+                  <Text style={[type.title, { color: theme.text, marginTop: 4 }]} numberOfLines={open ? undefined : 1}>
+                    {h.diagnosis || "No diagnosis recorded"}
                   </Text>
-                  {open && (
-                    <View>
-                      {!!h.reason && <Field label="Reason" value={h.reason} theme={theme} />}
-                      {!!h.prescription && <Field label="💊 Prescription" value={h.prescription} theme={theme} />}
-                      {!!h.notes && <Field label="🗒️ Notes" value={h.notes} theme={theme} />}
-                      {!!h.follow_up_date && <Field label="📅 Follow-up" value={formatDate(`${h.follow_up_date}T12:00:00`)} theme={theme} />}
-                      <TouchableOpacity onPress={() => navigation.navigate("AppointmentDetail", { appointmentId: h.id, appointment: h })}>
-                        <Text style={[styles.link, { color: theme.primary }]}>View appointment →</Text>
-                      </TouchableOpacity>
+                  <View style={styles.metaRow}>
+                    {!petId && (
+                      <View style={styles.meta}>
+                        <Ionicons name="paw-outline" size={13} color={theme.textMuted} />
+                        <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>{h.pets?.name || "Pet"}</Text>
+                      </View>
+                    )}
+                    <View style={[styles.meta, styles.flex]}>
+                      <Ionicons name="medkit-outline" size={13} color={theme.textMuted} />
+                      <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+                        {h.vet?.name ? `Dr. ${h.vet.name}` : "Former vet"}
+                      </Text>
                     </View>
+                  </View>
+                  {!open && !!h.follow_up_date && (
+                    <Badge size="sm" tone="butter" icon="calendar-outline" label={`Follow-up ${describeDate(h.follow_up_date).label}`} style={{ marginTop: space.sm }} />
+                  )}
+                  {open && (
+                    <Animated.View entering={FadeInDown.duration(240)} style={[styles.details, { borderTopColor: theme.border }]}>
+                      {!!h.reason && <Field icon="document-text-outline" label="Reason" value={h.reason} />}
+                      {!!h.prescription && <Field icon="medical-outline" label="Prescription" value={h.prescription} />}
+                      {!!h.notes && <Field icon="reader-outline" label="Notes" value={h.notes} />}
+                      {!!h.follow_up_date && <Field icon="calendar-outline" label="Follow-up" value={describeDate(h.follow_up_date).label} />}
+                      <Button
+                        title="View appointment"
+                        iconRight="arrow-forward"
+                        variant="soft"
+                        size="sm"
+                        style={{ alignSelf: "flex-start", marginTop: space.sm }}
+                        onPress={() => navigation.navigate("AppointmentDetail", { appointmentId: h.id, appointment: h })}
+                      />
+                    </Animated.View>
                   )}
                 </Card>
-              </View>
-            </TouchableOpacity>
-          );
-        })
+              </AnimatedListItem>
+            );
+          })}
+        </View>
       )}
-    </ScrollView>
+    </Screen>
   );
 }
 
-const Field = ({ label, value, theme }) => (
-  <View style={{ marginTop: 8 }}>
-    <Text style={{ fontSize: 12, fontWeight: "600", color: theme.textSecondary }}>{label}</Text>
-    <Text style={{ fontSize: 14, color: theme.text, marginTop: 2, lineHeight: 20 }}>{value}</Text>
-  </View>
-);
-
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  title: { fontSize: 24, fontWeight: "800" },
-  subtitle: { fontSize: 14, marginTop: 4, marginBottom: 12 },
-  empty: { textAlign: "center", fontSize: 14, marginTop: 20 },
-  timelineRow: { flexDirection: "row", alignItems: "stretch" },
-  timeline: { width: 20, alignItems: "center", paddingTop: 22 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  line: { width: 2, flex: 1, marginTop: 2 },
-  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  date: { fontSize: 14, fontWeight: "700" },
-  meta: { fontSize: 13, marginTop: 3 },
-  diagnosis: { fontSize: 14, fontWeight: "600", marginTop: 6 },
-  link: { fontSize: 13, fontWeight: "600", marginTop: 10 },
+  flex: { flex: 1 },
+  summary: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4, marginLeft: 2 },
+  timelineRow: { flexDirection: "row", alignItems: "stretch", gap: 10 },
+  rail: { width: 24, alignItems: "center", paddingTop: 22 },
+  dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  line: { width: 2, flex: 1, marginTop: 4, marginBottom: -18, borderRadius: 1 },
+  cardTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 6 },
+  meta: { flexDirection: "row", alignItems: "center", gap: 5 },
+  details: { marginTop: 10, paddingTop: 4, borderTopWidth: StyleSheet.hairlineWidth },
+  field: { flexDirection: "row", alignItems: "flex-start", gap: 10, marginTop: 10 },
+  fieldIcon: { marginTop: 2 },
 });

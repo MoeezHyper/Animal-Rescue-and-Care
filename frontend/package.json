@@ -9,6 +9,8 @@
     "web": "expo start --web"
   },
   "dependencies": {
+    "@expo-google-fonts/nunito": "^0.4.2",
+    "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/bottom-tabs": "^7.15.7",
     "@react-navigation/drawer": "^7.9.6",
@@ -21,6 +23,7 @@
     "expo-audio": "~55.0.18",
     "expo-dev-client": "~55.0.41",
     "expo-document-picker": "~55.0.17",
+    "expo-font": "~55.0.8",
     "expo-image-picker": "~55.0.24",
     "expo-linear-gradient": "~55.0.18",
     "expo-linking": "~55.0.17",

@@ -1,10 +1,12 @@
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createStackNavigator } from "@react-navigation/stack";
-import { Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { setPetHealthCacheScope } from "../utils/petHealthCache";
+import { FloatingTabBar } from "../ui/FloatingTabBar";
+import { buildStackScreenOptions, sheetScreenOptions, fadeScreenOptions } from "../ui/navigation";
 
 // Screens
 import UserDashboardScreen from "../screens/dashboards/UserDashboardScreen";
@@ -41,159 +43,97 @@ import VetProfileEditScreen from "../screens/appointments/VetProfileEditScreen";
 import VetAvailabilityScreen from "../screens/appointments/VetAvailabilityScreen";
 import { initAppointmentReminders, refreshAppointmentReminders } from "../utils/appointmentReminders";
 import VaccinationManagementScreen from "../screens/VaccinationManagementScreen";
+import VaccinationRecordFormScreen from "../screens/vaccinations/VaccinationRecordFormScreen";
+import VaccinationRecordDetailScreen from "../screens/vaccinations/VaccinationRecordDetailScreen";
+import { refreshVaccineReminders } from "../utils/vaccineReminders";
 import PetAdoptionScreen from "../screens/PetAdoptionScreen";
+import AdoptionListingDetailScreen from "../screens/adoption/AdoptionListingDetailScreen";
+import PostAdoptionScreen from "../screens/adoption/PostAdoptionScreen";
+import ApplyForAdoptionScreen from "../screens/adoption/ApplyForAdoptionScreen";
+import ManageAdoptionRequestsScreen from "../screens/adoption/ManageAdoptionRequestsScreen";
 import DonationScreen from "../screens/DonationScreen";
+import CampaignDetailScreen from "../screens/donations/CampaignDetailScreen";
+import DonateScreen from "../screens/donations/DonateScreen";
+import DonationReceiptScreen from "../screens/donations/DonationReceiptScreen";
+import MyDonationsScreen from "../screens/donations/MyDonationsScreen";
+import DonationManageScreen from "../screens/donations/DonationManageScreen";
+import CampaignFormScreen from "../screens/donations/CampaignFormScreen";
 import ProfileScreen from "../screens/ProfileScreen";
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
 
-const AvatarIcon = ({ color }) => (
-  <View
-    style={{
-      alignItems: "center",
-      justifyContent: "center",
-      width: 20,
-      height: 20,
-    }}
-  >
-    <View
-      style={{
-        width: 7,
-        height: 7,
-        borderRadius: 3.5,
-        backgroundColor: color,
-        marginBottom: 2,
-      }}
-    />
-    <View
-      style={{
-        width: 13,
-        height: 8,
-        borderTopLeftRadius: 6.5,
-        borderTopRightRadius: 6.5,
-        backgroundColor: color,
-      }}
-    />
-  </View>
-);
+// Stack styling shared by every nested stack (slide transitions, themed card).
+function useStackOptions() {
+  const { theme } = useTheme();
+  return React.useMemo(() => buildStackScreenOptions(theme), [theme]);
+}
 
-const CalendarIcon = ({ color }) => (
-  <View
-    style={{
-      alignItems: "center",
-      justifyContent: "center",
-      width: 20,
-      height: 20,
-    }}
-  >
-    <View
-      style={{
-        width: 16,
-        height: 15,
-        borderWidth: 2,
-        borderColor: color,
-        borderRadius: 3,
-        marginTop: 2,
-      }}
-    >
-      <View
-        style={{
-          width: "100%",
-          height: 3,
-          backgroundColor: color,
-        }}
-      />
-      <View
-        style={{
-          width: 3,
-          height: 3,
-          backgroundColor: color,
-          marginLeft: 2,
-          marginTop: 2,
-          borderRadius: 0.5,
-        }}
-      />
-    </View>
-    <View
-      style={{
-        position: "absolute",
-        top: 1,
-        left: 5,
-        width: 2,
-        height: 4,
-        backgroundColor: color,
-        borderRadius: 1,
-      }}
-    />
-    <View
-      style={{
-        position: "absolute",
-        top: 1,
-        right: 5,
-        width: 2,
-        height: 4,
-        backgroundColor: color,
-        borderRadius: 1,
-      }}
-    />
-  </View>
-);
+// Ionicons pair per tab: [focused, unfocused].
+const tabIcon = (focusedName, outlineName) => {
+  const TabBarIcon = ({ focused, color, size }) => (
+    <Ionicons name={focused ? focusedName : outlineName} size={size} color={color} />
+  );
+  return TabBarIcon;
+};
 
-// Tab helper using text-presentation symbols for a black-and-white look
-const TabIcon = ({ icon, label, focused, color }) => (
-  <View
-    style={{
-      alignItems: "center",
-      justifyContent: "center",
-      flex: 1,
-      minWidth: 80,
-    }}
-  >
-    <View
-      style={{
-        alignItems: "center",
-        justifyContent: "center",
-        height: 24,
-      }}
-    >
-      {typeof icon === "string" ? (
-        <Text
-          style={{
-            fontSize: 22,
-            lineHeight: 24,
-            color,
-            textAlign: "center",
-          }}
-        >
-          {icon}
-        </Text>
-      ) : (
-        icon
-      )}
-    </View>
-    <Text
-      numberOfLines={1}
-      style={{
-        fontSize: 10,
-        color,
-        fontWeight: focused ? "700" : "500",
-        textAlign: "center",
-        marginTop: 2,
-        width: 80,
-      }}
-    >
-      {label}
-    </Text>
-  </View>
-);
+const renderTabBar = (props) => <FloatingTabBar {...props} />;
 
 // Street report tab: reporter screen + report detail
 function ReportStack() {
+  const screenOptions = useStackOptions();
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="StreetReportHome" component={StreetAnimalReportingScreen} />
       <Stack.Screen name="ReportDetail" component={ReportDetailScreen} />
+    </Stack.Navigator>
+  );
+}
+
+// Donation screens shared by the Donate tab and the Home stack.
+const donationScreens = (role) => (
+  <>
+    <Stack.Screen name="Donation" component={DonationScreen} />
+    <Stack.Screen name="CampaignDetail" component={CampaignDetailScreen} />
+    <Stack.Screen name="Donate" component={DonateScreen} options={sheetScreenOptions} />
+    <Stack.Screen name="DonationReceipt" component={DonationReceiptScreen} options={fadeScreenOptions} />
+    <Stack.Screen name="MyDonations" component={MyDonationsScreen} />
+    {(role === "ngo" || role === "admin") && (
+      <>
+        <Stack.Screen name="DonationManage" component={DonationManageScreen} />
+        <Stack.Screen name="CampaignForm" component={CampaignFormScreen} options={sheetScreenOptions} />
+      </>
+    )}
+  </>
+);
+
+function DonateStack() {
+  const { role } = useAuth();
+  const screenOptions = useStackOptions();
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      {donationScreens(role)}
+    </Stack.Navigator>
+  );
+}
+
+// Adoption screens shared by the Adopt tab and the Home stack.
+const adoptionScreens = () => (
+  <>
+    <Stack.Screen name="AdoptionDetail" component={AdoptionListingDetailScreen} />
+    <Stack.Screen name="PostAdoption" component={PostAdoptionScreen} options={sheetScreenOptions} />
+    <Stack.Screen name="ApplyForAdoption" component={ApplyForAdoptionScreen} options={sheetScreenOptions} />
+    <Stack.Screen name="ManageAdoptionRequests" component={ManageAdoptionRequestsScreen} />
+  </>
+);
+
+// Adopt tab: browse / my listings / applications + detail and forms
+function AdoptionStack() {
+  const screenOptions = useStackOptions();
+  return (
+    <Stack.Navigator screenOptions={screenOptions}>
+      <Stack.Screen name="AdoptionHome" component={PetAdoptionScreen} />
+      {adoptionScreens()}
     </Stack.Navigator>
   );
 }
@@ -211,9 +151,10 @@ function HomeStack() {
   };
 
   const DashboardComponent = getDashboard();
+  const screenOptions = useStackOptions();
 
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <Stack.Navigator screenOptions={screenOptions}>
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
       <Stack.Screen name="PetDetail" component={PetDetailScreen} />
@@ -311,12 +252,12 @@ function HomeStack() {
       <Stack.Screen name="Appointments" component={VetAppointmentsScreen} />
       <Stack.Screen name="VetList" component={VetListScreen} />
       <Stack.Screen name="VetProfile" component={VetProfileScreen} />
-      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} />
+      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} options={sheetScreenOptions} />
       <Stack.Screen name="AppointmentDetail" component={AppointmentDetailScreen} />
       <Stack.Screen name="ConsultationHistory" component={ConsultationHistoryScreen} />
       {role === "vet" && (
         <>
-          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} />
+          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} options={sheetScreenOptions} />
           <Stack.Screen name="VetAvailability" component={VetAvailabilityScreen} />
         </>
       )}
@@ -324,15 +265,17 @@ function HomeStack() {
         name="Vaccination"
         component={VaccinationManagementScreen}
       />
+      <Stack.Screen name="VaccinationRecordForm" component={VaccinationRecordFormScreen} options={sheetScreenOptions} />
+      <Stack.Screen name="VaccinationRecordDetail" component={VaccinationRecordDetailScreen} />
       <Stack.Screen name="Adoption" component={PetAdoptionScreen} />
-      <Stack.Screen name="Donation" component={DonationScreen} />
+      {adoptionScreens()}
+      {donationScreens(role)}
     </Stack.Navigator>
   );
 }
 
 export default function MainNavigator() {
   const { role, user } = useAuth();
-  const { theme } = useTheme();
   // Namespace the AsyncStorage pet-health cache by account. Done during render
   // (idempotent) so it is in place before any child screen reads the cache.
   setPetHealthCacheScope(user?.id);
@@ -341,86 +284,44 @@ export default function MainNavigator() {
   // local reminders with the owner's upcoming appointments on sign-in.
   React.useEffect(() => {
     initAppointmentReminders();
-    if (user?.id && role === "user") refreshAppointmentReminders(user.id);
+    if (user?.id && role === "user") {
+      refreshAppointmentReminders(user.id);
+      refreshVaccineReminders(user.id);
+    }
   }, [user?.id, role]);
 
   return (
     <Tab.Navigator
-      screenOptions={{
-        headerShown: false,
-        tabBarShowLabel: false,
-        tabBarActiveTintColor: "#22c55e", // Green color for active tab
-        tabBarStyle: {
-          backgroundColor: theme.tabBar,
-          borderTopColor: theme.border,
-          height: 75,
-          paddingBottom: 10,
-          paddingTop: 8,
-          elevation: 8,
-          shadowOpacity: 0.1,
-          bottom: 0,
-        },
-        tabBarItemStyle: {
-          flex: 1,
-          justifyContent: "center",
-          alignItems: "center",
-          padding: 0,
-        },
-      }}
+      tabBar={renderTabBar}
+      screenOptions={{ headerShown: false }}
     >
       <Tab.Screen
         name="HomeTab"
         component={HomeStack}
-        options={{
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon icon="⌂" label="Home" focused={focused} color={color} />
-          ),
-        }}
+        options={{ tabBarLabel: "Home", tabBarIcon: tabIcon("home", "home-outline") }}
       />
 
       {(role === "user" || role === "admin" || role === "ngo") && (
         <Tab.Screen
           name="ReportTab"
           component={ReportStack}
-          options={{
-            tabBarIcon: ({ focused, color }) => (
-              <TabIcon
-                icon="▤"
-                label="Report"
-                focused={focused}
-                color={color}
-              />
-            ),
-          }}
+          options={{ tabBarLabel: "Report", tabBarIcon: tabIcon("megaphone", "megaphone-outline") }}
         />
       )}
 
       {(role === "user" || role === "admin" || role === "ngo") && (
         <Tab.Screen
           name="AdoptTab"
-          component={PetAdoptionScreen}
-          options={{
-            tabBarIcon: ({ focused, color }) => (
-              <TabIcon icon="♡" label="Adopt" focused={focused} color={color} />
-            ),
-          }}
+          component={AdoptionStack}
+          options={{ tabBarLabel: "Adopt", tabBarIcon: tabIcon("heart", "heart-outline") }}
         />
       )}
 
-      {(role === "user" || role === "admin") && (
+      {(role === "user" || role === "admin" || role === "ngo") && (
         <Tab.Screen
           name="DonateTab"
-          component={DonationScreen}
-          options={{
-            tabBarIcon: ({ focused, color }) => (
-              <TabIcon
-                icon="✚"
-                label="Donate"
-                focused={focused}
-                color={color}
-              />
-            ),
-          }}
+          component={DonateStack}
+          options={{ tabBarLabel: "Donate", tabBarIcon: tabIcon("gift", "gift-outline") }}
         />
       )}
 
@@ -428,32 +329,14 @@ export default function MainNavigator() {
         <Tab.Screen
           name="AppointmentsTab"
           component={VetAppointmentsScreen}
-          options={{
-            tabBarIcon: ({ focused, color }) => (
-              <TabIcon
-                icon={<CalendarIcon color={color} />}
-                label="Schedule"
-                focused={focused}
-                color={color}
-              />
-            ),
-          }}
+          options={{ tabBarLabel: "Schedule", tabBarIcon: tabIcon("calendar", "calendar-outline") }}
         />
       )}
 
       <Tab.Screen
         name="ProfileTab"
         component={ProfileScreen}
-        options={{
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon
-              icon={<AvatarIcon color={color} />}
-              label="Profile"
-              focused={focused}
-              color={color}
-            />
-          ),
-        }}
+        options={{ tabBarLabel: "Profile", tabBarIcon: tabIcon("person-circle", "person-circle-outline") }}
       />
     </Tab.Navigator>
   );

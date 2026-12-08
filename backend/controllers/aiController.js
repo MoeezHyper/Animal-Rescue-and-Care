@@ -1,23 +1,26 @@
-const axios = require("axios");
-const FormData = require("form-data");
 const supabase = require("../config/supabase");
 const { uploadFile } = require("../utils/storageUpload");
 const { canAccessPet } = require("../utils/access");
 const cache = require("../utils/cache");
+const { handleError } = require("../utils/http");
+const { isUuid } = require("../utils/validation");
+const flask = require("../services/flaskClient");
 
 const AI_TTL = 60; // 1 minute
+const INFERENCE_TIMEOUT_MS = 60000;
+const HISTORY_LIMIT = 500;
 
-// Cache key helpers
+const PREDICTION_TYPES = [
+  "emotion", "emotion_cat", "emotion_dog",
+  "eye_disease", "eye_disease_cat", "eye_disease_dog",
+  "breed", "breed_cat", "breed_dog",
+];
+
+// Cache key helpers. Pet keys must keep the `ai_predictions_pet_${petId}_`
+// prefix: petController and savePrediction invalidate by that pattern.
 const aiAllKey    = (userId) => `ai_predictions_all_${userId}`;
-const aiPetKey    = (userId, petId) => `ai_predictions_pet_${petId}_user_${userId}`;
+const aiPetKey    = (userId, petId, type) => `ai_predictions_pet_${petId}_user_${userId}_type_${type || "all"}`;
 const aiTypeKey   = (userId, type) => `ai_predictions_type_${type}_user_${userId}`;
-
-
-const FLASK_URL = process.env.FLASK_AI_URL || "http://localhost:5001";
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // FormData sends missing values as the strings "null"/"undefined"; those (and
 // anything that isn't a UUID) must never reach the uuid pet_id column.
@@ -25,7 +28,7 @@ const normalizePetId = (raw) => {
   if (raw === undefined || raw === null) return null;
   const value = String(raw).trim();
   if (!value || value === "null" || value === "undefined") return null;
-  return UUID_RE.test(value) ? value : null;
+  return isUuid(value) ? value : null;
 };
 
 /**
@@ -80,41 +83,13 @@ const savePrediction = async (payload) => {
 };
 
 
-// Generic function to call Flask AI
-const callFlaskAI = async (endpoint, fileBuffer, mimetype, originalname) => {
-  const maxAttempts = 2;
-  let lastError;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      const form = new FormData();
-      form.append("file", fileBuffer, {
-        filename: originalname || "upload",
-        contentType: mimetype,
-      });
-      const response = await axios.post(`${FLASK_URL}${endpoint}`, form, {
-        headers: form.getHeaders(),
-        timeout: 60000,
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity,
-      });
-      return response.data;
-    } catch (err) {
-      lastError = err;
-      const shouldRetry =
-        !err.response &&
-        ["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE"].includes(
-          err.code,
-        ) &&
-        attempt < maxAttempts;
-
-      if (!shouldRetry) break;
-      await sleep(800);
-    }
-  }
-
-  throw lastError;
-};
+// Generic function to call Flask AI (retries once on connection errors).
+const callFlaskAI = (endpoint, fileBuffer, mimetype, originalname) =>
+  flask.postFile(endpoint, fileBuffer, {
+    mimetype,
+    filename: originalname || "upload",
+    timeout: INFERENCE_TIMEOUT_MS,
+  });
 
 // Errors caused by the user's input. Flask's structured payload
 // ({ error, code, message, detected_species, ... }) is forwarded unchanged.
@@ -155,6 +130,7 @@ const extractFlaskError = (err) => {
     }
 
     const upstream = err.response.status;
+    if (upstream >= 500) console.error("AI service error:", upstream, errCode || "", data.message || "");
     return {
       status: upstream === 504 ? 504 : upstream >= 500 ? 502 : upstream || 502,
       body: {
@@ -165,12 +141,11 @@ const extractFlaskError = (err) => {
           upstream === 504
             ? "AI analysis timed out. Please try again with a shorter or clearer file."
             : data.message || "AI service error",
-        details: data.details,
       },
     };
   }
 
-  if (err?.code === "ECONNABORTED") {
+  if (flask.isTimeout(err)) {
     return {
       status: 504,
       body: {
@@ -182,14 +157,16 @@ const extractFlaskError = (err) => {
     };
   }
 
+  // Not reachable (service down / wrong FLASK_AI_URL) → 503; anything else
+  // (malformed response, unexpected failure) → 502. Details stay in the log.
+  console.error("AI service call failed:", err?.code || err?.response?.status || "", err?.message);
   return {
-    status: 502,
+    status: flask.isUnreachable(err) ? 503 : 502,
     body: {
       success: false,
       error: "ai_service_unavailable",
       code: "AI_SERVICE_UNAVAILABLE",
       message: "AI service unavailable. Please try again later.",
-      details: err?.message,
     },
   };
 };
@@ -261,7 +238,7 @@ const runPrediction = async (req, res, { endpoint, folder, predictionType, fileL
     if (warnings.length) response.warning = warnings.join(" ");
     res.json(response);
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, `runPrediction(${predictionType})`);
   }
 };
 
@@ -356,12 +333,15 @@ const detectDogBreed = async (req, res) => {
 const getAIPredictions = async (req, res) => {
   try {
     const pet_id = normalizePetId(req.query.pet_id);
-    const { type } = req.query;
+    const type = req.query.type ? String(req.query.type) : null;
+    if (type && !PREDICTION_TYPES.includes(type)) {
+      return res.status(400).json({ success: false, message: `type must be one of: ${PREDICTION_TYPES.join(", ")}` });
+    }
 
-    // Build a deterministic cache key based on the query parameters
+    // Deterministic cache key covering every filter in the query.
     let cacheKey;
     if (pet_id) {
-      cacheKey = aiPetKey(req.user.id, pet_id);
+      cacheKey = aiPetKey(req.user.id, pet_id, type);
     } else if (type) {
       cacheKey = aiTypeKey(req.user.id, type);
     } else {
@@ -380,13 +360,13 @@ const getAIPredictions = async (req, res) => {
       .order("created_at", { ascending: false });
     if (pet_id) query = query.eq("pet_id", pet_id);
     if (type) query = query.eq("prediction_type", type);
-    const { data, error } = await query;
+    const { data, error } = await query.limit(HISTORY_LIMIT);
     if (error) throw error;
 
     cache.set(cacheKey, data, AI_TTL);
     res.json({ success: true, predictions: data });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, "getAIPredictions");
   }
 };
 

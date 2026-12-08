@@ -1,16 +1,23 @@
 import React, { useState, useMemo } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Dimensions,
-} from "react-native";
+import { View, Text, StyleSheet, FlatList } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
-import { Card } from "../../components/Card";
+import { parseServerDate } from "../ai/aiHelpers";
+import {
+  Screen,
+  ScreenHeader,
+  Card,
+  Badge,
+  Chip,
+  SegmentedTabs,
+  ProgressBar,
+  EmptyState,
+  AnimatedListItem,
+  useScreenPadding,
+} from "../../ui";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
+// Server timestamps are UTC (zone-less ones included); compare as epoch ms.
+const toTime = (value) => parseServerDate(value)?.getTime() || 0;
 
 const SORT_OPTIONS = [
   { key: "newest", label: "Newest" },
@@ -38,16 +45,30 @@ const TYPE_LABELS = {
 
 const getTypeLabel = (type) => TYPE_LABELS[type] || type?.replace(/_/g, " ") || "Unknown";
 
-const getTypeEmoji = (type) => {
+// Icon + pastel per prediction family.
+const getTypeVisual = (type) => {
   const t = type?.toLowerCase() || "";
-  if (t.includes("emotion")) return "😺";
-  if (t.includes("eye")) return "👁️";
-  if (t.includes("breed")) return "🐾";
-  return "🤖";
+  if (t.includes("emotion")) return { icon: "happy-outline", tone: "lavender" };
+  if (t.includes("eye")) return { icon: "eye-outline", tone: "sky" };
+  if (t.includes("breed")) return { icon: "paw-outline", tone: "mint" };
+  return { icon: "sparkles-outline", tone: "butter" };
 };
 
-export default function AllUploadsScreen({ navigation, route }) {
-  const { theme } = useTheme();
+const formatDate = (dateStr) => {
+  const d = parseServerDate(dateStr);
+  if (!d) return "";
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
+export default function AllUploadsScreen({ route }) {
+  const { theme, type, radius } = useTheme();
+  const pad = useScreenPadding();
   const { uploads: rawUploads } = route.params || {};
   const uploads = useMemo(
     () =>
@@ -73,9 +94,9 @@ export default function AllUploadsScreen({ navigation, route }) {
 
     // Sort
     if (sortBy === "newest") {
-      items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      items.sort((a, b) => toTime(b.created_at) - toTime(a.created_at));
     } else if (sortBy === "oldest") {
-      items.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      items.sort((a, b) => toTime(a.created_at) - toTime(b.created_at));
     } else if (sortBy === "confidence") {
       items.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
     }
@@ -83,228 +104,113 @@ export default function AllUploadsScreen({ navigation, route }) {
     return items;
   }, [uploads, sortBy, filterType]);
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return "";
-    const d = new Date(dateStr);
-    return d.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  const confidenceColor = (c) => (c >= 70 ? theme.success : c >= 40 ? theme.warning : theme.error);
+
+  const renderItem = ({ item: u, index }) => {
+    const visual = getTypeVisual(u.prediction_type);
+    const p = theme.pastel[visual.tone];
+    return (
+      <AnimatedListItem index={index}>
+        <Card>
+          <View style={styles.uploadTop}>
+            <View style={[styles.typeIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+              <Ionicons name={visual.icon} size={20} color={p.fg} />
+            </View>
+            <View style={styles.flex}>
+              <Badge label={getTypeLabel(u.prediction_type)} tone={visual.tone} size="sm" />
+              <Text style={[type.title, styles.result, { color: theme.text }]} numberOfLines={2}>
+                {u.result_summary || "N/A"}
+              </Text>
+            </View>
+            {u.confidence != null && (
+              <Text style={[type.bodyStrong, { color: confidenceColor(u.confidence) }]}>
+                {u.confidence.toFixed(1)}%
+              </Text>
+            )}
+          </View>
+          {u.confidence != null && (
+            <ProgressBar
+              value={u.confidence / 100}
+              color={confidenceColor(u.confidence)}
+              height={5}
+              style={styles.bar}
+              accessibilityLabel={`Confidence ${u.confidence.toFixed(1)} percent`}
+            />
+          )}
+          <View style={styles.dateRow}>
+            <Ionicons name="time-outline" size={12} color={theme.textMuted} />
+            <Text style={[type.caption, styles.flex, { color: theme.textMuted }]}>{formatDate(u.created_at)}</Text>
+          </View>
+        </Card>
+      </AnimatedListItem>
+    );
   };
 
+  // FlatList (not ScrollView + map): this repository can hold every upload.
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        >
-          <Text style={[styles.backBtn, { color: theme.primary }]}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={[styles.title, { color: theme.text }]}>All Uploads</Text>
-        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Complete repository of AI predictions ({uploads.length} total)
-        </Text>
-      </View>
+    <Screen scroll={false} padded={false} edges={[]}>
+      <FlatList
+        style={styles.flex}
+        contentContainerStyle={pad}
+        showsVerticalScrollIndicator={false}
+        data={filteredAndSorted}
+        keyExtractor={(u, index) => String(u.id ?? index)}
+        renderItem={renderItem}
+        initialNumToRender={10}
+        windowSize={7}
+        ListHeaderComponent={
+          <>
+            <ScreenHeader
+              title="All Uploads"
+              emoji="🗂️"
+              tone="lavender"
+              subtitle={`Complete repository of AI predictions (${uploads.length} total)`}
+            />
 
-      {/* Sort Controls */}
-      <Text style={[styles.controlLabel, { color: theme.textSecondary }]}>
-        Sort by
-      </Text>
-      <View style={styles.chipRow}>
-        {SORT_OPTIONS.map((opt) => (
-          <TouchableOpacity
-            key={opt.key}
-            onPress={() => setSortBy(opt.key)}
-            style={[
-              styles.chip,
-              {
-                backgroundColor:
-                  sortBy === opt.key ? theme.primary : theme.card,
-                borderColor:
-                  sortBy === opt.key ? theme.primary : theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.chipText,
-                {
-                  color: sortBy === opt.key ? "#fff" : theme.textSecondary,
-                },
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+            {/* Sort Controls */}
+            <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>Sort by</Text>
+            <SegmentedTabs options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
 
-      {/* Filter Controls */}
-      <Text style={[styles.controlLabel, { color: theme.textSecondary }]}>
-        Filter by type
-      </Text>
-      <View style={styles.chipRow}>
-        {TYPE_FILTERS.map((opt) => (
-          <TouchableOpacity
-            key={opt.key}
-            onPress={() => setFilterType(opt.key)}
-            style={[
-              styles.chip,
-              {
-                backgroundColor:
-                  filterType === opt.key ? theme.primary : theme.card,
-                borderColor:
-                  filterType === opt.key ? theme.primary : theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.chipText,
-                {
-                  color: filterType === opt.key ? "#fff" : theme.textSecondary,
-                },
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* Results Count Info */}
-      <Text style={[styles.resultCount, { color: theme.textSecondary }]}>
-        Showing {filteredAndSorted.length} of {uploads.length} uploads
-      </Text>
-
-      {/* Uploads List */}
-      {filteredAndSorted.length === 0 ? (
-        <Card style={styles.emptyCard}>
-          <Text style={styles.emptyEmoji}>📁</Text>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            No uploads match your filter
-          </Text>
-          <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>
-            Try changing your filter settings to view more uploads.
-          </Text>
-        </Card>
-      ) : (
-        filteredAndSorted.map((u, index) => (
-          <Card key={u.id || index} style={styles.uploadCard}>
-            <View style={styles.uploadTop}>
-              <View style={styles.typeBadgeRow}>
-                <Text style={styles.emojiIcon}>{getTypeEmoji(u.prediction_type)}</Text>
-                <View
-                  style={[
-                    styles.uploadTypeBadge,
-                    { backgroundColor: theme.primaryLight || "#6366f118" },
-                  ]}
-                >
-                  <Text style={[styles.uploadTypeText, { color: theme.primary }]}>
-                    {getTypeLabel(u.prediction_type)}
-                  </Text>
-                </View>
-              </View>
-              {u.confidence != null && (
-                <Text
-                  style={[
-                    styles.uploadConfidence,
-                    {
-                      color:
-                        u.confidence >= 70
-                          ? "#22c55e"
-                          : u.confidence >= 40
-                          ? "#f59e0b"
-                          : "#ef4444",
-                    },
-                  ]}
-                >
-                  {u.confidence.toFixed(1)}%
-                </Text>
-              )}
+            {/* Filter Controls */}
+            <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>Filter by type</Text>
+            <View style={styles.chipRow}>
+              {TYPE_FILTERS.map((opt) => (
+                <Chip
+                  key={opt.key}
+                  label={opt.label}
+                  selected={filterType === opt.key}
+                  onPress={() => setFilterType(opt.key)}
+                  size="sm"
+                />
+              ))}
             </View>
-            <Text style={[styles.uploadResult, { color: theme.text }]}>
-              {u.result_summary || "N/A"}
-            </Text>
-            <Text style={[styles.uploadDate, { color: theme.textSecondary }]}>
-              {formatDate(u.created_at)}
-            </Text>
-          </Card>
-        ))
-      )}
 
-      <View style={{ height: 40 }} />
-    </ScrollView>
+            {/* Results Count Info */}
+            <Text style={[type.caption, styles.resultCount, { color: theme.textSecondary }]}>
+              Showing {filteredAndSorted.length} of {uploads.length} uploads
+            </Text>
+          </>
+        }
+        ListEmptyComponent={
+          <EmptyState
+            mascot="cat"
+            title="No uploads match your filter"
+            message="Try changing your filter settings to view more uploads."
+          />
+        }
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 56, paddingBottom: 40 },
-  header: { marginBottom: 20 },
-  backBtn: { fontSize: 15, fontWeight: "700", marginBottom: 12 },
-  title: { fontSize: 26, fontWeight: "900", letterSpacing: -0.5 },
-  subtitle: { fontSize: 13, marginTop: 4 },
-
-  /* Controls */
-  controlLabel: {
-    fontSize: 11,
-    fontWeight: "800",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginBottom: 8,
-    marginTop: 4,
-  },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 16,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1.5,
-  },
-  chipText: { fontSize: 13, fontWeight: "600" },
-  resultCount: { fontSize: 12, marginBottom: 16, fontStyle: "italic" },
-
-  /* Empty state */
-  emptyCard: { alignItems: "center", padding: 28, marginVertical: 20 },
-  emptyEmoji: { fontSize: 44, marginBottom: 10 },
-  emptyTitle: { fontSize: 16, fontWeight: "700", marginBottom: 4 },
-  emptySubtitle: { fontSize: 13, textAlign: "center" },
-
-  /* Card Styles */
-  uploadCard: { marginBottom: 12, padding: 16 },
-  uploadTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  typeBadgeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  emojiIcon: { fontSize: 20 },
-  uploadTypeBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  uploadTypeText: { fontSize: 11, fontWeight: "700" },
-  uploadConfidence: { fontSize: 15, fontWeight: "800" },
-  uploadResult: { fontSize: 16, fontWeight: "700", marginBottom: 4 },
-  uploadDate: { fontSize: 11, fontStyle: "italic" },
+  flex: { flex: 1 },
+  controlLabel: { marginTop: 8, marginBottom: 2 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8, marginBottom: 12 },
+  resultCount: { marginBottom: 6 },
+  uploadTop: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  typeIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
+  result: { marginTop: 6 },
+  bar: { marginTop: 12 },
+  dateRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 8 },
 });

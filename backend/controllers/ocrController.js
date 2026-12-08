@@ -1,86 +1,67 @@
 const axios = require('axios');
-const FormData = require('form-data');
 const supabase = require('../config/supabase');
-const { uploadFile, deleteFile } = require('../utils/storageUpload');
+const { uploadFile, removeStoredFile } = require('../utils/storageUpload');
+const { storagePathFromUrl } = require('../utils/storagePath');
 const { canAccessPet, requirePetAccess, pick } = require('../utils/access');
+const { handleError } = require('../utils/http');
+const { isUuid, isValidDate, cleanText } = require('../utils/validation');
+const flask = require('../services/flaskClient');
 
-const FLASK_URL = process.env.FLASK_AI_URL || 'http://localhost:5001';
 const OCR_TIMEOUT_MS = 120000; // multi-page PDFs can take a while on CPU
+const DOWNLOAD_TIMEOUT_MS = 30000;
+const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 const RECORD_SELECT = '*, pet:pets(id, name, species, breed)';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Flask errors that mean the file itself is unusable (don't store it).
 const INVALID_FILE_ERRORS = ['invalid_input', 'empty_file', 'no_file', 'upload_too_large'];
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // FormData sends missing values as "null"/"undefined" strings.
 const normalizeId = (raw) => {
   if (raw === undefined || raw === null) return null;
   const value = String(raw).trim();
-  return UUID_RE.test(value) ? value : null;
-};
-
-const cleanText = (value, max = 255) => {
-  if (value === undefined || value === null) return null;
-  const text = String(value).trim();
-  if (!text || text === 'null' || text === 'undefined') return null;
-  return text.slice(0, max);
-};
-
-const isValidDate = (value) => {
-  if (!DATE_RE.test(value)) return false;
-  const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+  return isUuid(value) ? value : null;
 };
 
 /**
- * Send a document to the Flask OCR service (same form-data pattern as
- * aiController's callFlaskAI). Returns { ok: true, data } or
- * { ok: false, status, error, code, message }.
+ * Send a document to the Flask OCR service. Returns { ok: true, data } or
+ * { ok: false, status, error, code, message }. Never throws.
  */
 const runOcr = async (buffer, mimetype, filename) => {
-  let lastError;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const form = new FormData();
-      form.append('file', buffer, { filename: filename || 'document', contentType: mimetype });
-      const response = await axios.post(`${FLASK_URL}/ocr/extract`, form, {
-        headers: form.getHeaders(),
-        timeout: OCR_TIMEOUT_MS,
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity,
-      });
-      return { ok: true, data: response.data || {} };
-    } catch (err) {
-      lastError = err;
-      const retry = !err.response
-        && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE'].includes(err.code)
-        && attempt < 2;
-      if (!retry) break;
-      await sleep(800);
-    }
+  let err;
+  try {
+    const data = await flask.postFile('/ocr/extract', buffer, {
+      mimetype, filename: filename || 'document', timeout: OCR_TIMEOUT_MS,
+    });
+    return { ok: true, data: data && typeof data === 'object' ? data : {} };
+  } catch (e) {
+    err = e;
   }
-  const data = lastError?.response?.data;
+  const data = err?.response?.data;
   if (data && typeof data === 'object' && data.error) {
     return {
       ok: false,
-      status: lastError.response.status,
+      status: err.response.status,
       error: data.error,
       code: data.code || String(data.error).toUpperCase(),
       message: data.message || 'OCR failed.',
     };
   }
-  const timedOut = lastError?.code === 'ECONNABORTED';
+  if (flask.isTimeout(err)) {
+    return {
+      ok: false,
+      status: 504,
+      error: 'inference_timeout',
+      code: 'INFERENCE_TIMEOUT',
+      message: 'Text extraction timed out. You can retry later.',
+    };
+  }
+  console.error('OCR service call failed:', err?.code || err?.response?.status || '', err?.message);
   return {
     ok: false,
-    status: timedOut ? 504 : 502,
-    error: timedOut ? 'inference_timeout' : 'ai_service_unavailable',
-    code: timedOut ? 'INFERENCE_TIMEOUT' : 'AI_SERVICE_UNAVAILABLE',
-    message: timedOut
-      ? 'Text extraction timed out. You can retry later.'
-      : 'Text extraction service is unavailable. You can retry later.',
+    status: flask.isUnreachable(err) ? 503 : 502,
+    error: 'ai_service_unavailable',
+    code: 'AI_SERVICE_UNAVAILABLE',
+    message: 'Text extraction service is unavailable. You can retry later.',
   };
 };
 
@@ -121,7 +102,7 @@ const prefill = (row, structured) => {
  * Sends 404 and returns null when not allowed.
  */
 const loadRecord = async (id, user, res, { write = false } = {}) => {
-  if (!UUID_RE.test(String(id))) {
+  if (!isUuid(id)) {
     res.status(404).json({ success: false, message: 'Record not found' });
     return null;
   }
@@ -134,8 +115,9 @@ const loadRecord = async (id, user, res, { write = false } = {}) => {
       allowed = true;
     } else if (record.pet_id) {
       if (write) {
-        const { data: pet } = await supabase
+        const { data: pet, error: petErr } = await supabase
           .from('pets').select('owner_id').eq('id', record.pet_id).maybeSingle();
+        if (petErr) throw petErr;
         allowed = pet?.owner_id === user.id;
       } else {
         allowed = await canAccessPet(record.pet_id, user);
@@ -154,7 +136,7 @@ const uploadRecord = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: 'No file uploaded' });
 
-    const pet_id = normalizeId(req.body.pet_id);
+    const pet_id = normalizeId(req.body?.pet_id);
     if (pet_id && !(await requirePetAccess(pet_id, req.user, res))) return;
 
     const visitDateInput = cleanText(req.body.visit_date, 10);
@@ -186,10 +168,13 @@ const uploadRecord = async (req, res) => {
 
     const { data, error } = await supabase.from('medical_records')
       .insert(row).select(RECORD_SELECT).single();
-    if (error) throw error;
+    if (error) {
+      removeStoredFile(row.document_url, { prefix: 'medical-records/', label: 'Medical record file' });
+      throw error;
+    }
     res.status(201).json({ success: true, record: data, ocr: ocrInfo(ocr) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'uploadRecord');
   }
 };
 
@@ -219,7 +204,7 @@ const listRecords = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, records: data || [] });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'listRecords');
   }
 };
 
@@ -227,7 +212,7 @@ const listRecords = async (req, res) => {
 const getRecords = async (req, res) => {
   try {
     const { pet_id } = req.params;
-    if (!UUID_RE.test(pet_id)) return res.status(404).json({ success: false, message: 'Pet not found' });
+    if (!isUuid(pet_id)) return res.status(404).json({ success: false, message: 'Pet not found' });
     if (!(await requirePetAccess(pet_id, req.user, res))) return;
     const { data, error } = await supabase.from('medical_records')
       .select(RECORD_SELECT).eq('pet_id', pet_id)
@@ -236,7 +221,7 @@ const getRecords = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, records: data || [] });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getRecords');
   }
 };
 
@@ -247,7 +232,7 @@ const getRecord = async (req, res) => {
     if (!record) return;
     res.json({ success: true, record });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getRecord');
   }
 };
 
@@ -294,7 +279,7 @@ const updateRecord = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, record: data });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'updateRecord');
   }
 };
 
@@ -302,13 +287,6 @@ const updateRecord = async (req, res) => {
 const isOwnStorageUrl = (url) => {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   return Boolean(base) && typeof url === 'string' && url.startsWith(`${base}/storage/v1/object/`);
-};
-
-const storagePathFromUrl = (url) => {
-  const bucket = process.env.SUPABASE_BUCKET || 'animal-rescue';
-  const marker = `/storage/v1/object/public/${bucket}/`;
-  const idx = typeof url === 'string' ? url.indexOf(marker) : -1;
-  return idx === -1 ? null : decodeURIComponent(url.slice(idx + marker.length).split('?')[0]);
 };
 
 // POST /api/ocr/record/:id/reprocess — re-run OCR on the stored document.
@@ -323,13 +301,14 @@ const reprocessRecord = async (req, res) => {
     let fileRes;
     try {
       fileRes = await axios.get(record.document_url, {
-        responseType: 'arraybuffer', timeout: 30000, maxContentLength: 25 * 1024 * 1024,
+        responseType: 'arraybuffer', timeout: DOWNLOAD_TIMEOUT_MS, maxContentLength: MAX_DOWNLOAD_BYTES,
       });
     } catch (dlErr) {
+      console.error('OCR reprocess download failed:', dlErr.code || dlErr.response?.status || '', dlErr.message);
       return res.status(502).json({ success: false, message: 'Could not download the original document' });
     }
     const buffer = Buffer.from(fileRes.data);
-    const mimetype = record.file_type || fileRes.headers['content-type'] || 'application/octet-stream';
+    const mimetype = record.file_type || String(fileRes.headers['content-type'] || 'application/octet-stream').split(';')[0];
     const ext = mimetype === 'application/pdf' ? 'pdf' : (mimetype.split('/')[1] || 'bin');
 
     const ocr = await runOcr(buffer, mimetype, `document.${ext}`);
@@ -346,7 +325,7 @@ const reprocessRecord = async (req, res) => {
     if (error) throw error;
     res.json({ success: ocr.ok, record: data, ocr: ocrInfo(ocr), ...(ocr.ok ? {} : { message: ocr.message }) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'reprocessRecord');
   }
 };
 
@@ -357,13 +336,10 @@ const deleteRecord = async (req, res) => {
     if (!record) return;
     const { error } = await supabase.from('medical_records').delete().eq('id', record.id);
     if (error) throw error;
-    const path = storagePathFromUrl(record.document_url);
-    if (path) {
-      deleteFile(path).catch((e) => console.warn('Medical record file cleanup failed:', e.message));
-    }
+    removeStoredFile(record.document_url, { label: 'Medical record file' });
     res.json({ success: true, message: 'Record deleted' });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'deleteRecord');
   }
 };
 

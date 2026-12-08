@@ -1,19 +1,24 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  RefreshControl,
-  ActivityIndicator,
-  Image,
-} from "react-native";
+import { View, Text, StyleSheet, Image } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
+import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi } from "../api/index";
-import { Card } from "../components/Card";
-import { parseResult, toPercent } from "./ai/aiHelpers";
+import {
+  Badge,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorState,
+  Screen,
+  ScreenHeader,
+  SegmentedTabs,
+  SkeletonList,
+} from "../ui";
+import { getErrorMessage } from "../api/axiosClient";
+import { parseResult, toPercent, parseServerDate } from "./ai/aiHelpers";
+import { ScoreBar, confTone } from "./ai/aiUi";
 
 const toNumber = (v) => {
   const n = Number(v);
@@ -49,6 +54,8 @@ const getDetailLines = (r) => {
   return lines;
 };
 
+const toTime = (v) => parseServerDate(v)?.getTime() || 0;
+
 const SORT_OPTIONS = [
   { key: "newest", label: "Newest" },
   { key: "oldest", label: "Oldest" },
@@ -56,14 +63,18 @@ const SORT_OPTIONS = [
 ];
 
 const TYPE_FILTERS = [
-  { key: "all", label: "All" },
-  { key: "emotion", label: "Emotion" },
-  { key: "eye_disease", label: "Eye Disease" },
-  { key: "breed", label: "Breed" },
+  { key: "all", label: "All", icon: "apps-outline" },
+  { key: "emotion", label: "Emotion", icon: "mic-outline" },
+  { key: "eye_disease", label: "Eye Disease", icon: "eye-outline" },
+  { key: "breed", label: "Breed", icon: "paw-outline" },
 ];
 
+// Pastel per prediction family (AI = lavender, eye = sky, breed = butter).
+const typeTone = (type = "") =>
+  String(type).startsWith("eye_disease") ? "sky" : String(type).startsWith("breed") ? "butter" : "lavender";
+
 export default function AllPredictionsScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, radius } = useTheme();
   const { petId, petName = "Your pet", petSpecies } = route.params || {};
   const speciesKey = String(petSpecies || "").toLowerCase();
   const petEmoji = speciesKey === "dog" ? "🐶" : speciesKey === "cat" ? "🐱" : "🐾";
@@ -84,18 +95,12 @@ export default function AllPredictionsScreen({ navigation, route }) {
     };
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadHistory();
-    }, [petId])
-  );
-
-  const loadHistory = async () => {
+  const loadHistory = useCallback(async () => {
     try {
       const res = await aiApi.getHistory({ pet_id: petId });
       if (!mountedRef.current) return;
       setHistory(
-        (res.data.predictions || []).map((p) => ({
+        (res?.data?.predictions || []).map((p) => ({
           ...p,
           result: parseResult(p.result),
           confidence: toNumber(p.confidence),
@@ -103,15 +108,27 @@ export default function AllPredictionsScreen({ navigation, route }) {
       );
       setError(null);
     } catch (e) {
-      if (mountedRef.current) setError(e?.message || "Could not load predictions.");
+      if (mountedRef.current) setError(getErrorMessage(e, "Could not load predictions."));
     }
     if (mountedRef.current) setLoading(false);
-  };
+  }, [petId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadHistory();
+    }, [loadHistory])
+  );
 
   const onRefresh = async () => {
+    if (refreshing) return;
     setRefreshing(true);
     await loadHistory();
-    setRefreshing(false);
+    if (mountedRef.current) setRefreshing(false);
+  };
+
+  const retryLoad = () => {
+    setLoading(true);
+    loadHistory();
   };
 
   const getTypeIcon = (type) =>
@@ -146,10 +163,11 @@ export default function AllPredictionsScreen({ navigation, route }) {
     return r.emotion || r.disease || r.breed || "See result";
   };
 
+  // Server timestamps are UTC; shown in the device's local time.
   const formatDate = (dateStr) => {
-    if (!dateStr) return "";
-    const d = new Date(dateStr);
-    return d.toLocaleDateString("en-US", {
+    const d = parseServerDate(dateStr);
+    if (!d) return "";
+    return d.toLocaleString("en-US", {
       month: "short",
       day: "numeric",
       year: "numeric",
@@ -169,9 +187,9 @@ export default function AllPredictionsScreen({ navigation, route }) {
 
     // Sort
     if (sortBy === "newest") {
-      items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      items.sort((a, b) => toTime(b.created_at) - toTime(a.created_at));
     } else if (sortBy === "oldest") {
-      items.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      items.sort((a, b) => toTime(a.created_at) - toTime(b.created_at));
     } else if (sortBy === "confidence") {
       items.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
     }
@@ -179,286 +197,182 @@ export default function AllPredictionsScreen({ navigation, route }) {
     return items;
   }, [history, sortBy, filterType]);
 
-  return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={theme.primary}
-        />
-      }
-    >
-      {/* Header */}
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
+  // Entrance animation only for the cards of the first populated list. A card
+  // keeps its decision while it stays mounted (Card's tree differs with and
+  // without an entrance), and cards that mount later — filter changes, retry —
+  // appear without replaying the stagger.
+  const listShown = !loading && !(error && history.length === 0) && filteredAndSorted.length > 0;
+  const entranceRef = useRef({ settled: false, decided: new Map() });
+  const shouldAnimate = (key) => {
+    const { settled, decided } = entranceRef.current;
+    return decided.has(key) ? decided.get(key) : !settled;
+  };
+  useEffect(() => {
+    const next = new Map();
+    if (listShown) {
+      filteredAndSorted.forEach((h, i) => {
+        const key = h.id || String(i);
+        next.set(key, shouldAnimate(key));
+      });
+      entranceRef.current.settled = true;
+    }
+    entranceRef.current.decided = next;
+  });
 
-      <View style={styles.headerRow}>
-        <Text style={styles.headerEmoji}>{petEmoji}</Text>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.title, { color: theme.text }]}>
-            {petName}'s AI Tests
-          </Text>
-          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-            {history.length} prediction{history.length !== 1 ? "s" : ""} total
-          </Text>
-        </View>
-      </View>
+
+  return (
+    <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
+      <ScreenHeader
+        title={`${petName}'s AI Tests`}
+        emoji={petEmoji}
+        tone="lavender"
+        subtitle={`${history.length} prediction${history.length !== 1 ? "s" : ""} total`}
+      />
 
       {/* Sort Controls */}
-      <Text style={[styles.controlLabel, { color: theme.textSecondary }]}>
-        Sort by
-      </Text>
-      <View style={styles.chipRow}>
-        {SORT_OPTIONS.map((opt) => (
-          <TouchableOpacity
-            key={opt.key}
-            onPress={() => setSortBy(opt.key)}
-            style={[
-              styles.chip,
-              {
-                backgroundColor:
-                  sortBy === opt.key ? theme.primary : theme.card,
-                borderColor:
-                  sortBy === opt.key ? theme.primary : theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.chipText,
-                {
-                  color: sortBy === opt.key ? "#fff" : theme.textSecondary,
-                },
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>Sort by</Text>
+      <SegmentedTabs options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
 
       {/* Filter Controls */}
-      <Text style={[styles.controlLabel, { color: theme.textSecondary }]}>
+      <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>
         Filter by type
       </Text>
       <View style={styles.chipRow}>
         {TYPE_FILTERS.map((opt) => (
-          <TouchableOpacity
+          <Chip
             key={opt.key}
+            label={opt.label}
+            icon={filterType === opt.key ? undefined : opt.icon}
+            selected={filterType === opt.key}
             onPress={() => setFilterType(opt.key)}
-            style={[
-              styles.chip,
-              {
-                backgroundColor:
-                  filterType === opt.key ? theme.primary : theme.card,
-                borderColor:
-                  filterType === opt.key ? theme.primary : theme.border,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.chipText,
-                {
-                  color:
-                    filterType === opt.key ? "#fff" : theme.textSecondary,
-                },
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </TouchableOpacity>
+          />
         ))}
       </View>
 
       {/* Results count */}
       {filterType !== "all" && (
-        <Text style={[styles.resultCount, { color: theme.textSecondary }]}>
+        <Text style={[type.caption, styles.resultCount, { color: theme.textSecondary }]}>
           Showing {filteredAndSorted.length} of {history.length} results
         </Text>
       )}
 
+      {/* A failed refresh keeps the last list but says so. */}
+      {!loading && error && history.length > 0 ? (
+        <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />
+      ) : null}
+
       {/* Predictions List */}
       {loading ? (
-        <Card style={styles.emptyCard}>
-          <ActivityIndicator
-            size="small"
-            color={theme.primary}
-            style={{ marginBottom: 12 }}
-          />
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            Loading predictions...
-          </Text>
-        </Card>
+        <SkeletonList count={4} />
       ) : error && history.length === 0 ? (
-        <TouchableOpacity onPress={loadHistory} activeOpacity={0.8}>
-          <Card style={styles.emptyCard}>
-            <Text style={styles.emptyEmoji}>⚠️</Text>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>{error}</Text>
-            <Text style={[styles.emptyText, { color: theme.primary }]}>Tap to retry</Text>
-          </Card>
-        </TouchableOpacity>
+        <ErrorState message={error} onRetry={retryLoad} />
       ) : filteredAndSorted.length === 0 ? (
-        <Card style={styles.emptyCard}>
-          <Text style={styles.emptyEmoji}>📊</Text>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            {filterType !== "all"
-              ? "No matching predictions"
-              : "No predictions yet"}
-          </Text>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            {filterType !== "all"
+        <EmptyState
+          mascot={filterType !== "all" ? "cat" : "paw"}
+          compact
+          title={filterType !== "all" ? "No matching predictions" : "No predictions yet"}
+          message={
+            filterType !== "all"
               ? "Try a different filter"
-              : `Run AI modules to see ${petName}'s results here`}
-          </Text>
-        </Card>
+              : `Run AI modules to see ${petName}'s results here`
+          }
+        />
       ) : (
         filteredAndSorted.map((h, i) => {
           const key = h.id || String(i);
           const expanded = expandedId === key;
           const details = expanded ? getDetailLines(h.result) : [];
           const isImage = !String(h.prediction_type || "").startsWith("emotion");
+          const tone = typeTone(h.prediction_type);
+          const p = theme.pastel[tone];
+          const conf = h.confidence;
+          const confFraction = conf != null ? (toPercent(conf) ?? 0) / 100 : 0;
           return (
-          <TouchableOpacity
-            key={key}
-            activeOpacity={0.8}
-            onPress={() => setExpandedId(expanded ? null : key)}
-          >
-          <Card style={styles.histCard}>
-            <View style={styles.histMain}>
-            <Text style={styles.histEmoji}>
-              {getTypeIcon(h.prediction_type)}
-            </Text>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.histType, { color: theme.text }]}>
-                {getTypeLabel(h.prediction_type)}
-              </Text>
-              <Text
-                style={[styles.histResult, { color: theme.textSecondary }]}
-              >
-                {getResultSummary(h)}
-              </Text>
-              <Text style={[styles.histDate, { color: theme.textSecondary }]}>
-                {formatDate(h.created_at)}
-              </Text>
-            </View>
-            {h.confidence != null && (
-              <View
-                style={[
-                  styles.confBadge,
-                  {
-                    backgroundColor:
-                      h.confidence >= 80 ? "#d1fae5" : "#fef3c7",
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.confText,
-                    {
-                      color: h.confidence >= 80 ? "#065f46" : "#92400e",
-                    },
-                  ]}
-                >
-                  {h.confidence.toFixed(0)}%
-                </Text>
-              </View>
-            )}
-            </View>
-            {expanded && (
-              <View style={[styles.detailBox, { borderTopColor: theme.border }]}>
-                {isImage && h.input_url ? (
-                  <Image source={{ uri: h.input_url }} style={styles.detailImage} resizeMode="cover" />
-                ) : null}
-                {details.length === 0 ? (
-                  <Text style={[styles.detailText, { color: theme.textSecondary }]}>
-                    No additional details for this scan.
+            <Card
+              key={key}
+              index={shouldAnimate(key) ? i : undefined}
+              onPress={() => setExpandedId(expanded ? null : key)}
+              accessibilityLabel={`${getTypeLabel(h.prediction_type)}: ${getResultSummary(h)}`}
+              accessibilityHint={expanded ? "Collapse details" : "Show details"}
+            >
+              <View style={styles.histMain}>
+                <View style={[styles.typeBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+                  <Text style={styles.typeEmoji}>{getTypeIcon(h.prediction_type)}</Text>
+                </View>
+                <View style={styles.flex1}>
+                  <Text style={[type.caption, { color: p.fg }]}>{getTypeLabel(h.prediction_type)}</Text>
+                  <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
+                    {getResultSummary(h)}
                   </Text>
-                ) : (
-                  details.map((line) => (
-                    <Text key={line} style={[styles.detailText, { color: theme.text }]}>
-                      {line}
-                    </Text>
-                  ))
+                  <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
+                </View>
+                {conf != null && (
+                  <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
                 )}
+                <Chevron open={expanded} color={theme.textMuted} />
               </View>
-            )}
-          </Card>
-          </TouchableOpacity>
+              {expanded && (
+                <Animated.View
+                  entering={FadeIn.duration(220)}
+                  style={[styles.detailBox, { borderTopColor: theme.border }]}
+                >
+                  {isImage && h.input_url ? (
+                    <Image
+                      source={{ uri: h.input_url }}
+                      style={[styles.detailImage, { borderRadius: radius.sm }]}
+                      resizeMode="cover"
+                      accessibilityLabel="Scanned photo"
+                    />
+                  ) : null}
+                  {conf != null ? (
+                    <ScoreBar label="Confidence" value={confFraction} tone={confTone(confFraction)} />
+                  ) : null}
+                  {details.length === 0 ? (
+                    <Text style={[type.small, { color: theme.textSecondary }]}>
+                      No additional details for this scan.
+                    </Text>
+                  ) : (
+                    details.map((line) => (
+                      <View key={line} style={styles.detailRow}>
+                        <View style={[styles.detailDot, { backgroundColor: p.fg }]} />
+                        <Text style={[type.small, styles.flex1, { color: theme.text }]}>{line}</Text>
+                      </View>
+                    ))
+                  )}
+                </Animated.View>
+              )}
+            </Card>
           );
         })
       )}
-    </ScrollView>
+    </Screen>
+  );
+}
+
+// Chevron that springs between "down" and "up".
+function Chevron({ open, color }) {
+  const rot = useSharedValue(open ? 1 : 0);
+  useEffect(() => {
+    rot.value = withSpring(open ? 1 : 0, { damping: 16, stiffness: 190 });
+  }, [open, rot]);
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.value * 180}deg` }] }));
+  return (
+    <Animated.View style={style}>
+      <Ionicons name="chevron-down" size={18} color={color} />
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-
-  // Header
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    marginBottom: 24,
-  },
-  headerEmoji: { fontSize: 42 },
-  title: { fontSize: 22, fontWeight: "800", marginBottom: 2 },
-  subtitle: { fontSize: 13 },
-
-  // Controls
-  controlLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginBottom: 8,
-    marginTop: 4,
-  },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 16,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1.5,
-  },
-  chipText: { fontSize: 13, fontWeight: "600" },
-
-  // Result count
-  resultCount: { fontSize: 12, marginBottom: 12, fontStyle: "italic" },
-
-  // Empty
-  emptyCard: { alignItems: "center", padding: 24 },
-  emptyEmoji: { fontSize: 40, marginBottom: 8 },
-  emptyTitle: { fontSize: 15, fontWeight: "700", marginBottom: 4 },
-  emptyText: { fontSize: 13, textAlign: "center" },
-
-  // History cards
-  histCard: {
-    marginBottom: 4,
-  },
-  histMain: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  detailBox: { borderTopWidth: 1, marginTop: 12, paddingTop: 10, gap: 6 },
-  detailImage: { width: "100%", height: 160, borderRadius: 10, marginBottom: 4 },
-  detailText: { fontSize: 12, lineHeight: 18 },
-  histEmoji: { fontSize: 26 },
-  histType: { fontSize: 13, fontWeight: "700" },
-  histResult: { fontSize: 12, marginTop: 2 },
-  histDate: { fontSize: 10, marginTop: 2, fontStyle: "italic" },
-  confBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-  confText: { fontSize: 12, fontWeight: "700" },
+  flex1: { flex: 1 },
+  controlLabel: { marginBottom: 8, marginTop: 8 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  resultCount: { marginBottom: 6 },
+  histMain: { flexDirection: "row", alignItems: "center", gap: 12 },
+  typeBubble: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
+  typeEmoji: { fontSize: 22 },
+  detailBox: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 12, paddingTop: 12, gap: 8 },
+  detailImage: { width: "100%", height: 170, marginBottom: 4 },
+  detailRow: { flexDirection: "row", gap: 8 },
+  detailDot: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
 });

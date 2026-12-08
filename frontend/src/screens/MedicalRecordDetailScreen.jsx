@@ -1,17 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Linking,
-} from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Alert, Linking, KeyboardAvoidingView, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, {
+  FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming,
+} from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { ocrApi } from '../api/index';
-import { Card } from '../components/Card';
-import { Button } from '../components/Button';
-import { Input } from '../components/Input';
-import { Badge } from '../components/Badge';
+import {
+  Screen, ScreenHeader, Button, Card, Input, Badge, Chip, EmptyState, ProgressBar, PawIcon,
+  Skeleton, SkeletonCard, SkeletonText, SuccessBurst, enteringFor, useToast,
+} from '../ui';
 import {
   RECORD_TYPES, TEXT_FIELDS, OCR_STATUS, recordEmoji, formatDate, isIsoDate, visibleStructured,
   formatMedication, medsToText, textToMeds, labsToText, textToLabs, isPdfRecord,
 } from '../utils/medicalRecords';
+import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from '../utils/screenHelpers';
 
 const buildDraft = (record) => {
   const sd = visibleStructured(record?.structured_data);
@@ -40,8 +43,75 @@ const weightToKg = (text) => {
   return n;
 };
 
+// Icons for the structured fields (display only).
+const FIELD_ICON = {
+  visit_date: 'calendar-outline',
+  vet_name: 'medkit-outline',
+  pet_name: 'paw-outline',
+  species: 'paw-outline',
+  breed: 'ribbon-outline',
+  age: 'hourglass-outline',
+  sex: 'male-female-outline',
+  weight: 'barbell-outline',
+  owner_name: 'person-outline',
+  clinic_name: 'business-outline',
+  symptoms: 'thermometer-outline',
+  diagnosis: 'clipboard-outline',
+  follow_up_date: 'alarm-outline',
+  follow_up: 'return-down-forward-outline',
+  notes: 'document-text-outline',
+};
+
+// Card heading with a pastel icon bubble.
+function SectionHeader({ icon, title, tone = 'sky', right }) {
+  const { theme, type, radius } = useTheme();
+  const p = theme.pastel[tone] || theme.pastel.sky;
+  return (
+    <View style={styles.sectionHeader}>
+      <View style={[styles.sectionIcon, { backgroundColor: p.bg, borderRadius: radius.sm }]}>
+        <Ionicons name={icon} size={17} color={p.fg} />
+      </View>
+      <Text style={[type.title, styles.flex, { color: theme.text }]} accessibilityRole="header">{title}</Text>
+      {right}
+    </View>
+  );
+}
+
+// One extracted field as a small tile; `wide` tiles take the full row.
+function FieldTile({ field, label, value, wide, index, animated = true }) {
+  const { theme, type, radius } = useTheme();
+  return (
+    <Animated.View
+      entering={animated ? enteringFor(index, { from: 'fade' }) : undefined}
+      style={[
+        styles.tile,
+        wide ? styles.tileWide : styles.tileHalf,
+        { backgroundColor: theme.surfaceAlt, borderRadius: radius.md },
+      ]}
+    >
+      <View style={styles.tileLabelRow}>
+        <Ionicons name={FIELD_ICON[field] || 'ellipse-outline'} size={13} color={theme.textMuted} />
+        <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{label}</Text>
+      </View>
+      <Text style={[type.bodyStrong, { color: theme.text }]} selectable>{value}</Text>
+    </Animated.View>
+  );
+}
+
+function SubHeading({ icon, title, tone }) {
+  const { theme, type } = useTheme();
+  const p = theme.pastel[tone] || theme.pastel.sky;
+  return (
+    <View style={styles.subHeading}>
+      <Ionicons name={icon} size={15} color={p.fg} />
+      <Text style={[type.smallStrong, styles.flex, { color: theme.text }]}>{title}</Text>
+    </View>
+  );
+}
+
 export default function MedicalRecordDetailScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, radius, space } = useTheme();
+  const toast = useToast();
   const { recordId, record: initialRecord, justUploaded } = route.params || {};
   const [record, setRecord] = useState(initialRecord || null);
   const [loading, setLoading] = useState(!initialRecord);
@@ -51,28 +121,59 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
   const [saving, setSaving] = useState(false);
   const [reprocessing, setReprocessing] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const mounted = useMountedRef();
+  const guard = useSingleFlight();
+  const chevron = useSharedValue(0);
+
+  // Entrance once: the view/edit modes are keyed, so each Edit, Cancel or Save
+  // remounts them. Only the first view plays the card and tile stagger; the
+  // flag stays fixed while a mode is shown, because toggling Card's `animated`
+  // on a mounted Card swaps its wrapper and would remount it.
+  const viewAnim = useRef({ editing, animate: true });
+  if (viewAnim.current.editing !== editing) viewAnim.current = { editing, animate: false };
+  const animateView = viewAnim.current.animate;
 
   const id = recordId || initialRecord?.id;
 
   const load = useCallback(async () => {
-    if (!id) return;
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     try {
       const res = await ocrApi.getRecord(id);
+      if (!mounted.current) return;
       setRecord(res.data.record);
       setError(null);
     } catch (err) {
-      setError(err.message);
+      if (mounted.current) setError(err.status === 404 ? 'This record no longer exists.' : errorMessage(err, 'Could not load this record.'));
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
-  }, [id]);
+  }, [id, mounted]);
 
   useEffect(() => { load(); }, [load]);
+
+  // A freshly scanned report gets a small celebration on the "saved" banner.
+  useEffect(() => {
+    if (!justUploaded) return undefined;
+    const t = setTimeout(() => setBurst((n) => n + 1), 450);
+    return () => clearTimeout(t);
+  }, [justUploaded]);
+
+  useEffect(() => {
+    chevron.value = withTiming(showRaw ? 1 : 0, { duration: 220 });
+  }, [showRaw, chevron]);
+  const chevronStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${chevron.value * 180}deg` }] }));
+
+  const retry = () => { setLoading(true); setError(null); load(); };
 
   const startEdit = () => { setDraft(buildDraft(record)); setEditing(true); };
   const setField = (key, value) => setDraft((d) => ({ ...d, fields: { ...d.fields, [key]: value } }));
 
-  const save = async () => {
+  const save = () => guard(async () => {
     if (draft.visit_date && !isIsoDate(draft.visit_date.trim())) {
       return Alert.alert('Invalid date', 'Visit date must be YYYY-MM-DD.');
     }
@@ -103,29 +204,33 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
         summary: draft.summary.trim() || null,
         structured_data: structured,
       });
+      if (!mounted.current) return undefined;
       setRecord(res.data.record);
       setEditing(false);
+      toast.success('Record updated');
     } catch (err) {
-      Alert.alert('Save failed', err.message);
+      Alert.alert('Save failed', errorMessage(err));
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
-  };
+    return undefined;
+  });
 
-  const reprocess = async () => {
+  const reprocess = () => guard(async () => {
     setReprocessing(true);
     try {
       const res = await ocrApi.reprocess(record.id);
-      setRecord(res.data.record);
+      if (!mounted.current) return;
+      if (res.data.record) setRecord(res.data.record);
       if (res.data.success === false) {
         Alert.alert('Text not extracted', res.data.message || res.data.ocr?.message || 'OCR failed again. You can fill in the details by hand.');
       }
     } catch (err) {
-      Alert.alert('Reprocess failed', err.message);
+      Alert.alert('Reprocess failed', errorMessage(err));
     } finally {
-      setReprocessing(false);
+      if (mounted.current) setReprocessing(false);
     }
-  };
+  });
 
   const confirmDelete = () => {
     Alert.alert('Delete record?', 'This record and its document will be permanently deleted.', [
@@ -133,14 +238,16 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
+        onPress: () => guard(async () => {
+          setDeleting(true);
           try {
             await ocrApi.deleteRecord(record.id);
-            navigation.goBack();
+            if (mounted.current) navigation.goBack();
           } catch (err) {
-            Alert.alert('Error', err.message);
+            Alert.alert('Could not delete', errorMessage(err));
+            if (mounted.current) setDeleting(false);
           }
-        },
+        }),
       },
     ]);
   };
@@ -152,17 +259,36 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
 
   if (loading) {
     return (
-      <View style={[styles.center, { backgroundColor: theme.background }]}>
-        <ActivityIndicator color={theme.primary} size="large" />
-      </View>
+      <Screen scroll={false}>
+        <ScreenHeader title="Medical Record" compact />
+        <View style={[styles.skeletonHero, { backgroundColor: theme.card, borderColor: theme.border, borderRadius: radius.lg }]}>
+          <Skeleton width={56} height={56} radius={radius.md} />
+          <View style={[styles.flex, { gap: space.sm }]}>
+            <Skeleton width="55%" height={18} />
+            <Skeleton width="80%" height={12} />
+          </View>
+        </View>
+        <SkeletonCard />
+        <SkeletonText lines={4} style={{ marginTop: space.lg }} />
+      </Screen>
     );
   }
   if (!record) {
     return (
-      <View style={[styles.center, { backgroundColor: theme.background, padding: 24 }]}>
-        <Text style={{ color: theme.error, marginBottom: 12, textAlign: 'center' }}>⚠️ {error || 'Record not found'}</Text>
-        <Button title="← Back" variant="secondary" onPress={() => navigation.goBack()} />
-      </View>
+      <Screen>
+        <ScreenHeader title="Medical Record" compact />
+        <EmptyState
+          mascot="oops"
+          title={error || 'Record not found'}
+          message="The record may have been deleted, or the connection dropped."
+          action={(
+            <View style={styles.emptyActions}>
+              {id ? <Button title="Try again" icon="refresh" onPress={retry} /> : null}
+              <Button title="Back" icon="arrow-back" variant="secondary" onPress={() => navigation.goBack()} />
+            </View>
+          )}
+        />
+      </Screen>
     );
   }
 
@@ -175,227 +301,341 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
   const labs = sd.lab_results && typeof sd.lab_results === 'object' ? Object.entries(sd.lab_results) : [];
   const hasStructured = textRows.length || meds.length || vaccs.length || labs.length;
 
-  const Row = ({ label, value }) => (
-    <View style={[styles.fieldRow, { borderBottomColor: theme.border }]}>
-      <Text style={[styles.fieldKey, { color: theme.textSecondary }]}>{label}</Text>
-      <Text style={[styles.fieldVal, { color: theme.text }]}>{value}</Text>
-    </View>
-  );
+  // Short fields go in a two-column grid, long ones get a full row.
+  const tiles = [
+    record.visit_date ? { field: 'visit_date', label: 'Visit Date', value: formatDate(record.visit_date) } : null,
+    record.vet_name ? { field: 'vet_name', label: 'Veterinarian', value: record.vet_name } : null,
+    ...textRows.map(({ key, label, multiline }) => ({
+      field: key,
+      label,
+      value: key === 'follow_up_date' ? formatDate(sd[key]) : String(sd[key]),
+      wide: !!multiline || String(sd[key]).length > 22,
+    })),
+  ].filter(Boolean);
+  const confidence = meta.confidence != null ? Math.max(0, Math.min(1, Number(meta.confidence) || 0)) : null;
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <TouchableOpacity onPress={() => navigation.goBack()}><Text style={[styles.back, { color: theme.primary }]}>← Back</Text></TouchableOpacity>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen keyboard={false}>
+        <ScreenHeader title="Medical Record" compact />
 
-      <View style={styles.header}>
-        <Text style={styles.headerEmoji}>{recordEmoji(record.record_type)}</Text>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.title, { color: theme.text }]}>{record.record_type || 'Medical record'}</Text>
-          <Text style={{ color: theme.textSecondary, fontSize: 13 }}>
-            {record.pet?.name ? `🐾 ${record.pet.name}` : '📁 General record'}
-            {record.visit_date ? `  ·  📅 ${formatDate(record.visit_date)}` : ''}
-          </Text>
-          {record.vet_name ? <Text style={{ color: theme.textSecondary, fontSize: 13 }}>👨‍⚕️ {record.vet_name}</Text> : null}
-        </View>
-        <Badge label={status.label} status={status.status} />
-      </View>
-
-      {justUploaded && record.ocr_status === 'completed' && (
-        <Card style={[styles.notice, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}>
-          <Text style={{ color: theme.text, fontSize: 13 }}>
-            ✅ Report saved and read{meta.confidence != null ? ` (${Math.round(meta.confidence * 100)}% OCR confidence)` : ''}. Please check the details below and tap ✏️ Edit to correct anything.
-          </Text>
-        </Card>
-      )}
-
-      {record.ocr_status === 'failed' && (
-        <Card style={[styles.notice, { borderColor: theme.error }]}>
-          <Text style={{ color: theme.text, fontSize: 13, marginBottom: 10 }}>
-            ⚠️ Text could not be extracted from this document. Retry OCR, or tap ✏️ Edit to enter the details by hand.
-          </Text>
-          <Button title="🔄 Retry OCR" onPress={reprocess} loading={reprocessing} size="sm" />
-        </Card>
-      )}
-
-      {!editing ? (
-        <>
-          <Card>
-            <Text style={[styles.cardTitle, { color: theme.text }]}>🧾 Summary</Text>
-            <Text style={[styles.summary, { color: theme.text }]}>
-              {record.summary || 'No summary available yet.'}
-            </Text>
-          </Card>
-
-          <Card>
-            <Text style={[styles.cardTitle, { color: theme.text }]}>📋 Extracted Details</Text>
-            {!hasStructured ? (
-              <Text style={{ color: theme.textSecondary, fontSize: 13 }}>No structured fields were recognised. Tap ✏️ Edit to add them.</Text>
-            ) : (
-              <>
-                {record.visit_date ? <Row label="Visit Date" value={formatDate(record.visit_date)} /> : null}
-                {record.vet_name ? <Row label="Veterinarian" value={record.vet_name} /> : null}
-                {textRows.map(({ key, label }) => (
-                  <Row key={key} label={label} value={key === 'follow_up_date' ? formatDate(sd[key]) : String(sd[key])} />
-                ))}
-              </>
-            )}
-            {meds.length > 0 && (
-              <View style={styles.listBlock}>
-                <Text style={[styles.listTitle, { color: theme.text }]}>💊 Medications</Text>
-                {meds.map((m, i) => (
-                  <View key={`${m.name}-${i}`} style={[styles.medItem, { backgroundColor: theme.background }]}>
-                    <Text style={[styles.medName, { color: theme.text }]}>{m.name || formatMedication(m)}</Text>
-                    <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-                      {[m.dosage, m.frequency, m.duration && `for ${m.duration}`].filter(Boolean).join(' · ') || 'Dosage not specified'}
-                    </Text>
-                  </View>
-                ))}
+        <Card tint="sky" index={0}>
+          <View style={styles.hero}>
+            <View style={[styles.heroEmoji, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
+              <Text style={styles.heroEmojiText}>{recordEmoji(record.record_type)}</Text>
+            </View>
+            <View style={styles.flex}>
+              <Text style={[type.h2, { color: theme.text }]} accessibilityRole="header">{record.record_type || 'Medical record'}</Text>
+              <View style={styles.heroMeta}>
+                <Ionicons name={record.pet?.name ? 'paw' : 'folder-open-outline'} size={13} color={theme.pastel.sky.fg} />
+                <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+                  {record.pet?.name ? record.pet.name : 'General record'}
+                  {record.visit_date ? `  ·  ${formatDate(record.visit_date)}` : ''}
+                </Text>
               </View>
-            )}
-            {vaccs.length > 0 && (
-              <View style={styles.listBlock}>
-                <Text style={[styles.listTitle, { color: theme.text }]}>💉 Vaccinations</Text>
-                <View style={styles.chips}>
-                  {vaccs.map((v, i) => <Badge key={`${v}-${i}`} label={String(v)} />)}
+              {record.vet_name ? (
+                <View style={styles.heroMeta}>
+                  <Ionicons name="medkit-outline" size={13} color={theme.pastel.sky.fg} />
+                  <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{record.vet_name}</Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+          <Badge label={status.label} status={status.status} dot style={{ marginTop: space.md }} />
+        </Card>
+
+        {justUploaded && record.ocr_status === 'completed' && (
+          <Card tint="mint" index={1}>
+            <View style={styles.notice}>
+              <View style={styles.noticeIconWrap} collapsable={false}>
+                <Animated.View entering={ZoomIn.delay(250).springify().damping(11)} style={[styles.noticeIcon, { backgroundColor: theme.primary }]}>
+                  <Ionicons name="checkmark" size={18} color={theme.onPrimary} />
+                </Animated.View>
+                <SuccessBurst play={burst} size={110} />
+              </View>
+              <Text style={[type.small, styles.flex, { color: theme.pastel.mint.fg }]}>
+                Report saved and read. Please check the details below and tap Edit to correct anything.
+              </Text>
+            </View>
+            {confidence != null && (
+              <View style={{ marginTop: space.md }}>
+                <View style={styles.confRow}>
+                  <Text style={[type.caption, { color: theme.pastel.mint.fg }]}>OCR confidence</Text>
+                  <Text style={[type.caption, { color: theme.pastel.mint.fg }]}>{Math.round(confidence * 100)}%</Text>
+                </View>
+                {/* surface pill so the mint track stays visible on the mint card */}
+                <View style={[styles.confTrack, { backgroundColor: theme.surface, borderRadius: radius.pill }]}>
+                  <ProgressBar value={confidence} tone="mint" height={8} accessibilityLabel="OCR confidence" />
                 </View>
               </View>
             )}
-            {labs.length > 0 && (
-              <View style={styles.listBlock}>
-                <Text style={[styles.listTitle, { color: theme.text }]}>🧪 Lab Results</Text>
-                {labs.map(([k, v]) => <Row key={k} label={k} value={String(v)} />)}
-              </View>
-            )}
           </Card>
+        )}
 
-          {record.extracted_text ? (
-            <Card>
-              <TouchableOpacity onPress={() => setShowRaw((s) => !s)} style={styles.rawToggle}>
-                <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 0 }]}>🔤 Raw Extracted Text</Text>
-                <Text style={{ color: theme.primary, fontWeight: '700' }}>{showRaw ? 'Hide ▲' : 'Show ▼'}</Text>
-              </TouchableOpacity>
-              {showRaw && (
-                <View style={[styles.textBox, { backgroundColor: theme.background }]}>
-                  <Text selectable style={[styles.rawText, { color: theme.text }]}>{record.extracted_text}</Text>
+        {record.ocr_status === 'failed' && (
+          <Card tint="rose" index={1}>
+            <View style={styles.notice}>
+              <Ionicons name="alert-circle" size={22} color={theme.pastel.rose.fg} />
+              <Text style={[type.small, styles.flex, { color: theme.pastel.rose.fg }]}>
+                Text could not be extracted from this document. Retry OCR, or tap Edit to enter the details by hand.
+              </Text>
+            </View>
+            <Button title="Retry OCR" icon="refresh" onPress={reprocess} loading={reprocessing} size="sm" style={styles.noticeBtn} />
+          </Card>
+        )}
+
+        {!editing ? (
+          <Animated.View key="view" entering={FadeIn.duration(240)}>
+            <Card index={2} animated={animateView}>
+              <SectionHeader icon="reader-outline" title="Summary" tone="sky" />
+              <Text style={[type.body, { color: record.summary ? theme.text : theme.textMuted }]}>
+                {record.summary || 'No summary available yet.'}
+              </Text>
+            </Card>
+
+            <Card index={3} animated={animateView}>
+              <SectionHeader
+                icon="list-outline"
+                title="Extracted Details"
+                tone="lavender"
+                right={hasStructured ? <Badge label={`${tiles.length + meds.length + vaccs.length + labs.length} items`} tone="lavender" size="sm" /> : null}
+              />
+              {!hasStructured ? (
+                <View style={[styles.noFields, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+                  <PawIcon size={18} color={theme.textMuted} />
+                  <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>
+                    No structured fields were recognised. Tap Edit to add them.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.grid}>
+                  {tiles.map((t, i) => (
+                    <FieldTile key={t.field} index={i} animated={animateView} field={t.field} label={t.label} value={t.value} wide={t.wide} />
+                  ))}
+                </View>
+              )}
+              {meds.length > 0 && (
+                <View style={styles.listBlock}>
+                  <SubHeading icon="medical" title="Medications" tone="peach" />
+                  {meds.map((m, i) => (
+                    <View
+                      key={`${m.name}-${i}`}
+                      style={[styles.medItem, { backgroundColor: theme.pastel.peach.bg, borderColor: theme.pastel.peach.border, borderRadius: radius.md }]}
+                    >
+                      <View style={[styles.medIcon, { backgroundColor: theme.surface }]}>
+                        <Ionicons name="medical-outline" size={16} color={theme.pastel.peach.fg} />
+                      </View>
+                      <View style={styles.flex}>
+                        <Text style={[type.bodyStrong, { color: theme.text }]}>{m.name || formatMedication(m)}</Text>
+                        <Text style={[type.caption, { color: theme.textSecondary }]}>
+                          {[m.dosage, m.frequency, m.duration && `for ${m.duration}`].filter(Boolean).join(' · ') || 'Dosage not specified'}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+              {vaccs.length > 0 && (
+                <View style={styles.listBlock}>
+                  <SubHeading icon="shield-checkmark-outline" title="Vaccinations" tone="butter" />
+                  <View style={styles.chips}>
+                    {vaccs.map((v, i) => <Badge key={`${v}-${i}`} label={String(v)} tone="butter" icon="shield-checkmark" />)}
+                  </View>
+                </View>
+              )}
+              {labs.length > 0 && (
+                <View style={styles.listBlock}>
+                  <SubHeading icon="flask-outline" title="Lab Results" tone="lavender" />
+                  <View style={[styles.labTable, { borderColor: theme.border, borderRadius: radius.md }]}>
+                    {labs.map(([k, v], i) => (
+                      <View
+                        key={k}
+                        style={[styles.labRow, { backgroundColor: i % 2 ? theme.surfaceAlt : theme.card }]}
+                      >
+                        <Text style={[type.small, styles.labKey, { color: theme.textSecondary }]}>{k}</Text>
+                        <Text style={[type.smallStrong, styles.labVal, { color: theme.text }]} selectable>{String(v)}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </View>
               )}
             </Card>
-          ) : null}
 
-          <View style={styles.actions}>
-            <Button title="✏️ Edit" onPress={startEdit} style={styles.actionBtn} />
-            {record.document_url ? (
-              <Button title={isPdfRecord(record) ? '📕 Open PDF' : '🖼️ Open Original'} variant="secondary" onPress={openDocument} style={styles.actionBtn} />
+            {record.extracted_text ? (
+              <Card index={4} animated={animateView}>
+                <Pressable
+                  onPress={() => setShowRaw((s) => !s)}
+                  style={styles.rawToggle}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: showRaw }}
+                  accessibilityLabel={showRaw ? 'Hide raw extracted text' : 'Show raw extracted text'}
+                >
+                  <View style={[styles.sectionIcon, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
+                    <Ionicons name="code-slash-outline" size={16} color={theme.textSecondary} />
+                  </View>
+                  <Text style={[type.title, styles.flex, { color: theme.text }]}>Raw Extracted Text</Text>
+                  <Text style={[type.smallStrong, { color: theme.primary }]}>{showRaw ? 'Hide' : 'Show'}</Text>
+                  <Animated.View style={chevronStyle}>
+                    <Ionicons name="chevron-down" size={16} color={theme.primary} />
+                  </Animated.View>
+                </Pressable>
+                {showRaw && (
+                  <Animated.View entering={FadeIn.duration(220)} style={[styles.textBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+                    <Text selectable style={[styles.rawText, { color: theme.text }]}>{record.extracted_text}</Text>
+                  </Animated.View>
+                )}
+              </Card>
             ) : null}
-          </View>
-          {record.ocr_status !== 'failed' && record.document_url ? (
-            <Button title="🔄 Re-run OCR" variant="ghost" onPress={() => Alert.alert('Re-run OCR?', 'Extracted details and summary will be replaced with a fresh scan of the document.', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Re-run', onPress: reprocess },
-            ])} loading={reprocessing} style={{ marginBottom: 10 }} />
-          ) : null}
-          <Button title="🗑️ Delete Record" variant="danger" onPress={confirmDelete} />
-          {meta.pages ? (
-            <Text style={[styles.metaText, { color: theme.textSecondary }]}>
-              {meta.pages} page{meta.pages === 1 ? '' : 's'} processed{meta.confidence != null ? ` · ${Math.round(meta.confidence * 100)}% confidence` : ''}
-            </Text>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <Card>
-            <Text style={[styles.cardTitle, { color: theme.text }]}>✏️ Correct Record</Text>
-            <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Record Type</Text>
-            <View style={styles.chips}>
-              {RECORD_TYPES.map((t) => {
-                const active = draft.record_type === t.key;
-                return (
-                  <TouchableOpacity
-                    key={t.key}
-                    onPress={() => setDraft((d) => ({ ...d, record_type: t.key }))}
-                    style={[styles.chip, { borderColor: active ? theme.primary : theme.border, backgroundColor: active ? theme.primaryLight : theme.surface }]}
-                  >
-                    <Text style={{ color: active ? theme.primary : theme.text, fontWeight: active ? '700' : '500', fontSize: 13 }}>{t.emoji} {t.key}</Text>
-                  </TouchableOpacity>
-                );
-              })}
+
+            <View style={styles.actions}>
+              <Button title="Edit" icon="create-outline" size="sm" onPress={startEdit} style={styles.actionBtn} />
+              {record.document_url ? (
+                <Button
+                  title={isPdfRecord(record) ? 'Open PDF' : 'Open Original'}
+                  icon={isPdfRecord(record) ? 'document-outline' : 'image-outline'}
+                  variant="secondary"
+                  size="sm"
+                  onPress={openDocument}
+                  style={styles.actionBtn}
+                />
+              ) : null}
             </View>
-            <Input label="Vet Name" value={draft.vet_name} onChangeText={(v) => setDraft((d) => ({ ...d, vet_name: v }))} autoCapitalize="words" />
-            <Input label="Visit Date" placeholder="YYYY-MM-DD" value={draft.visit_date} onChangeText={(v) => setDraft((d) => ({ ...d, visit_date: v }))} />
-            <Input label="Summary" value={draft.summary} onChangeText={(v) => setDraft((d) => ({ ...d, summary: v }))} multiline numberOfLines={4} autoCapitalize="sentences" />
-          </Card>
-          <Card>
-            <Text style={[styles.cardTitle, { color: theme.text }]}>📋 Details</Text>
-            {TEXT_FIELDS.map(({ key, label, multiline, placeholder }) => (
+            {record.ocr_status !== 'failed' && record.document_url ? (
+              <Button
+                title="Re-run OCR"
+                icon="refresh"
+                variant="ghost"
+                onPress={() => Alert.alert('Re-run OCR?', 'Extracted details and summary will be replaced with a fresh scan of the document.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Re-run', onPress: reprocess },
+                ])}
+                loading={reprocessing}
+                fullWidth
+                style={{ marginBottom: space.sm }}
+              />
+            ) : null}
+            <Button title="Delete Record" icon="trash-outline" variant="danger" onPress={confirmDelete} loading={deleting} disabled={reprocessing} fullWidth />
+            {meta.pages ? (
+              <View style={styles.metaRow}>
+                <PawIcon size={12} color={theme.textMuted} />
+                <Text style={[type.caption, { color: theme.textMuted }]}>
+                  {meta.pages} page{meta.pages === 1 ? '' : 's'} processed{meta.confidence != null ? ` · ${Math.round(meta.confidence * 100)}% confidence` : ''}
+                </Text>
+              </View>
+            ) : null}
+          </Animated.View>
+        ) : (
+          <Animated.View key="edit" entering={FadeIn.duration(240)}>
+            <Card>
+              <SectionHeader icon="create-outline" title="Correct Record" tone="mint" />
+              <Text style={[type.smallStrong, styles.fieldLabel, { color: theme.textSecondary }]}>Record Type</Text>
+              <View style={styles.chips}>
+                {RECORD_TYPES.map((t) => (
+                  <Chip
+                    key={t.key}
+                    label={`${t.emoji} ${t.key}`}
+                    size="sm"
+                    selected={draft.record_type === t.key}
+                    onPress={() => setDraft((d) => ({ ...d, record_type: t.key }))}
+                    accessibilityLabel={t.key}
+                  />
+                ))}
+              </View>
+              <Input label="Vet Name" leftIcon="medkit-outline" value={draft.vet_name} onChangeText={(v) => setDraft((d) => ({ ...d, vet_name: v }))} autoCapitalize="words" />
+              <Input label="Visit Date" placeholder="YYYY-MM-DD" leftIcon="calendar-outline" value={draft.visit_date} onChangeText={(v) => setDraft((d) => ({ ...d, visit_date: v }))} />
+              <Input label="Summary" value={draft.summary} onChangeText={(v) => setDraft((d) => ({ ...d, summary: v }))} multiline numberOfLines={4} autoCapitalize="sentences" style={styles.lastInput} />
+            </Card>
+            <Card>
+              <SectionHeader icon="list-outline" title="Details" tone="lavender" />
+              {TEXT_FIELDS.map(({ key, label, multiline, placeholder }) => (
+                <Input
+                  key={key}
+                  label={label}
+                  placeholder={placeholder}
+                  leftIcon={multiline ? undefined : FIELD_ICON[key]}
+                  value={draft.fields[key]}
+                  onChangeText={(v) => setField(key, v)}
+                  multiline={multiline}
+                  numberOfLines={multiline ? 3 : 1}
+                  autoCapitalize="sentences"
+                />
+              ))}
               <Input
-                key={key}
-                label={label}
-                placeholder={placeholder}
-                value={draft.fields[key]}
-                onChangeText={(v) => setField(key, v)}
-                multiline={multiline}
-                numberOfLines={multiline ? 3 : 1}
+                label="Medications (one per line: name | dosage | frequency | duration)"
+                placeholder="Amoxicillin | 250 mg | twice daily | 7 days"
+                value={draft.medications}
+                onChangeText={(v) => setDraft((d) => ({ ...d, medications: v }))}
+                multiline
+                numberOfLines={4}
                 autoCapitalize="sentences"
               />
-            ))}
-            <Input
-              label="Medications (one per line: name | dosage | frequency | duration)"
-              placeholder="Amoxicillin | 250 mg | twice daily | 7 days"
-              value={draft.medications}
-              onChangeText={(v) => setDraft((d) => ({ ...d, medications: v }))}
-              multiline
-              numberOfLines={4}
-              autoCapitalize="sentences"
-            />
-            <Input
-              label="Vaccinations (comma separated)"
-              placeholder="Rabies, DHPP"
-              value={draft.vaccinations}
-              onChangeText={(v) => setDraft((d) => ({ ...d, vaccinations: v }))}
-              autoCapitalize="words"
-            />
-            <Input
-              label="Lab Results (one per line: test: value)"
-              placeholder="Hemoglobin: 14.2 g/dL"
-              value={draft.lab_results}
-              onChangeText={(v) => setDraft((d) => ({ ...d, lab_results: v }))}
-              multiline
-              numberOfLines={3}
-            />
-          </Card>
-          <View style={styles.actions}>
-            <Button title="Cancel" variant="secondary" onPress={() => setEditing(false)} style={styles.actionBtn} disabled={saving} />
-            <Button title="💾 Save" onPress={save} loading={saving} style={styles.actionBtn} />
-          </View>
-        </>
-      )}
-    </ScrollView>
+              <Input
+                label="Vaccinations (comma separated)"
+                placeholder="Rabies, DHPP"
+                leftIcon="shield-checkmark-outline"
+                value={draft.vaccinations}
+                onChangeText={(v) => setDraft((d) => ({ ...d, vaccinations: v }))}
+                autoCapitalize="words"
+              />
+              <Input
+                label="Lab Results (one per line: test: value)"
+                placeholder="Hemoglobin: 14.2 g/dL"
+                value={draft.lab_results}
+                onChangeText={(v) => setDraft((d) => ({ ...d, lab_results: v }))}
+                multiline
+                numberOfLines={3}
+                style={styles.lastInput}
+              />
+            </Card>
+            <View style={styles.actions}>
+              <Button title="Cancel" variant="secondary" onPress={() => setEditing(false)} style={styles.flex} disabled={saving} />
+              <Button title="Save" icon="checkmark-circle" onPress={save} loading={saving} style={styles.flex} />
+            </View>
+          </Animated.View>
+        )}
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: '600', marginBottom: 12 },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
-  headerEmoji: { fontSize: 36 },
-  title: { fontSize: 22, fontWeight: '800', marginBottom: 4 },
-  notice: { borderWidth: 1.5 },
-  cardTitle: { fontSize: 16, fontWeight: '700', marginBottom: 10 },
-  summary: { fontSize: 14, lineHeight: 21 },
-  fieldRow: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, gap: 12 },
-  fieldKey: { flex: 2, fontSize: 13 },
-  fieldVal: { flex: 3, fontSize: 13, fontWeight: '600', textAlign: 'right' },
-  listBlock: { marginTop: 14 },
-  listTitle: { fontSize: 14, fontWeight: '700', marginBottom: 8 },
-  medItem: { borderRadius: 10, padding: 10, marginBottom: 6 },
-  medName: { fontSize: 14, fontWeight: '700', marginBottom: 2 },
+  flex: { flex: 1 },
+  emptyActions: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', justifyContent: 'center' },
+  skeletonHero: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, marginVertical: 6 },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  heroEmoji: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center' },
+  heroEmojiText: { fontSize: 30 },
+  heroMeta: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 },
+  notice: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  noticeIconWrap: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  noticeIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  noticeBtn: { alignSelf: 'flex-start', marginTop: 12 },
+  confRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  confTrack: { padding: 3 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  sectionIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  noFields: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tile: { padding: 10 },
+  tileHalf: { flexBasis: '46%', flexGrow: 1 },
+  tileWide: { flexBasis: '100%' },
+  tileLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 },
+  listBlock: { marginTop: 16 },
+  subHeading: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
+  medItem: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, marginBottom: 6, borderWidth: 1 },
+  medIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, borderWidth: 1.5 },
-  fieldLabel: { fontSize: 12, fontWeight: '600', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
-  rawToggle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  textBox: { borderRadius: 10, padding: 12, marginTop: 10 },
-  rawText: { fontSize: 12, lineHeight: 18, fontFamily: 'monospace' },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 8, marginBottom: 10 },
-  actionBtn: { flex: 1 },
-  metaText: { fontSize: 11, textAlign: 'center', marginTop: 12 },
+  labTable: { borderWidth: 1, overflow: 'hidden' },
+  labRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9, paddingHorizontal: 12 },
+  labKey: { flex: 2 },
+  labVal: { flex: 3, textAlign: 'right' },
+  fieldLabel: { marginBottom: 8 },
+  lastInput: { marginBottom: 0 },
+  rawToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  textBox: { padding: 12, marginTop: 12 },
+  rawText: { fontSize: 12, lineHeight: 18, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 10, marginBottom: 10 },
+  // Compact text so 'Open Original' stays on one line on narrow phones; 44dp keeps a comfy tap target.
+  actionBtn: { flex: 1, minHeight: 44 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 14 },
 });

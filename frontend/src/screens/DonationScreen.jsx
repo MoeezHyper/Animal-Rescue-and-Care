@@ -1,109 +1,286 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
-import { useTheme } from '../context/ThemeContext';
-import { donationApi } from '../api/index';
-import { Card } from '../components/Card';
-import { Button } from '../components/Button';
-import { Input } from '../components/Input';
+import React, { useCallback, useEffect, useState } from "react";
+import { View, Text, StyleSheet, Pressable } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { useTheme } from "../context/ThemeContext";
+import { useAuth } from "../context/AuthContext";
+import { donationApi } from "../api/index";
+import {
+  Screen,
+  ScreenHeader,
+  Card,
+  Button,
+  Badge,
+  SectionTitle,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  PawIcon,
+  PawPattern,
+  FadeInView,
+  AnimatedPressable,
+  usePressScale,
+} from "../ui";
+import ProgressBar from "./donations/ProgressBar";
+import { CoverArt, CategoryPill, CampaignSkeleton } from "./donations/donationUi";
+import { formatRs } from "../utils/donationFormat";
+import { errorMessage, useMountedRef } from "../utils/screenHelpers";
 
+// Module 12 — campaign list (entry point of the Donate tab / Donate tile).
 export default function DonationScreen({ navigation }) {
-  const { theme } = useTheme();
-  const [form, setForm] = useState({ amount: '', purpose: 'General', message: '', is_anonymous: false });
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const { theme, type, radius, space } = useTheme();
+  const { role } = useAuth();
+  const isStaff = role === "ngo" || role === "admin";
+  const [campaigns, setCampaigns] = useState([]);
+  const [generalFund, setGeneralFund] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+  const [showPast, setShowPast] = useState(false);
+  const mounted = useMountedRef();
 
-  const PURPOSES = ['General', 'Medical Care', 'Shelter & Food', 'Rescue Operations', 'Vaccination Drive'];
-  const PRESETS = [500, 1000, 2000, 5000, 10000];
-
-  const donate = async () => {
-    if (!form.amount || parseFloat(form.amount) <= 0) return Alert.alert('Amount Required', 'Please enter a donation amount.');
-    setLoading(true);
+  const load = useCallback(async () => {
+    setError(null);
     try {
-      await donationApi.create({ ...form, payment_method: 'card', transaction_id: `TXN-${Date.now()}` });
-      setSuccess(true);
-    } catch (err) { Alert.alert('Error', err.message); }
-    finally { setLoading(false); }
+      const res = await donationApi.getCampaigns({ status: "all" });
+      if (!mounted.current) return;
+      setCampaigns(res.data.campaigns || []);
+      setGeneralFund(res.data.general_fund || null);
+    } catch (e) {
+      if (mounted.current) setError(errorMessage(e, "Could not load campaigns."));
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, [mounted]);
+
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await load();
+    if (mounted.current) setRefreshing(false);
   };
 
-  if (success) return (
-    <View style={[styles.successScreen, { backgroundColor: theme.background }]}>
-      <Text style={styles.successEmoji}>❤️</Text>
-      <Text style={[styles.successTitle, { color: theme.text }]}>Thank You!</Text>
-      <Text style={[styles.successSubtitle, { color: theme.textSecondary }]}>Your donation of PKR {form.amount} for "{form.purpose}" has been recorded.</Text>
-      <Button title="Make Another Donation" onPress={() => setSuccess(false)} style={{ marginTop: 24 }} />
-    </View>
-  );
+  const open = campaigns.filter((c) => c.accepting_donations);
+  const past = campaigns.filter((c) => !c.accepting_donations);
+
+  const renderCampaign = (c, i) => {
+    const ended = c.is_expired && c.status === "active";
+    const daysLeft = c.days_left != null && c.accepting_donations
+      ? (c.days_left === 0 ? "last day" : `${c.days_left} days left`)
+      : null;
+    return (
+      <Card
+        key={c.id}
+        index={i}
+        padding={0}
+        onPress={() => navigation.navigate("CampaignDetail", { campaignId: c.id, campaign: c })}
+        accessibilityLabel={`Open campaign ${c.title}`}
+      >
+        <CoverArt
+          uri={c.image_url}
+          category={c.category}
+          height={c.image_url ? 150 : 92}
+          radiusStyle={{ borderTopLeftRadius: radius.lg - 1, borderTopRightRadius: radius.lg - 1 }}
+          paws={false}
+        >
+          <CategoryPill category={c.category} onImage={!!c.image_url} />
+          <View style={styles.flex} />
+          {!c.accepting_donations && (
+            <Badge status={ended ? "closed" : c.status} label={ended ? "ENDED" : undefined} />
+          )}
+        </CoverArt>
+        <View style={{ padding: space.lg, paddingTop: space.md }}>
+          <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>{c.title}</Text>
+          <View style={styles.metaRow}>
+            <Ionicons name="people-outline" size={14} color={theme.textSecondary} />
+            <Text style={[type.small, { color: theme.textSecondary }]}>
+              {c.donor_count || 0} donor{c.donor_count === 1 ? "" : "s"}
+            </Text>
+            {daysLeft ? (
+              <>
+                <Ionicons name="time-outline" size={14} color={c.days_left <= 3 ? theme.pastel.rose.fg : theme.textSecondary} style={styles.metaGap} />
+                <Text style={[type.small, styles.flex, { color: c.days_left <= 3 ? theme.pastel.rose.fg : theme.textSecondary }]} numberOfLines={1}>
+                  {daysLeft}
+                </Text>
+              </>
+            ) : null}
+          </View>
+          <ProgressBar
+            percent={c.percent}
+            label={`${formatRs(c.raised)} raised`}
+            rightLabel={`${c.percent ?? 0}% of ${formatRs(c.goal_amount)}`}
+            style={{ marginTop: space.md }}
+          />
+          {c.spent > 0 && (
+            <View style={[styles.spentNote, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
+              <Ionicons name="receipt-outline" size={14} color={theme.pastel.sky.fg} />
+              <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
+                {formatRs(c.spent)} already used ({c.spent_percent ?? 0}% of raised)
+              </Text>
+            </View>
+          )}
+        </View>
+      </Card>
+    );
+  };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container}>
-      <Text style={[styles.title, { color: theme.text }]}>💰 Donate</Text>
-      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>Every contribution helps us save more animals</Text>
+    <Screen refreshing={refreshing} onRefresh={onRefresh}>
+      <ScreenHeader
+        title="Donate"
+        emoji="💝"
+        tone="peach"
+        subtitle="Every rupee goes to rescue, treatment, food and shelter — and you can see how it is spent."
+      />
 
-      {/* Impact Banner */}
-      <Card style={[styles.banner, { backgroundColor: theme.primaryLight }]}>
-        <Text style={styles.bannerEmoji}>🐾</Text>
-        <Text style={[styles.bannerText, { color: theme.primary }]}>
-          Your donation funds vet care, rescue operations, shelter, and food for animals in need.
-        </Text>
-      </Card>
+      <FadeInView delay={40} style={styles.topActions}>
+        <Button title="My donations" icon="receipt-outline" variant="secondary" size="sm" onPress={() => navigation.navigate("MyDonations")} style={styles.flex} />
+        {isStaff && <Button title="Manage" icon="stats-chart-outline" variant="soft" size="sm" onPress={() => navigation.navigate("DonationManage")} style={styles.flex} />}
+      </FadeInView>
 
-      {/* Amount Presets */}
-      <Text style={[styles.label, { color: theme.textSecondary }]}>Choose Amount (PKR)</Text>
-      <View style={styles.presetRow}>
-        {PRESETS.map(p => (
-          <TouchableOpacity key={p} onPress={() => setForm(f => ({ ...f, amount: String(p) }))}
-            style={[styles.presetBtn, { borderColor: form.amount === String(p) ? theme.primary : theme.border, backgroundColor: form.amount === String(p) ? theme.primaryLight : theme.surface }]}>
-            <Text style={[styles.presetText, { color: form.amount === String(p) ? theme.primary : theme.text }]}>{p}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-      <Input label="Or enter custom amount (PKR)" placeholder="Enter amount" value={form.amount} onChangeText={v => setForm(f => ({ ...f, amount: v }))} keyboardType="numeric" />
-
-      {/* Purpose */}
-      <Text style={[styles.label, { color: theme.textSecondary }]}>Purpose</Text>
-      <View style={styles.purposeList}>
-        {PURPOSES.map(p => (
-          <TouchableOpacity key={p} onPress={() => setForm(f => ({ ...f, purpose: p }))}
-            style={[styles.purposeBtn, { borderColor: form.purpose === p ? theme.primary : theme.border, backgroundColor: form.purpose === p ? theme.primaryLight : theme.surface }]}>
-            <Text style={[styles.purposeText, { color: form.purpose === p ? theme.primary : theme.text }]}>{p}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <Input label="Message (optional)" placeholder="Leave a message for our team..." value={form.message} onChangeText={v => setForm(f => ({ ...f, message: v }))} multiline numberOfLines={2} />
-
-      <TouchableOpacity onPress={() => setForm(f => ({ ...f, is_anonymous: !f.is_anonymous }))} style={styles.anonRow}>
-        <View style={[styles.checkbox, { borderColor: theme.primary, backgroundColor: form.is_anonymous ? theme.primary : 'transparent' }]}>
-          {form.is_anonymous && <Text style={styles.checkmark}>✓</Text>}
+      {loading ? (
+        <View accessibilityLabel="Loading campaigns">
+          <Skeleton height={132} radius={radius.xl} style={{ marginBottom: space.lg }} />
+          <Skeleton width="45%" height={18} style={{ marginBottom: space.sm }} />
+          <CampaignSkeleton />
+          <CampaignSkeleton />
         </View>
-        <Text style={[styles.anonText, { color: theme.text }]}>Donate anonymously</Text>
-      </TouchableOpacity>
+      ) : error && campaigns.length === 0 && !generalFund ? (
+        <ErrorState message={error} onRetry={() => { setLoading(true); load(); }} />
+      ) : (
+        <>
+          {/* A failed refresh keeps the loaded campaigns on screen. */}
+          {error ? <ErrorState compact message={error} onRetry={load} style={{ marginBottom: space.md }} /> : null}
+          <GeneralFundHero generalFund={generalFund} onPress={() => navigation.navigate("Donate", { campaign: null })} />
 
-      <Button title={`❤️ Donate PKR ${form.amount || '0'}`} onPress={donate} loading={loading} size="lg" style={{ marginTop: 16 }} />
-    </ScrollView>
+          <SectionTitle
+            title="Active campaigns"
+            emoji="🎯"
+            subtitle={open.length ? `${open.length} cause${open.length === 1 ? "" : "s"} need${open.length === 1 ? "s" : ""} your help` : undefined}
+          />
+          {open.length === 0 ? (
+            <Card>
+              <EmptyState
+                compact
+                mascot="heart"
+                tone="peach"
+                title="No active campaigns right now"
+                message="The general fund is always open — every gift still reaches a wagging tail."
+              />
+            </Card>
+          ) : (
+            open.map(renderCampaign)
+          )}
+
+          {past.length > 0 && (
+            <>
+              <CollapseToggle
+                open={showPast}
+                onPress={() => setShowPast((v) => !v)}
+                label={`Completed & closed (${past.length})`}
+              />
+              {showPast && past.map(renderCampaign)}
+            </>
+          )}
+        </>
+      )}
+    </Screen>
+  );
+}
+
+// Big gradient tile for the always-open general fund.
+function GeneralFundHero({ generalFund, onPress }) {
+  const { theme, type, radius, shadow } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.97);
+  return (
+    <FadeInView delay={80}>
+      <AnimatedPressable
+        onPress={onPress}
+        {...handlers}
+        accessibilityRole="button"
+        accessibilityLabel="Donate to the general fund"
+        style={[{ borderRadius: radius.xl }, shadow.glow(theme.primary), animatedStyle]}
+      >
+        <View style={[styles.hero, { borderRadius: radius.xl }]}>
+          <LinearGradient
+            colors={[theme.primary, theme.primaryDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <PawPattern color={theme.onPrimary} opacity={0.1} />
+          <View style={styles.heroRow}>
+            <View style={[styles.heroBubble, { backgroundColor: theme.surface }]}>
+              <PawIcon size={32} color={theme.primary} heart heartColor={theme.surface} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={[type.caption, { color: theme.onPrimary, opacity: 0.85 }]}>Always open</Text>
+              <Text style={[type.h3, { color: theme.onPrimary }]}>General fund</Text>
+              <Text style={[type.small, { color: theme.onPrimary }]}>Used wherever the need is greatest.</Text>
+            </View>
+          </View>
+          <View style={styles.heroFooter}>
+            {generalFund ? (
+              <View style={[styles.flex, styles.heroStat]}>
+                <Ionicons name="heart" size={14} color={theme.onPrimary} />
+                <Text style={[type.smallStrong, styles.flex, { color: theme.onPrimary }]} numberOfLines={2}>
+                  {formatRs(generalFund.raised)} from {generalFund.donor_count || 0} donor{generalFund.donor_count === 1 ? "" : "s"}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.flex} />
+            )}
+            <View style={[styles.heroCta, { backgroundColor: theme.surface }]}>
+              <Text style={[type.button, { color: theme.primary }]}>Donate</Text>
+              <Ionicons name="arrow-forward" size={16} color={theme.primary} />
+            </View>
+          </View>
+        </View>
+      </AnimatedPressable>
+    </FadeInView>
+  );
+}
+
+// Section header that expands/collapses the past campaigns (chevron rotates).
+function CollapseToggle({ open, onPress, label }) {
+  const { theme, type, motion } = useTheme();
+  const rot = useSharedValue(open ? 1 : 0);
+  useEffect(() => {
+    rot.value = withTiming(open ? 1 : 0, { duration: motion.duration.base });
+  }, [open, rot, motion.duration.base]);
+  const chevron = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.value * 180}deg` }] }));
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded: open }}
+      style={({ pressed }) => [styles.toggle, { opacity: pressed ? 0.7 : 1 }]}
+    >
+      <Ionicons name="archive-outline" size={18} color={theme.textSecondary} />
+      <Text style={[type.h3, styles.flex, { color: theme.text }]}>{label}</Text>
+      <Animated.View style={[styles.chevron, { backgroundColor: theme.surfaceAlt }, chevron]}>
+        <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
+      </Animated.View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  successScreen: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 32 },
-  successEmoji: { fontSize: 72, marginBottom: 16 },
-  successTitle: { fontSize: 32, fontWeight: '900', marginBottom: 8 },
-  successSubtitle: { fontSize: 15, textAlign: 'center', lineHeight: 22 },
-  title: { fontSize: 24, fontWeight: '800', marginBottom: 6 },
-  subtitle: { fontSize: 13, marginBottom: 20 },
-  banner: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 20 },
-  bannerEmoji: { fontSize: 28 },
-  bannerText: { flex: 1, fontSize: 13, lineHeight: 20, fontWeight: '500' },
-  label: { fontSize: 13, fontWeight: '600', marginBottom: 10 },
-  presetRow: { flexDirection: 'row', gap: 8, marginBottom: 16, flexWrap: 'wrap' },
-  presetBtn: { flex: 1, minWidth: 56, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, alignItems: 'center' },
-  presetText: { fontSize: 16, fontWeight: '700' },
-  purposeList: { gap: 8, marginBottom: 16 },
-  purposeBtn: { padding: 12, borderRadius: 12, borderWidth: 1.5 },
-  purposeText: { fontSize: 14, fontWeight: '500' },
-  anonRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  checkmark: { color: '#fff', fontSize: 14, fontWeight: '900' },
-  anonText: { fontSize: 14 },
+  flex: { flex: 1 },
+  topActions: { flexDirection: "row", gap: 10, marginBottom: 16 },
+  hero: { padding: 18, overflow: "hidden" },
+  heroRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  heroBubble: { width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center" },
+  heroFooter: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 16 },
+  heroStat: { flexDirection: "row", alignItems: "center", gap: 6 },
+  heroCta: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 999 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
+  metaGap: { marginLeft: 8 },
+  spentNote: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10, paddingVertical: 6, paddingHorizontal: 8 },
+  toggle: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 24, marginBottom: 10 },
+  chevron: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
 });

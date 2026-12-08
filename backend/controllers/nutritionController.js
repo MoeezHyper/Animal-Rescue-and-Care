@@ -1,6 +1,8 @@
 const supabase = require('../config/supabase');
 const cache = require('../utils/cache');
 const { requirePetAccess } = require('../utils/access');
+const { handleError } = require('../utils/http');
+const { isValidDate } = require('../utils/validation');
 
 // Cache TTLs
 const LOGS_TTL_SECONDS    = 60;   // nutrition logs — refresh every 60 s
@@ -16,15 +18,8 @@ const invalidatePetCaches = (petId) => {
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** True for a real calendar date in YYYY-MM-DD form. */
-const isValidDateStr = (s) => {
-  if (typeof s !== 'string' || !DATE_RE.test(s)) return false;
-  const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-};
+const MAX_LOGS = 1000; // newest first; also PostgREST's default row cap
+const NUMERIC_MAX = 100000; // grams / kcal per entry — anything above is a typo
 
 /** YYYY-MM-DD in the server's local timezone (fallback when the client sends none). */
 const localDateStr = (d = new Date()) =>
@@ -44,19 +39,22 @@ const shiftDateStr = (s, n) => {
 const parseOptionalNumber = (v) => {
   if (v === undefined || v === null || v === '') return undefined;
   const n = typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.'));
-  return Number.isFinite(n) && n >= 0 ? n : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= NUMERIC_MAX ? n : NaN;
 };
 
 // ── Add nutrition log entry ──────────────────────────────────────────────────
 const addLog = async (req, res) => {
   try {
-    const { pet_id, log_date, food_item, notes } = req.body;
+    const { pet_id, log_date, food_item, notes } = req.body || {};
+    if (!pet_id) {
+      return res.status(400).json({ success: false, message: 'pet_id is required' });
+    }
 
     const foodItem = typeof food_item === 'string' ? food_item.trim() : '';
     if (!foodItem) {
       return res.status(400).json({ success: false, message: 'food_item is required' });
     }
-    if (log_date !== undefined && log_date !== null && log_date !== '' && !isValidDateStr(log_date)) {
+    if (log_date !== undefined && log_date !== null && log_date !== '' && !isValidDate(log_date)) {
       return res.status(400).json({ success: false, message: 'log_date must be YYYY-MM-DD' });
     }
 
@@ -64,7 +62,7 @@ const addLog = async (req, res) => {
     for (const key of ['quantity_grams', 'calories', 'protein_g', 'fat_g', 'carbs_g']) {
       const n = parseOptionalNumber(req.body[key]);
       if (Number.isNaN(n)) {
-        return res.status(400).json({ success: false, message: `${key} must be a non-negative number` });
+        return res.status(400).json({ success: false, message: `${key} must be a number between 0 and ${NUMERIC_MAX}` });
       }
       if (n !== undefined) numeric[key] = n;
     }
@@ -77,7 +75,7 @@ const addLog = async (req, res) => {
       log_date: log_date || localDateStr(),
       food_item: foodItem.slice(0, 255),
       ...numeric,
-      notes: typeof notes === 'string' && notes.trim() ? notes.trim() : null,
+      notes: typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 2000) : null,
     };
 
     const { data, error } = await supabase.from('nutrition_logs')
@@ -90,7 +88,7 @@ const addLog = async (req, res) => {
 
     res.status(201).json({ success: true, log: data });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'addLog');
   }
 };
 
@@ -103,8 +101,8 @@ const deleteLog = async (req, res) => {
       .select('id, pet_id')
       .eq('id', id)
       .maybeSingle();
-    // An invalid UUID also lands here — treat it the same as "not found".
-    if (findError || !log) {
+    if (findError) throw findError;
+    if (!log) {
       return res.status(404).json({ success: false, message: 'Log not found' });
     }
 
@@ -117,7 +115,7 @@ const deleteLog = async (req, res) => {
 
     res.json({ success: true, id });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'deleteLog');
   }
 };
 
@@ -126,7 +124,7 @@ const getLogs = async (req, res) => {
   try {
     const { pet_id } = req.params;
     const { from, to } = req.query;
-    if ((from && !isValidDateStr(from)) || (to && !isValidDateStr(to))) {
+    if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
       return res.status(400).json({ success: false, message: 'from/to must be YYYY-MM-DD' });
     }
     if (!(await requirePetAccess(pet_id, req.user, res))) return;
@@ -150,14 +148,14 @@ const getLogs = async (req, res) => {
     if (from) query = query.gte('log_date', from);
     if (to)   query = query.lte('log_date', to);
 
-    const { data, error } = await query;
+    const { data, error } = await query.limit(MAX_LOGS);
     if (error) throw error;
 
     if (useCache) cache.set(cacheKey, data, LOGS_TTL_SECONDS);
 
     res.json({ success: true, logs: data });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getLogs');
   }
 };
 
@@ -169,7 +167,7 @@ const getCalorieSummary = async (req, res) => {
   try {
     const { pet_id } = req.params;
     const to = req.query.to || localDateStr();
-    if (!isValidDateStr(to)) {
+    if (!isValidDate(to)) {
       return res.status(400).json({ success: false, message: 'to must be YYYY-MM-DD' });
     }
     const daysRaw = parseInt(req.query.days, 10);
@@ -204,7 +202,7 @@ const getCalorieSummary = async (req, res) => {
 
     res.json({ success: true, summary: grouped });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    handleError(res, err, 'getCalorieSummary');
   }
 };
 

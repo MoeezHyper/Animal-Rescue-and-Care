@@ -1,0 +1,401 @@
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Alert, KeyboardAvoidingView } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import Animated, { FadeIn, interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { useTheme } from "../../context/ThemeContext";
+import { useAuth } from "../../context/AuthContext";
+import { donationApi } from "../../api/index";
+import {
+  Screen,
+  ScreenHeader,
+  Card,
+  Button,
+  Input,
+  SegmentedTabs,
+  PawIcon,
+  PawPattern,
+  FadeInView,
+  AnimatedPressable,
+  usePressScale,
+} from "../../ui";
+import {
+  AMOUNT_PRESETS,
+  METHOD_META,
+  amountError,
+  formatRs,
+  formatCardNumber,
+  formatExpiry,
+  luhnValid,
+  isPkMobile,
+  newIdempotencyKey,
+} from "../../utils/donationFormat";
+import { notifyDonationReceived } from "../../utils/donationNotifications";
+import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+
+// Params: { campaign: { id, title } | null }  (null → General fund)
+export default function DonateScreen({ navigation, route }) {
+  const { theme, type, radius, space } = useTheme();
+  const { user } = useAuth();
+  const campaign = route.params?.campaign || null;
+  const [amount, setAmount] = useState("1000");
+  const [message, setMessage] = useState("");
+  const [anonymous, setAnonymous] = useState(false);
+  const [method, setMethod] = useState("card");
+  const [card, setCard] = useState({ number: "", expiry: "", cvv: "", name: user?.name || user?.user_metadata?.name || "" });
+  const [mobile, setMobile] = useState("");
+  const [errors, setErrors] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+  const [lastError, setLastError] = useState(null);
+  // Same key for every tap of one attempt; renewed after the server answers.
+  const idemKey = useRef(newIdempotencyKey());
+  const inFlight = useRef(false);
+  const mounted = useMountedRef();
+
+  // Don't let the user leave (Android back / swipe) while a payment is in flight:
+  // the result screen is the only place the outcome is shown.
+  useEffect(() => navigation.addListener("beforeRemove", (e) => {
+    if (!inFlight.current) return;
+    e.preventDefault();
+    Alert.alert("Payment in progress", "Please wait until the payment finishes.");
+  }), [navigation]);
+
+  const cleanAmount = String(amount).replace(/,/g, "").trim();
+
+  const validate = () => {
+    const e = {};
+    const aErr = amountError(cleanAmount);
+    if (aErr) e.amount = aErr;
+    if (method === "card") {
+      if (!luhnValid(card.number)) e.number = "Card number is invalid.";
+      const m = card.expiry.match(/^(\d{2})\/(\d{2})$/);
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > 12) e.expiry = "Use MM/YY.";
+      else {
+        const now = new Date();
+        const y = 2000 + Number(m[2]);
+        if (y < now.getFullYear() || (y === now.getFullYear() && Number(m[1]) < now.getMonth() + 1)) e.expiry = "Card has expired.";
+      }
+      if (!/^\d{3,4}$/.test(card.cvv)) e.cvv = "3–4 digits.";
+      if (card.name.trim().length < 2) e.name = "Name on card is required.";
+    } else if (!isPkMobile(mobile)) {
+      e.mobile = "Enter a mobile number like 03001234567.";
+    }
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  };
+
+  const submit = async () => {
+    if (inFlight.current) return; // double-tap guard
+    setLastError(null);
+    if (!validate()) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    try {
+      const payment_details =
+        method === "card"
+          ? { card_number: card.number.replace(/\s/g, ""), expiry: card.expiry, cvv: card.cvv, card_name: card.name.trim() }
+          : { mobile: mobile.trim() };
+      const res = await donationApi.create({
+        amount: cleanAmount,
+        campaign_id: campaign?.id || null,
+        message: message.trim() || undefined,
+        is_anonymous: anonymous,
+        payment_method: method,
+        payment_details,
+        idempotency_key: idemKey.current,
+      });
+      idemKey.current = newIdempotencyKey();
+      const { donation, receipt } = res.data;
+      notifyDonationReceived(receipt); // fire-and-forget; never throws
+      if (!mounted.current) return;
+      // Clear sensitive fields straight away.
+      setCard((c) => ({ ...c, number: "", cvv: "" }));
+      inFlight.current = false; // let the replace below pass the beforeRemove guard
+      navigation.replace("DonationReceipt", { receipt, donationId: donation?.id, justPaid: true });
+    } catch (e) {
+      // Keep the key after a network error/timeout: the server may have charged,
+      // and a retry with the same key returns that result instead of charging twice.
+      if (e.status) idemKey.current = newIdempotencyKey();
+      if (e.status === 402) {
+        if (mounted.current) setLastError(e.message || "Payment was declined.");
+        Alert.alert("Payment failed", `${e.message || "Payment was declined."}\n\nNo money was taken. Please check the details or try another method.`);
+      } else {
+        const msg = errorMessage(e, "Could not complete the donation.");
+        // No HTTP status = no answer from the server: the payment may or may not have gone through.
+        const hint = e.status ? "" : "\n\nYou can safely tap Donate again — the same payment is never charged twice.";
+        if (mounted.current) setLastError(msg);
+        Alert.alert("Could not donate", `${msg}${hint}`);
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSubmitting(false);
+    }
+  };
+
+  const setCardField = (k, v) => setCard((c) => ({ ...c, [k]: v }));
+  const validAmount = !amountError(cleanAmount);
+  const butter = theme.pastel.butter;
+
+  const footer = (
+    <View>
+      {lastError ? (
+        <Animated.View entering={FadeIn.duration(200)} style={[styles.errorBanner, { backgroundColor: theme.errorSoft, borderRadius: radius.md }]}>
+          <Ionicons name="alert-circle" size={18} color={theme.error} />
+          <Text style={[type.smallStrong, styles.flex, { color: theme.error }]}>{lastError}</Text>
+        </Animated.View>
+      ) : null}
+      <Button
+        title={submitting ? "Processing…" : `Donate ${validAmount ? formatRs(cleanAmount) : ""}`.trim()}
+        icon="heart"
+        onPress={submit}
+        loading={submitting}
+        disabled={submitting}
+        size="lg"
+        fullWidth
+      />
+    </View>
+  );
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen keyboard={false} footer={footer}>
+        <ScreenHeader
+          title="Make a donation"
+          emoji="❤️"
+          tone="rose"
+          onBack={() => { if (!submitting) navigation.goBack(); }}
+        />
+
+        {/* Recipient */}
+        <FadeInView delay={40}>
+          <Card tint="rose" elevated={false} style={styles.toCard}>
+            <View style={[styles.toBubble, { backgroundColor: theme.surface }]}>
+              <PawIcon size={26} color={theme.pastel.rose.fg} heart heartColor={theme.surface} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={[type.caption, { color: theme.pastel.rose.fg }]}>To:</Text>
+              <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>{campaign?.title || "General fund"}</Text>
+            </View>
+          </Card>
+        </FadeInView>
+
+        {/* Test mode — keep clearly visible */}
+        <FadeInView delay={90}>
+          <View
+            accessibilityRole="alert"
+            style={[styles.testBanner, { backgroundColor: theme.warningSoft, borderColor: butter.fg, borderRadius: radius.md }]}
+          >
+            <View style={styles.inlineRow}>
+              <Text style={[type.smallStrong, styles.flex, { color: butter.fg }]}>🧪 TEST MODE — no real money is charged</Text>
+            </View>
+            <Text style={[type.caption, styles.testText, { color: butter.fg }]}>
+              Card: use 4242 4242 4242 4242, any future expiry, any CVV.{"\n"}
+              4000 0000 0000 0002 simulates a decline.{"\n"}
+              Wallets: any 03XXXXXXXXX number (ending in 0000 fails).
+            </Text>
+          </View>
+        </FadeInView>
+
+        {/* Amount */}
+        <FadeInView delay={140}>
+          <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Choose amount</Text>
+          <View style={styles.presetRow}>
+            {AMOUNT_PRESETS.map((p) => (
+              <AmountTile key={p} value={p} active={cleanAmount === String(p)} onPress={() => setAmount(String(p))} />
+            ))}
+          </View>
+          <Input
+            label="Or enter a custom amount (Rs)"
+            placeholder="Minimum Rs 100"
+            leftIcon="cash-outline"
+            keyboardType="decimal-pad"
+            value={amount}
+            onChangeText={setAmount}
+            error={errors.amount}
+          />
+
+          <Input
+            label="Message (optional)"
+            placeholder="Leave a note for the rescue team…"
+            leftIcon="chatbubble-ellipses-outline"
+            value={message}
+            onChangeText={setMessage}
+            multiline
+            numberOfLines={2}
+            autoCapitalize="sentences"
+          />
+
+          <AnonToggle value={anonymous} onToggle={() => setAnonymous((v) => !v)} />
+        </FadeInView>
+
+        {/* Payment method */}
+        <FadeInView delay={190}>
+          <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary, marginTop: space.lg }]}>Payment method</Text>
+          <SegmentedTabs
+            options={Object.entries(METHOD_META).map(([key, m]) => ({ key, label: `${m.emoji} ${m.label}` }))}
+            value={method}
+            onChange={(key) => { setMethod(key); setErrors({}); }}
+          />
+
+          <Card>
+            {method === "card" ? (
+              <Animated.View key="card" entering={FadeIn.duration(220)}>
+                <CardPreview number={card.number} name={card.name} expiry={card.expiry} />
+                <Input label="Card number" placeholder="4242 4242 4242 4242" leftIcon="card-outline" keyboardType="number-pad" value={card.number} onChangeText={(v) => setCardField("number", formatCardNumber(v))} error={errors.number} />
+                <View style={styles.twoCol}>
+                  <Input style={styles.flex} label="Expiry" placeholder="MM/YY" leftIcon="calendar-outline" keyboardType="number-pad" value={card.expiry} onChangeText={(v) => setCardField("expiry", formatExpiry(v, card.expiry))} error={errors.expiry} />
+                  <Input style={styles.flex} label="CVV" placeholder="123" leftIcon="keypad-outline" keyboardType="number-pad" secureTextEntry value={card.cvv} onChangeText={(v) => setCardField("cvv", v.replace(/\D/g, "").slice(0, 4))} error={errors.cvv} />
+                </View>
+                <Input label="Name on card" placeholder="Full name" leftIcon="person-outline" autoCapitalize="words" value={card.name} onChangeText={(v) => setCardField("name", v)} error={errors.name} />
+                <View style={styles.hintRow}>
+                  <Ionicons name="lock-closed" size={13} color={theme.primary} />
+                  <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>Card details go straight to the payment gateway. Only the last 4 digits are kept for your receipt.</Text>
+                </View>
+              </Animated.View>
+            ) : (
+              <Animated.View key={method} entering={FadeIn.duration(220)}>
+                <Input
+                  label={`${METHOD_META[method].label} mobile number`}
+                  placeholder="03XXXXXXXXX"
+                  leftIcon="phone-portrait-outline"
+                  keyboardType="phone-pad"
+                  value={mobile}
+                  onChangeText={(v) => setMobile(v.replace(/[^\d+\s-]/g, "").slice(0, 15))}
+                  error={errors.mobile}
+                />
+                <View style={styles.hintRow}>
+                  <Ionicons name="information-circle" size={14} color={theme.info} />
+                  <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
+                    In live mode you would approve the payment in your {METHOD_META[method].label} app. In test mode it completes instantly.
+                  </Text>
+                </View>
+              </Animated.View>
+            )}
+          </Card>
+        </FadeInView>
+      </Screen>
+    </KeyboardAvoidingView>
+  );
+}
+
+// Preset amount tile: fill/border cross-fade when selected, springy press.
+function AmountTile({ value, active, onPress }) {
+  const { theme, type, radius, motion } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.94);
+  const on = useSharedValue(active ? 1 : 0);
+  useEffect(() => {
+    on.value = withTiming(active ? 1 : 0, { duration: motion.duration.base });
+  }, [active, on, motion.duration.base]);
+  const offBg = theme.surface;
+  const onBg = theme.primaryLight;
+  const offBorder = theme.border;
+  const onBorder = theme.primary;
+  const fill = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(on.value, [0, 1], [offBg, onBg]),
+    borderColor: interpolateColor(on.value, [0, 1], [offBorder, onBorder]),
+  }));
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      {...handlers}
+      accessibilityRole="button"
+      accessibilityLabel={`Rs ${value.toLocaleString("en-PK")}`}
+      accessibilityState={{ selected: active }}
+      style={[styles.preset, { borderRadius: radius.md }, fill, animatedStyle]}
+    >
+      {active ? <Ionicons name="heart" size={12} color={theme.primary} style={styles.presetHeart} /> : null}
+      <Text style={[type.button, { color: active ? theme.primary : theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
+        Rs {value.toLocaleString("en-PK")}
+      </Text>
+    </AnimatedPressable>
+  );
+}
+
+// Checkbox row with a springy tick.
+function AnonToggle({ value, onToggle }) {
+  const { theme, type, radius, motion } = useTheme();
+  const tick = useSharedValue(value ? 1 : 0);
+  useEffect(() => {
+    tick.value = value ? withSpring(1, motion.springBouncy) : withTiming(0, { duration: motion.duration.fast });
+  }, [value, tick, motion.springBouncy, motion.duration.fast]);
+  const tickStyle = useAnimatedStyle(() => ({ opacity: tick.value, transform: [{ scale: 0.4 + tick.value * 0.6 }] }));
+  const { animatedStyle, handlers } = usePressScale(0.98);
+  return (
+    <AnimatedPressable
+      onPress={onToggle}
+      {...handlers}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel="Donate anonymously"
+      style={[styles.anonRow, { backgroundColor: theme.surface, borderColor: value ? theme.primary : theme.border, borderRadius: radius.md }, animatedStyle]}
+    >
+      <View style={[styles.anonBubble, { backgroundColor: theme.pastel.lavender.bg }]}>
+        <Ionicons name="eye-off-outline" size={18} color={theme.pastel.lavender.fg} />
+      </View>
+      <View style={styles.flex}>
+        <Text style={[type.bodyStrong, { color: theme.text }]}>Donate anonymously</Text>
+        <Text style={[type.caption, { color: theme.textSecondary }]}>Your name is hidden on the supporters list and from NGO staff.</Text>
+      </View>
+      <View style={[styles.checkbox, { borderColor: theme.primary, backgroundColor: value ? theme.primary : "transparent" }]}>
+        <Animated.View style={tickStyle}>
+          <Ionicons name="checkmark" size={15} color={theme.onPrimary} />
+        </Animated.View>
+      </View>
+    </AnimatedPressable>
+  );
+}
+
+// Live, display-only preview of the card being typed (CVV never shown).
+function CardPreview({ number, name, expiry }) {
+  const { theme, type, radius } = useTheme();
+  const digits = String(number || "").replace(/\s/g, "");
+  const masked = (digits + "•".repeat(Math.max(0, 16 - digits.length))).slice(0, Math.max(16, digits.length));
+  const grouped = masked.replace(/(.{4})(?=.)/g, "$1 ");
+  return (
+    <View style={[styles.cardPreview, { borderRadius: radius.lg }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <LinearGradient colors={[theme.primary, theme.primaryDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <PawPattern color={theme.onPrimary} opacity={0.08} />
+      <View style={styles.cardTop}>
+        <View style={[styles.chip, { backgroundColor: theme.pastel.butter.bg, borderRadius: radius.xs }]} />
+        <PawIcon size={26} color={theme.onPrimary} heart heartColor={theme.primary} />
+      </View>
+      <Text style={[type.h3, styles.cardNumber, { color: theme.onPrimary }]} numberOfLines={1} adjustsFontSizeToFit>
+        {grouped}
+      </Text>
+      <View style={styles.cardBottom}>
+        <View style={styles.flex}>
+          <Text style={[type.caption, { color: theme.onPrimary, opacity: 0.75 }]}>Card holder</Text>
+          <Text style={[type.smallStrong, { color: theme.onPrimary }]} numberOfLines={1}>{name?.trim() ? name.trim().toUpperCase() : "YOUR NAME"}</Text>
+        </View>
+        <View>
+          <Text style={[type.caption, { color: theme.onPrimary, opacity: 0.75 }]}>Expires</Text>
+          <Text style={[type.smallStrong, { color: theme.onPrimary }]}>{expiry || "MM/YY"}</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  inlineRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  toCard: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 0 },
+  toBubble: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  testBanner: { borderWidth: 1.5, borderStyle: "dashed", padding: 12, marginTop: 12, marginBottom: 16 },
+  testText: { marginTop: 6, lineHeight: 18 },
+  label: { marginBottom: 8 },
+  presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  preset: { flexGrow: 1, flexBasis: "22%", minHeight: 52, paddingVertical: 12, paddingHorizontal: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  presetHeart: { position: "absolute", top: 4, right: 6 },
+  anonRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderWidth: 1.5 },
+  anonBubble: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  checkbox: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  twoCol: { flexDirection: "row", gap: 10 },
+  hintRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  errorBanner: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginBottom: 10 },
+  cardPreview: { padding: 16, marginBottom: 16, overflow: "hidden", minHeight: 150, justifyContent: "space-between" },
+  cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  chip: { width: 36, height: 26 },
+  cardNumber: { marginVertical: 14 },
+  cardBottom: { flexDirection: "row", alignItems: "flex-end", gap: 12 },
+});

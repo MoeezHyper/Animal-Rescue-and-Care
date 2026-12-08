@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import {
   NavigationContainer,
   createNavigationContainerRef,
@@ -6,8 +6,13 @@ import {
 import { createStackNavigator } from "@react-navigation/stack";
 import * as Linking from "expo-linking";
 import { useAuth } from "../context/AuthContext";
-import { ActivityIndicator, View } from "react-native";
 import { useTheme } from "../context/ThemeContext";
+import { FullScreenLoader } from "../ui/PawLoader";
+import {
+  buildNavigationTheme,
+  buildStackScreenOptions,
+  fadeScreenOptions,
+} from "../ui/navigation";
 
 // Auth screens
 import WelcomeScreen from "../screens/auth/WelcomeScreen";
@@ -35,8 +40,25 @@ const isResetFlowUrl = (url) => {
   );
 };
 
+// Linking.getInitialURL() keeps returning the launch URL for the whole process.
+// AppNavigator remounts when the ErrorBoundary's "Try again" is used, so the
+// launch URL (e.g. a password-recovery link) must only be acted on once —
+// otherwise a signed-in user would be sent to Reset Password again.
+let launchUrlRouted = false;
+let launchUrlLinked = false;
+
 const linking = {
   prefixes: [Linking.createURL("/"), "animalrescue://"],
+  // Same as React Navigation's default (with its 150 ms cap), but only for the
+  // first NavigationContainer mount.
+  getInitialURL: () => {
+    if (launchUrlLinked) return null;
+    launchUrlLinked = true;
+    return Promise.race([
+      Linking.getInitialURL(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+    ]);
+  },
   // OAuth / email-confirmation redirects are consumed by AuthContext; they are
   // not screens, so keep React Navigation from trying to route them.
   filter: (url) => !url.includes("auth/callback"),
@@ -58,7 +80,9 @@ export default function AppNavigator() {
   } = useAuth();
   // Keep the reset screen mounted until the user leaves its success message.
   const inRecoveryFlow = isRecoverySession || passwordResetCompleted;
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
+  const navTheme = useMemo(() => buildNavigationTheme(theme, isDark), [theme, isDark]);
+  const stackScreenOptions = useMemo(() => buildStackScreenOptions(theme), [theme]);
   const pendingResetUrlRef = useRef(null);
 
   useEffect(() => {
@@ -71,9 +95,14 @@ export default function AppNavigator() {
       }
     };
 
-    Linking.getInitialURL().then((initialUrl) => {
-      routeToResetPassword(initialUrl);
-    });
+    if (!launchUrlRouted) {
+      launchUrlRouted = true;
+      Linking.getInitialURL()
+        .then((initialUrl) => {
+          routeToResetPassword(initialUrl);
+        })
+        .catch(() => {});
+    }
 
     const sub = Linking.addEventListener("url", ({ url }) => {
       routeToResetPassword(url);
@@ -96,23 +125,13 @@ export default function AppNavigator() {
   const initialRouteName = getInitialRouteName();
 
   if (loading) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          justifyContent: "center",
-          alignItems: "center",
-          backgroundColor: theme.background,
-        }}
-      >
-        <ActivityIndicator size="large" color={theme.primary} />
-      </View>
-    );
+    return <FullScreenLoader />;
   }
 
   return (
     <NavigationContainer
       ref={navigationRef}
+      theme={navTheme}
       linking={linking}
       onReady={() => {
         if (pendingResetUrlRef.current && navigationRef.isReady()) {
@@ -123,7 +142,7 @@ export default function AppNavigator() {
     >
       <Stack.Navigator
         key={inRecoveryFlow ? "recovery-flow" : needsRoleSelection ? "role-flow" : "default-flow"}
-        screenOptions={{ headerShown: false }}
+        screenOptions={stackScreenOptions}
         initialRouteName={initialRouteName}
       >
         {user && needsRoleSelection && !inRecoveryFlow ? (
@@ -142,7 +161,11 @@ export default function AppNavigator() {
             />
           </>
         )}
-        <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+        <Stack.Screen
+          name="ResetPassword"
+          component={ResetPasswordScreen}
+          options={fadeScreenOptions}
+        />
       </Stack.Navigator>
     </NavigationContainer>
   );

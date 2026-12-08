@@ -57,7 +57,8 @@ const verifyToken = async (req, res, next) => {
       const metadata = authUser.user_metadata || {};
       const profile = {
         id: authUser.id,
-        email: authUser.email,
+        // Stored lower-case (matches the signup trigger and the unique index on lower(email)).
+        email: authUser.email ? String(authUser.email).trim().toLowerCase() : authUser.email,
         name: metadata.name || metadata.full_name || "User",
         role: SELF_ASSIGNABLE_ROLES.has(metadata.role) ? metadata.role : "user",
         avatar_url: metadata.avatar_url || null,
@@ -92,6 +93,7 @@ const verifyToken = async (req, res, next) => {
     req.user = user;
     next();
   } catch (err) {
+    console.error("verifyToken:", err?.message || err);
     return res
       .status(401)
       .json({ success: false, message: "Invalid or expired token" });
@@ -101,7 +103,7 @@ const verifyToken = async (req, res, next) => {
 // Role authorization middleware factory
 const authorizeRoles = (...roles) => {
   return (req, res, next) => {
-    if (!roles.includes(req.user.role)) {
+    if (!req.user || !roles.includes(req.user.role)) {
       return res.status(403).json({
         success: false,
         message: `Access denied. Required role: ${roles.join(" or ")}`,

@@ -1,27 +1,34 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TextInput,
-  TouchableOpacity,
-  ActivityIndicator,
-  RefreshControl,
-  SafeAreaView,
-  Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { nutritionApi } from '../api/index';
 import { invalidateCache } from '../utils/nutritionCache';
-import { Card } from '../components/Card';
+import { getErrorMessage } from '../api/axiosClient';
+import {
+  Screen,
+  ScreenHeader,
+  SectionTitle,
+  Card,
+  Input,
+  Chip,
+  IconButton,
+  StatCard,
+  EmptyState,
+  SkeletonList,
+  PawSpinner,
+  AnimatedPressable,
+  usePressScale,
+  enteringFor,
+} from '../ui';
 
 const SORT_OPTIONS = [
-  { key: 'newest', label: 'Newest First' },
-  { key: 'oldest', label: 'Oldest First' },
-  { key: 'highest_calories', label: 'High Cal' },
-  { key: 'lowest_calories', label: 'Low Cal' },
+  { key: 'newest', label: 'Newest First', icon: 'arrow-down' },
+  { key: 'oldest', label: 'Oldest First', icon: 'arrow-up' },
+  { key: 'highest_calories', label: 'High Cal', icon: 'flame' },
+  { key: 'lowest_calories', label: 'Low Cal', icon: 'leaf-outline' },
 ];
 
 const DATE_FILTERS = [
@@ -38,32 +45,67 @@ const toNum = (v) => {
 };
 const formatNum = (v) => String(Math.round(toNum(v) * 10) / 10);
 
-const SearchIcon = ({ color }) => (
-  <View style={{ width: 16, height: 16, marginRight: 8, position: 'relative' }}>
-    <View style={{
-      width: 11,
-      height: 11,
-      borderRadius: 5.5,
-      borderWidth: 2,
-      borderColor: color,
-      position: 'absolute',
-      top: 0,
-      left: 0,
-    }} />
-    <View style={{
-      width: 2,
-      height: 6,
-      backgroundColor: color,
-      position: 'absolute',
-      bottom: 0.5,
-      right: 0.5,
-      transform: [{ rotate: '-45deg' }],
-    }} />
-  </View>
-);
+// ── Display helpers ──────────────────────────────────────────────────────
+
+/** A cute emoji for a logged food name (display only). */
+const foodEmojiFor = (foodName) => {
+  const n = (foodName || '').toLowerCase();
+  if (/tuna|salmon|fish|sardine|shrimp/.test(n)) return '🐟';
+  if (/chicken|turkey|duck/.test(n)) return '🍗';
+  if (/beef|meat|lamb|mutton|liver/.test(n)) return '🥩';
+  if (/kibble|dry|biscuit/.test(n)) return '🥣';
+  if (/wet|can/.test(n)) return '🥫';
+  if (/potato|pumpkin|carrot|veg/.test(n)) return '🍠';
+  if (/egg/.test(n)) return '🥚';
+  if (/milk|yogurt|cheese/.test(n)) return '🥛';
+  if (/treat|bone|chew/.test(n)) return '🦴';
+  return '🍽️';
+};
+
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Today", "Yesterday" or "Mon, 3 Dec" (year added when it isn't this year). */
+const prettyDate = (ymd) => {
+  const [y, m, d] = String(ymd || '').split('-').map(Number);
+  if (!y || !m || !d) return ymd || '';
+  const date = new Date(y, m - 1, d);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - date) / (1000 * 60 * 60 * 24));
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  const year = y !== today.getFullYear() ? ` ${y}` : '';
+  return `${DAY_SHORT[date.getDay()]}, ${d} ${MONTH_SHORT[m - 1]}${year}`;
+};
+
+/** Small red "Delete" pill with a press spring; shows a paw spinner while busy. */
+function DeleteChip({ onPress, busy, disabled, foodName }) {
+  const { theme, type } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.92, disabled);
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      disabled={disabled}
+      {...handlers}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      accessibilityRole="button"
+      accessibilityLabel={`Delete ${foodName}`}
+      accessibilityState={{ disabled, busy }}
+      style={[styles.deleteChip, { backgroundColor: theme.errorSoft, opacity: disabled && !busy ? 0.5 : 1 }, animatedStyle]}
+    >
+      {busy ? (
+        <PawSpinner size={13} color={theme.error} />
+      ) : (
+        <Ionicons name="trash-outline" size={13} color={theme.error} />
+      )}
+      <Text style={[type.caption, { color: theme.error }]}>Delete</Text>
+    </AnimatedPressable>
+  );
+}
 
 export default function NutritionLogsScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, space, radius } = useTheme();
   const { petId, petName } = route.params || {};
 
   const [logs, setLogs] = useState([]);
@@ -74,11 +116,25 @@ export default function NutritionLogsScreen({ navigation, route }) {
   const [sortBy, setSortBy] = useState('newest');
   const [error, setError] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  // Brief window after a delete lands, so the remaining cards can glide into
+  // place. Layout/exit animations run only around deletes — never on
+  // search, filter or sort changes, which can touch every card.
+  const [settlingDelete, setSettlingDelete] = useState(false);
+  useEffect(() => {
+    if (!settlingDelete) return undefined;
+    const t = setTimeout(() => setSettlingDelete(false), 600);
+    return () => clearTimeout(t);
+  }, [settlingDelete]);
+  const animateRemoval = !!deletingId || settlingDelete;
 
   // The virtual 'generic' tracker has no stored history — never query it
   const hasRealPet = !!petId && petId !== 'generic';
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  const deletingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -101,7 +157,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
     } catch (e) {
       console.log('Error loading logs:', e);
       if (mountedRef.current) {
-        setError(e.response?.data?.message || 'Could not load meal history. Pull down to retry.');
+        setError(getErrorMessage(e, 'Could not load meal history. Pull down to retry.'));
       }
     } finally {
       if (mountedRef.current) setLoading(false);
@@ -110,12 +166,15 @@ export default function NutritionLogsScreen({ navigation, route }) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadLogs({ showSpinner: false });
-    if (mountedRef.current) setRefreshing(false);
+    try {
+      await loadLogs({ showSpinner: false });
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
   };
 
   const deleteLog = (log) => {
-    if (deletingId) return;
+    if (deletingId || deletingRef.current) return;
     Alert.alert(
       'Delete Entry',
       `Remove "${log.food_item}" (${formatNum(log.calories)} kcal) logged on ${log.log_date}?`,
@@ -125,15 +184,21 @@ export default function NutritionLogsScreen({ navigation, route }) {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
+            if (deletingRef.current) return;
+            deletingRef.current = true;
             setDeletingId(log.id);
             try {
               await nutritionApi.deleteLog(log.id);
               // Drop the tracker screen's cached copy so it refetches on focus
               await invalidateCache(petId);
-              if (mountedRef.current) setLogs(prev => prev.filter(l => l.id !== log.id));
+              if (mountedRef.current) {
+                setLogs(prev => prev.filter(l => l.id !== log.id));
+                setSettlingDelete(true);
+              }
             } catch (e) {
-              Alert.alert('Error', e.response?.data?.message || e.message);
+              Alert.alert('Error', getErrorMessage(e, 'Could not delete this entry.'));
             } finally {
+              deletingRef.current = false;
               if (mountedRef.current) setDeletingId(null);
             }
           },
@@ -209,322 +274,223 @@ export default function NutritionLogsScreen({ navigation, route }) {
     return Math.round(getFilteredAndSortedLogs.reduce((sum, item) => sum + toNum(item.calories), 0));
   }, [getFilteredAndSortedLogs]);
 
+  const hasFilters = searchQuery.trim().length > 0 || dateFilter !== 'all';
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }}>
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.container}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.primary}
-          />
+    <Screen refreshing={refreshing} onRefresh={onRefresh}>
+      {/* Header */}
+      <ScreenHeader
+        title="Nutrition History"
+        emoji="📖"
+        tone="peach"
+        subtitle={
+          <>
+            Viewing all logged meals for <Text style={[type.bodyStrong, { color: theme.text }]}>{petName}</Text>
+          </>
         }
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Back navigation */}
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-        </TouchableOpacity>
+      />
 
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: theme.text }]}>🥗 Nutrition History</Text>
-          <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-            Viewing all logged meals for <Text style={{ fontWeight: '700', color: theme.text }}>{petName}</Text>
-          </Text>
-        </View>
-
-        {/* Search Input */}
-        <View style={[styles.searchContainer, { backgroundColor: theme.card, borderColor: theme.border }]}>
-          <SearchIcon color={theme.textSecondary} />
-          <TextInput
-            placeholder="Search food item..."
-            placeholderTextColor={theme.textSecondary}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            style={[styles.searchInput, { color: theme.text }]}
+      {/* Search Input */}
+      <Input
+        placeholder="Search food item..."
+        leftIcon="search"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        returnKeyType="search"
+        rightIcon={searchQuery.length > 0 ? (
+          <IconButton
+            name="close"
+            size="sm"
+            variant="ghost"
+            color={theme.textSecondary}
+            accessibilityLabel="Clear search"
+            onPress={() => setSearchQuery('')}
           />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} style={styles.clearBtn}>
-              <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: '700' }}>✕</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        ) : undefined}
+      />
 
-        {/* Date Filter Selection */}
-        <Text style={[styles.filterLabel, { color: theme.textSecondary }]}>Filter by Time</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
-          {DATE_FILTERS.map((opt) => {
-            const isSelected = dateFilter === opt.key;
-            return (
-              <TouchableOpacity
-                key={opt.key}
-                onPress={() => setDateFilter(opt.key)}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: isSelected ? theme.primary : theme.card,
-                    borderColor: isSelected ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.chipText, { color: isSelected ? '#fff' : theme.textSecondary }]}>
-                  {opt.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* Sort Selection */}
-        <Text style={[styles.filterLabel, { color: theme.textSecondary }]}>Sort Meals</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
-          {SORT_OPTIONS.map((opt) => {
-            const isSelected = sortBy === opt.key;
-            return (
-              <TouchableOpacity
-                key={opt.key}
-                onPress={() => setSortBy(opt.key)}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: isSelected ? theme.primary : theme.card,
-                    borderColor: isSelected ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text style={[styles.chipText, { color: isSelected ? '#fff' : theme.textSecondary }]}>
-                  {opt.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* Summary Card for current list */}
-        {getFilteredAndSortedLogs.length > 0 && (
-          <Card style={[styles.summaryCard, { borderColor: theme.primary }]}>
-            <View style={styles.summaryRow}>
-              <View>
-                <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>Total Meals Shown</Text>
-                <Text style={[styles.summaryVal, { color: theme.text }]}>{getFilteredAndSortedLogs.length}</Text>
-              </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>Total Energy</Text>
-                <Text style={[styles.summaryVal, { color: theme.primary }]}>{totalCaloriesFiltered} kcal</Text>
-              </View>
-            </View>
-          </Card>
-        )}
-
-        {/* Logs List */}
-        <Text style={[styles.sectionTitle, { color: theme.text }]}>Meal Records</Text>
-        {loading ? (
-          <View style={{ marginVertical: 40, alignItems: 'center' }}>
-            <ActivityIndicator size="large" color={theme.primary} />
-            <Text style={{ marginTop: 12, color: theme.textSecondary }}>Fetching historical meals...</Text>
-          </View>
-        ) : !hasRealPet ? (
-          <Card style={styles.emptyCard}>
-            <Text style={styles.emptyEmoji}>🐾</Text>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>No pet selected</Text>
-            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-              Meal history is stored per registered pet. Go back and pick one of your pets.
-            </Text>
-          </Card>
-        ) : error && logs.length === 0 ? (
-          <Card style={styles.emptyCard}>
-            <Text style={styles.emptyEmoji}>⚠️</Text>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>Couldn't load meals</Text>
-            <Text style={[styles.emptyText, { color: theme.textSecondary, marginBottom: 12 }]}>{error}</Text>
-            <TouchableOpacity onPress={() => loadLogs()}>
-              <Text style={{ color: theme.primary, fontWeight: '700' }}>Try again</Text>
-            </TouchableOpacity>
-          </Card>
-        ) : getFilteredAndSortedLogs.length === 0 ? (
-          <Card style={styles.emptyCard}>
-            <Text style={styles.emptyEmoji}>🍽️</Text>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>
-              {logs.length === 0 ? 'No meals logged yet' : 'No matching food logs'}
-            </Text>
-            <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-              {logs.length === 0
-                ? 'Meals you log on the Nutrition Tracking screen will appear here.'
-                : 'No nutrition tracking items were found with your current filters. Try resetting the filters or typing a different search query.'}
-            </Text>
-          </Card>
-        ) : (
-          getFilteredAndSortedLogs.map((log) => (
-            <Card key={log.id} style={styles.logCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.logDate, { color: theme.textSecondary }]}>{log.log_date}</Text>
-                <Text style={[styles.logFood, { color: theme.text }]}>{log.food_item}</Text>
-                {log.protein_g != null || log.fat_g != null || log.carbs_g != null ? (
-                  <Text style={[styles.logNotes, { color: theme.textSecondary, fontStyle: 'normal' }]}>
-                    P {formatNum(log.protein_g)}g · F {formatNum(log.fat_g)}g · C {formatNum(log.carbs_g)}g
-                  </Text>
-                ) : null}
-                {log.notes ? (
-                  <Text style={[styles.logNotes, { color: theme.textSecondary }]}>{log.notes}</Text>
-                ) : null}
-              </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={[styles.logCal, { color: theme.primary }]}>{formatNum(log.calories)} kcal</Text>
-                <Text style={[styles.logQty, { color: theme.textSecondary }]}>{formatNum(log.quantity_grams)}g</Text>
-                <TouchableOpacity
-                  onPress={() => deleteLog(log)}
-                  disabled={!!deletingId}
-                  style={styles.deleteBtn}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  {deletingId === log.id ? (
-                    <ActivityIndicator size="small" color="#ef4444" />
-                  ) : (
-                    <Text style={styles.deleteText}>Delete</Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            </Card>
-          ))
-        )}
+      {/* Date Filter Selection */}
+      <Text style={[type.caption, styles.filterLabel, { color: theme.textSecondary }]}>Filter by Time</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        style={styles.chipScroll}
+        contentContainerStyle={styles.chipContent}
+      >
+        {DATE_FILTERS.map((opt) => (
+          <Chip
+            key={opt.key}
+            size="sm"
+            label={opt.label}
+            selected={dateFilter === opt.key}
+            onPress={() => setDateFilter(opt.key)}
+          />
+        ))}
       </ScrollView>
-    </SafeAreaView>
+
+      {/* Sort Selection */}
+      <Text style={[type.caption, styles.filterLabel, { color: theme.textSecondary }]}>Sort Meals</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        style={styles.chipScroll}
+        contentContainerStyle={styles.chipContent}
+      >
+        {SORT_OPTIONS.map((opt) => (
+          <Chip
+            key={opt.key}
+            size="sm"
+            icon={opt.icon}
+            tone="peach"
+            label={opt.label}
+            selected={sortBy === opt.key}
+            onPress={() => setSortBy(opt.key)}
+          />
+        ))}
+      </ScrollView>
+
+      {/* Summary tiles for the current list */}
+      {getFilteredAndSortedLogs.length > 0 && (
+        <View style={[styles.statRow, { marginTop: space.sm }]}>
+          <StatCard
+            index={0}
+            value={getFilteredAndSortedLogs.length}
+            label="Total Meals Shown"
+            emoji="🍽️"
+            tone="peach"
+          />
+          <StatCard
+            index={1}
+            value={`${totalCaloriesFiltered} kcal`}
+            label="Total Energy"
+            icon="flame"
+            tone="mint"
+          />
+        </View>
+      )}
+
+      {/* Logs List */}
+      <SectionTitle
+        title="Meal Records"
+        emoji="🦴"
+        subtitle={!loading && hasRealPet && logs.length > 0
+          ? `${getFilteredAndSortedLogs.length} of ${logs.length} meals`
+          : undefined}
+      />
+      {loading ? (
+        <SkeletonList count={4} />
+      ) : !hasRealPet ? (
+        <EmptyState
+          mascot="cat"
+          title="No pet selected"
+          message="Meal history is stored per registered pet. Go back and pick one of your pets."
+        />
+      ) : error && logs.length === 0 ? (
+        <EmptyState
+          mascot="oops"
+          tone="rose"
+          title="Couldn't load meals"
+          message={error}
+          action={{ label: 'Try again', icon: 'refresh', variant: 'outline', onPress: () => loadLogs() }}
+        />
+      ) : getFilteredAndSortedLogs.length === 0 ? (
+        <EmptyState
+          mascot="bowl"
+          tone="peach"
+          title={logs.length === 0 ? 'No meals logged yet' : 'No matching food logs'}
+          message={logs.length === 0
+            ? 'Meals you log on the Nutrition Tracking screen will appear here. Hungry tummies are waiting!'
+            : 'No nutrition tracking items were found with your current filters. Try resetting the filters or typing a different search query.'}
+        />
+      ) : (
+        getFilteredAndSortedLogs.map((log, i) => {
+          const hasMacros = log.protein_g != null || log.fat_g != null || log.carbs_g != null;
+          return (
+            <Animated.View
+              key={log.id}
+              entering={hasFilters ? undefined : enteringFor(i)}
+              exiting={animateRemoval ? FadeOut.duration(180) : undefined}
+              layout={animateRemoval ? LinearTransition.springify().damping(18) : undefined}
+            >
+              <Card style={styles.logCard}>
+                <View style={[styles.logBubble, { backgroundColor: theme.pastel.peach.bg, borderRadius: radius.md }]}>
+                  <Text style={styles.logEmoji}>{foodEmojiFor(log.food_item)}</Text>
+                </View>
+
+                <View style={styles.flex1}>
+                  <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>{log.food_item}</Text>
+                  <View style={styles.metaRow}>
+                    <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
+                    <Text style={[type.caption, styles.flex1, { color: theme.textSecondary }]}>
+                      {prettyDate(log.log_date)} · {formatNum(log.quantity_grams)}g
+                    </Text>
+                  </View>
+                  {hasMacros ? (
+                    <View style={styles.macroRow}>
+                      <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
+                        <View style={[styles.macroDot, { backgroundColor: theme.primary }]} />
+                        <Text style={[type.caption, { color: theme.text }]}>P {formatNum(log.protein_g)}g</Text>
+                      </View>
+                      <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
+                        <View style={[styles.macroDot, { backgroundColor: theme.warning }]} />
+                        <Text style={[type.caption, { color: theme.text }]}>F {formatNum(log.fat_g)}g</Text>
+                      </View>
+                      <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
+                        <View style={[styles.macroDot, { backgroundColor: theme.info }]} />
+                        <Text style={[type.caption, { color: theme.text }]}>C {formatNum(log.carbs_g)}g</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                  {log.notes ? (
+                    <Text style={[type.small, styles.notes, { color: theme.textSecondary }]}>{log.notes}</Text>
+                  ) : null}
+                </View>
+
+                <View style={styles.logRight}>
+                  <Text style={[type.title, { color: theme.primary }]}>{formatNum(log.calories)}</Text>
+                  <Text style={[type.caption, { color: theme.textMuted, marginTop: -2 }]}>kcal</Text>
+                  <DeleteChip
+                    foodName={log.food_item}
+                    onPress={() => deleteLog(log)}
+                    busy={deletingId === log.id}
+                    disabled={!!deletingId}
+                  />
+                </View>
+              </Card>
+            </Animated.View>
+          );
+        })
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: '600', marginBottom: 16 },
-  header: { marginBottom: 20 },
-  title: { fontSize: 24, fontWeight: '800', marginBottom: 6 },
-  subtitle: { fontSize: 13, lineHeight: 18 },
-  
-  searchContainer: {
+  flex1: { flex: 1 },
+  filterLabel: { marginTop: 4, marginBottom: 8 },
+  chipScroll: { marginHorizontal: -20, marginBottom: 12 },
+  chipContent: { paddingHorizontal: 20, gap: 8 },
+  statRow: { flexDirection: 'row', gap: 12 },
+
+  logCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  logBubble: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  logEmoji: { fontSize: 22 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  macroRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  macroPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 2, paddingHorizontal: 8, borderRadius: 999 },
+  macroDot: { width: 6, height: 6, borderRadius: 3 },
+  notes: { fontStyle: 'italic', marginTop: 6 },
+  logRight: { alignItems: 'flex-end' },
+  deleteChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 20,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    paddingVertical: 0,
-  },
-  clearBtn: {
-    padding: 6,
-  },
-  
-  filterLabel: {
-    fontSize: 11,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 8,
-  },
-  chipScroll: {
-    flexDirection: 'row',
-    marginBottom: 16,
-  },
-  filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    marginRight: 8,
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  
-  summaryCard: {
-    borderWidth: 1.5,
-    marginVertical: 16,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  summaryLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  summaryVal: {
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 12,
+    gap: 4,
     marginTop: 8,
-  },
-  logCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  logDate: {
-    fontSize: 10,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  logFood: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  logNotes: {
-    fontSize: 12,
-    fontStyle: 'italic',
-    marginTop: 2,
-  },
-  logCal: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  logQty: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  deleteBtn: {
-    marginTop: 6,
-    minHeight: 20,
-    justifyContent: 'center',
-  },
-  deleteText: {
-    color: '#ef4444',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  
-  emptyCard: {
-    alignItems: 'center',
-    padding: 24,
-    marginVertical: 12,
-  },
-  emptyEmoji: {
-    fontSize: 40,
-    marginBottom: 8,
-  },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  emptyText: {
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 18,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    minHeight: 26,
   },
 });

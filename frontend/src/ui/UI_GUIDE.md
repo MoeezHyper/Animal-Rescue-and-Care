@@ -1,0 +1,332 @@
+# UI Guide — Integrated Animal Welfare and Rescue System
+
+The design system lives in `src/ui/`. Follow this guide literally when restyling a screen.
+Goal: **clean, soft, rounded, friendly** — brand green, pastel accents, gentle motion, small cute touches (paws, mascots, warm microcopy). Never cluttered, never childish.
+
+---
+
+## 0. Ground rules (read first)
+
+1. **Do not change behaviour.** Keep API calls, state, navigation route names, params, role checks, and the wording of buttons/labels users act on (e.g. `Save`, `Retry`, `Book Appointment`, `Back`). You may add decorative / explanatory text (subtitles, empty-state messages).
+2. **Import from the barrel:** `import { Screen, ScreenHeader, Button, Card } from '../ui';` (`'../../ui'` from nested folders). The old paths `../components/Button|Card|Input|Badge|ErrorState|ErrorBoundary` still work (they re-export from `src/ui`), but new code uses `../ui`.
+3. **Colours only from the theme.** No new hex codes in screens. Use `theme.onPrimary` / `onAccent` / `onError` for text on coloured fills (they flip in dark mode).
+4. **Typography from `type`.** Spread a preset (`type.h2`) instead of hand-writing `fontSize` + `fontWeight`.
+5. **Animations from the helpers** (`enteringFor`, `FadeInView`, `AnimatedListItem`, `Card index`). Do not import RN `Animated`.
+6. **Keep accessibility:** every icon-only button gets `accessibilityLabel`; don't put light text on pastel fills (use the pastel's `fg`).
+7. **Light + dark must both work.** Use theme keys; never assume white backgrounds.
+
+---
+
+## 1. Theme API
+
+```js
+import { useTheme } from '../context/ThemeContext';
+const { theme, type, font, space, radius, shadow, motion, pastel, pastelFor, isDark, toggleTheme } = useTheme();
+```
+
+| key | what |
+|---|---|
+| `theme` (alias `colors`) | colour palette for the current mode (below) |
+| `type` | typography presets — spread into `style` |
+| `font` | `{ regular, semibold, bold, extrabold }` font-family names (undefined if fonts failed — then add `fontWeight`) |
+| `space` | spacing scale |
+| `radius` | corner radii |
+| `shadow` | `{ none, sm, md, lg, glow(hex) }` style objects (`boxShadow`) |
+| `motion` | durations, springs, `pressScale`, `stagger`, `maxStagger` |
+| `pastel` | `{ mint, peach, sky, lavender, butter, rose }` → `{ bg, fg, border }` |
+| `pastelFor(str)` | stable pastel *name* for any string (pet name, id) |
+| `isDark`, `toggleTheme` | unchanged |
+| `fontsLoaded` | boolean |
+
+`useThemeSafe()` = same but never throws (only for things that may render outside `ThemeProvider`).
+
+### 1.1 Colours (`theme.*`)
+
+Original keys (still valid everywhere): `background, surface, card, primary, primaryLight, accent, text, textSecondary, border, success, warning, error, tabBar, icon`.
+
+Added keys:
+
+| key | use |
+|---|---|
+| `primaryDark` | pressed/emphasis green |
+| `primarySoft` | slightly stronger green tint than `primaryLight` |
+| `onPrimary` | text/icon colour on a `primary` fill (white in light, deep green in dark). **Use this instead of `'#fff'` on primary.** |
+| `onAccent` / `onError` | text/icon colour on an `accent` / `error` fill |
+| `textMuted` | placeholders, timestamps, disabled text |
+| `surfaceAlt` | subtle grouped background (inputs rows, segmented track) |
+| `borderStrong` | outlined cards, dividers that must be visible |
+| `info` | informational blue |
+| `successSoft / warningSoft / errorSoft / infoSoft` | tinted backgrounds for banners & icon bubbles |
+| `overlay` | modal scrim |
+| `skeleton / skeletonHighlight` | placeholders |
+| `pattern` | paw-pattern colour |
+| `tabBarActive / tabBarInactive` | tab bar |
+| `status[statusKey]` | `{ bg, fg }` for backend statuses (used by Badge) |
+| `pastel[name]` | `{ bg, fg, border }` |
+
+### 1.2 Pastels — when to use which
+
+| pastel | meaning / where |
+|---|---|
+| `mint` | health, success, "my pets", nutrition goals met, default tone |
+| `peach` | food & nutrition, warmth, donations raised |
+| `sky` | vets, appointments, medical records, info |
+| `lavender` | AI checks (emotion / breed / eye), adoption "adopted" |
+| `butter` | reminders, vaccinations due, pending, highlights |
+| `rose` | adoption & love (hearts), urgent rescue, alerts (soft) |
+
+Rules: one pastel per card/tile; text/icons on a pastel use that pastel's `fg`; at most ~3 different pastels visible in one viewport; feature tiles on dashboards cycle through pastels in the order above.
+
+### 1.3 Typography (`type.*`, Nunito)
+
+| preset | size/line | weight | use |
+|---|---|---|---|
+| `display` | 32/38 | 800 | welcome/hero only |
+| `h1` | 26/32 | 800 | screen title (ScreenHeader does this) |
+| `h2` | 22/28 | 800 | big card titles, success headlines |
+| `h3` | 18/24 | 700 | section titles (SectionTitle) |
+| `title` | 16/22 | 700 | card titles, list item names |
+| `body` | 15/22 | 400 | paragraphs |
+| `bodyStrong` | 15/22 | 600 | emphasised body, values |
+| `small` | 13/18 | 400 | secondary lines, meta |
+| `smallStrong` | 13/18 | 600 | labels |
+| `caption` | 12/16 | 600 | timestamps, helper text |
+| `overline` | 11/14 | 800, uppercase, tracking 1 | tiny section kickers ("TODAY") |
+| `button` | 15/20 | 700 | custom pressables |
+| `number` | 28/32 | 800 | stats |
+
+```js
+<Text style={[type.title, { color: theme.text }]}>{pet.name}</Text>
+<AppText variant="small" color="textSecondary">Last fed 2h ago</AppText>
+```
+
+**Global default font:** `App.js` imports `src/ui/applyGlobalFont` first. It redefines `react-native`'s `Text` getter to a wrapper that maps `fontWeight` → the matching Nunito face (400 → Regular, 500/600 → SemiBold, 700/bold → Bold, 800/900 → ExtraBold) and leaves styles with an explicit `fontFamily` alone. So **existing `<Text style={{ fontWeight: '700' }}>` already renders in Nunito Bold** — you don't have to touch every Text. (`Text.defaultProps` does not work on RN 0.83 / React 19; the Text module's default export is read-only — hence the index-getter approach.) `TextInput` is **not** patched: use `Input`, or add `{ fontFamily: font.regular }` to raw `TextInput`s.
+
+When using `type.*` (which already sets the font family), don't add `fontWeight` — pick a different preset or `font.bold` instead.
+
+### 1.4 Spacing (`space.*`, 4-pt grid)
+
+`xxs 2 · xs 4 · sm 8 · md 12 · lg 16 · xl 20 · xxl 24 · xxxl 32 · huge 48 · screen 20`
+
+- Screen horizontal padding: `space.screen` (Screen does it).
+- Gap between cards in a list: `space.md` (Card already has `marginVertical: 6`).
+- Inside cards: `space.lg` padding (Card default 16).
+- Between sections: `space.xxl` (SectionTitle has `marginTop: 20`).
+- Use `gap` on rows instead of margins on children.
+
+### 1.5 Radii (`radius.*`)
+
+`xs 6 · sm 10 · md 14 · lg 18 · xl 24 · xxl 32 · pill 999`
+
+- Buttons, inputs, icon bubbles: `md` (14)
+- Cards, sheets, images inside cards: `lg` (18)
+- Hero/banners: `xl` (24)
+- Chips, badges, avatars, segmented pill: `pill`
+- Nested radius = outer radius − padding (e.g. image in a 16-padded `lg` card → `radius.xs`–`sm`).
+
+### 1.6 Shadows (`shadow.*`)
+
+`shadow.sm` small controls, `shadow.md` cards (Card default), `shadow.lg` floating things (tab bar, toasts, FAB), `shadow.glow(theme.primary)` primary CTA. Dark mode shadows are subtle — borders carry the separation there. Spread into style: `style={[styles.box, shadow.md]}`.
+
+---
+
+## 2. Components (all from `'../ui'`)
+
+### Screen
+Safe-area aware container. **Replaces** `<ScrollView contentContainerStyle={{ padding: 20, paddingTop: 60 }}>` and `<View style={{ flex: 1, backgroundColor: theme.background }}>`.
+
+| prop | default | |
+|---|---|---|
+| `scroll` | `true` | ScrollView (`false` → plain View, for FlatList screens) |
+| `refreshing`, `onRefresh` | – | pull-to-refresh (brand-tinted) |
+| `pattern` | `false` | faint paw prints in the background (use on dashboards, auth, empty-ish screens) |
+| `padded` | `true` | horizontal 20 |
+| `edges` | `['top']` | safe-area edges. Screens inside tabs: default. Auth / full-screen: `['top','bottom']` |
+| `keyboard` | `true` | iOS KeyboardAvoidingView |
+| `header`, `footer` | – | fixed nodes above/below scroll area (footer = sticky CTA) |
+| `contentContainerStyle`, `style`, `scrollRef`, `scrollProps` | | |
+
+```jsx
+<Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
+  <ScreenHeader title="My Pets" emoji="🐾" subtitle="Everyone's health at a glance" />
+  …
+</Screen>
+
+// FlatList screen
+const pad = useScreenPadding();          // { paddingHorizontal, paddingTop (safe), paddingBottom }
+<Screen scroll={false} padded={false} edges={[]}>
+  <FlatList contentContainerStyle={pad} ListHeaderComponent={<ScreenHeader … />} … />
+</Screen>
+```
+
+### ScreenHeader
+Large-title header. Back pill ("‹ Back") shows automatically when the stack can go back.
+Props: `title`, `subtitle`, `emoji` (in a pastel bubble), `tone` (bubble pastel, default `mint`), `mascot` (`cat|dog|paw|bowl|heart|oops`, 64 px at right), `back` (force true/false), `onBack` (custom handler — keep any existing custom back logic here), `backLabel` (`'Back'`), `right` (node, e.g. IconButton), `compact` (small centred title for detail screens).
+```jsx
+<ScreenHeader title="Find a Vet" emoji="🩺" tone="sky" subtitle="Trusted care, a tap away" />
+<ScreenHeader title="Report Details" compact right={<Badge status={report.status} />} />
+```
+Also exported: `BackButton({ onPress, label })`.
+
+### Button
+Props (old ones unchanged): `title, onPress, variant, size, loading, disabled, style, icon` + new `iconRight, fullWidth, textStyle, onLongPress, accessibilityLabel, accessibilityHint, testID`.
+- `variant`: `primary` (main CTA, one per view) · `secondary` (white/surface w/ border) · `outline` (green border) · `ghost` (transparent, soft green outline) · `soft` (green tint fill) · `danger` · `accent` (blue)
+- `size`: `sm | md | lg`
+- `icon` / `iconRight`: **Ionicons name string** (`"add-circle"`) or an element.
+- `loading` shows a spinning paw next to the (kept) title and disables presses.
+```jsx
+<Button title="Save" icon="checkmark-circle" loading={saving} onPress={save} fullWidth />
+<Button title="Cancel" variant="secondary" size="sm" onPress={close} />
+```
+
+### Card
+Props (old unchanged): `children, style, elevated` + `onPress, onLongPress, disabled, tint (pastel), outlined, padding, index (stagger entrance), animated, accessibilityLabel`.
+- With `onPress` it becomes a pressable with a spring scale → **replace** `<TouchableOpacity><Card>…</Card></TouchableOpacity>` with `<Card onPress={…} accessibilityLabel="…">`.
+- `index={i}` animates in once (first 8 items only).
+```jsx
+<Card onPress={() => navigation.navigate('PetDetail', { petId })} index={i} accessibilityLabel={`Open ${pet.name}`}>…</Card>
+<Card tint="butter">Vaccine due in 3 days</Card>
+```
+
+### Input
+Old props unchanged (`label, placeholder, value, onChangeText, secureTextEntry, keyboardType, autoCapitalize, leftIcon, rightIcon, error, multiline, numberOfLines, style`) + `hint`, `inputStyle`, and any other TextInput prop passes through (`maxLength`, `editable`, `onBlur`, `returnKeyType`, `onSubmitEditing`…). `leftIcon`/`rightIcon` accept an Ionicons name. Animated focus ring + glow; error text slides in.
+```jsx
+<Input label="Pet name" placeholder="e.g. Bella" leftIcon="paw-outline" value={name} onChangeText={setName} error={errors.name} />
+```
+
+### Badge / StatusPill
+`<Badge status="pending" />`, `<Badge label="BOOKABLE" status="available" />` (old API) + `tone` (pastel instead of status), `dot`, `icon` (Ionicons), `size="sm"`. Dark-mode aware.
+
+### Chip
+`label, selected, onPress, icon (Ionicons), tone, size ('sm'|'md'), disabled, style`. Animated fill; checkmark when selected. Use for filters, species pickers, time slots.
+```jsx
+<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+  {['All','Dogs','Cats'].map(f => <Chip key={f} label={f} selected={filter===f} onPress={() => setFilter(f)} />)}
+</View>
+```
+
+### SegmentedTabs
+Sliding-pill tab switcher for in-screen tabs. `options` (`[{ key, label, count? }]` or strings), `value`, `onChange`. Keep existing tab labels.
+
+### IconButton
+`name` (Ionicons), `accessibilityLabel` (**required**), `onPress`, `variant` (`soft`|`solid`|`surface`|`ghost`|`danger`), `size` (`sm`|`md`|`lg`|number), `color`, `family="mci"`, `badge` (number).
+
+### StatCard
+`value, label, icon (Ionicons) | emoji, tone, countUp, onPress, index`. Put 2–3 in a row: `<View style={{ flexDirection: 'row', gap: 12 }}>`.
+
+### SectionTitle
+`title, subtitle, emoji | icon, actionLabel, onAction`. Use above every group of cards.
+
+### ListRow + Divider
+`ListRow`: `icon | emoji, tone, title, subtitle, right, onPress, chevron, danger, disabled`. Group in `<Card padding={4}>` and separate with `<Divider inset />`. Perfect for Profile/settings menus.
+
+### Avatar
+`uri, name, emoji, species ('dog'|'cat'|…), size, tone, ring`. Photo → species emoji → initials → 🐾, on a stable pastel. Also `speciesEmoji(species)`.
+
+### ProgressBar
+`value (0..1), tone, color, height, showPaw`. Donation goals, calorie targets, vaccination completeness.
+
+### EmptyState
+`mascot ('cat'|'dog'|'paw'|'bowl'|'heart'|'oops'), emoji, title, message, action ({ label, onPress, icon?, variant? } or element), actionLabel+onAction, compact, tone`.
+```jsx
+<EmptyState mascot="cat" title="No pets yet" message="Let's add your first furry friend!"
+  action={{ label: 'Add Pet', icon: 'add', onPress: openAdd }} />
+```
+
+### ErrorState
+Unchanged API: `message, onRetry, retrying, compact, style`. Now shows the "oops" mascot (full) or a soft red banner (compact).
+
+### Loaders
+- `PawLoader` (`size: 'sm'|'md'|'lg'|number`, `color`, `label`) — walking paws, for sections/lists.
+- `PawSpinner` (`size`, `color`) — tiny spinner (Button uses it).
+- `FullScreenLoader` (`message`, `pattern`) — whole-screen first load.
+- `Skeleton` (`width, height, radius`), `SkeletonCircle`, `SkeletonText` (`lines`), `SkeletonCard`, `SkeletonList` (`count`).
+Rule: **lists/cards loading → `SkeletonList`**; a single block → `PawLoader`; initial whole screen with nothing to show → `FullScreenLoader`. Replace `ActivityIndicator` with these.
+
+### Mascot
+`<Mascot name="dog" size={120} animated />` — SVG art with a short idle bob (3 cycles, then rests; off with reduced motion).
+
+### PawIcon / PawPattern
+`<PawIcon size={16} color={theme.primary} heart />` — use as bullet, accent, decoration. `<PawPattern color={theme.pattern} opacity={0.05} />` absolute background (Screen `pattern` does this).
+
+### SuccessBurst
+Celebration after a successful action (pet added, appointment booked, donation made, adoption applied). Put it inside a relatively positioned wrapper; `play` = incrementing number.
+```jsx
+const [burst, setBurst] = useState(0);
+// on success: setBurst(n => n + 1);
+<View><Button title="Save" … /><SuccessBurst play={burst} /></View>
+```
+
+### Toast
+`const toast = useToast(); toast.success('Pet saved!'); toast.error(msg); toast.info(msg); toast.show({ message, type, emoji, duration })`.
+Use for **non-blocking confirmations** ("Saved", "Reminder set"). Keep `Alert.alert` for confirmations that need a choice (delete?, sign out?) and for existing error alerts if the flow relies on them. Don't double up (no Alert + Toast for the same event).
+
+### Motion helpers
+- `enteringFor(index, { from: 'down'|'up'|'right'|'fade'|'zoom', delay })` → Reanimated entering preset; returns `undefined` for index ≥ 8.
+- `<FadeInView index={i} from="up" delay={80}>` — wraps any block.
+- `<AnimatedListItem index={index}>` — wrap FlatList `renderItem` output.
+- `usePressScale(scale)` + `AnimatedPressable` — for custom pressables: `const { animatedStyle, handlers } = usePressScale(); <AnimatedPressable {...handlers} style={[s, animatedStyle]} />`.
+
+### Navigation
+Already wired by `MainNavigator`/`AppNavigator`: floating tab bar (`FloatingTabBar`), slide transitions for every stack, sheet (slide-up) transition for forms (`BookAppointment, VaccinationRecordForm, PostAdoption, ApplyForAdoption, Donate, CampaignForm, VetProfileEdit`), fade-up for `DonationReceipt` and `ResetPassword`. All screens are header-less → every screen must render a `ScreenHeader` (or its own hero).
+
+The tab bar is laid out below the screens (not floating over them), so screens do **not** need extra bottom padding for it.
+
+---
+
+## 3. Animation rules
+
+- **Entrance once.** Screen header animates on mount (built in). Lists: first ≤ 8 items stagger in (`Card index` / `AnimatedListItem`), 45 ms apart. Never re-animate on every re-render; if a list re-keys on refresh, pass `animate={false}` / omit `index` after first load if it looks busy.
+- **Press feedback everywhere:** Buttons, Cards with `onPress`, Chips, IconButtons already spring. Custom pressables use `usePressScale`.
+- **State changes:** colour/fill transitions via Chip/SegmentedTabs/Input. Use `LinearTransition` (from reanimated) only for lists where items are inserted/removed.
+- **Celebrate rarely:** SuccessBurst only for real milestones (create/book/donate/adopt), not for every save.
+- **No infinite loops** except loaders (PawLoader, PawSpinner, Skeleton). Mascots bob 3× then stop.
+- **Reanimated only** (UI thread). No RN `Animated`, no `setInterval` animations.
+- Respect reduced motion: built-in components already do.
+
+---
+
+## 4. Cute-touch guidelines
+
+- **Paw motifs:** `PawIcon` as list bullets, next to section titles, in empty chips; `pattern` on dashboards and auth screens. Max one decorative paw cluster per viewport.
+- **Mascots:** every empty list and error gets an `EmptyState`/`ErrorState` mascot. Mapping: pets/general → `cat`; welcome/success → `dog`; nutrition → `bowl`; adoption/donations → `heart`; brand/onboarding → `paw`; errors → `oops`.
+- **Emojis:** OK in titles (ScreenHeader `emoji`), chips, and avatars; one per element, never in button labels you didn't already have.
+- **Microcopy tone:** warm, short, encouraging, second person. Keep actionable labels unchanged; add friendly subtitles/empty messages:
+  - "No pets yet — let's add your first furry friend!"
+  - "All caught up! No vaccines due 🎉"
+  - "No appointments yet. Your vet is just a tap away."
+  - "Nothing reported nearby — the streets are paws-itively calm."
+  - "No meals logged today. Hungry tummies are waiting!"
+  - Errors: "Oops! Ruff moment." + the real message + Retry.
+  - Loading: "Fetching treats…", "Waking up the pups…".
+- Don't overdo puns: ≤ 1 per screen. Medical/vet/admin content stays clear and professional (no jokes next to diagnoses or emergency reports).
+
+---
+
+## 5. How to migrate a screen — checklist
+
+1. Imports: replace `../components/{Button,Card,Input,Badge,ErrorState}` with `import { … } from '../ui'`; remove now-unused RN imports (`ActivityIndicator`, `TouchableOpacity`, `RefreshControl`…).
+2. Root: `<View style={{flex:1, backgroundColor}}> + <ScrollView contentContainerStyle={{padding:20, paddingTop:60}}>` → `<Screen refreshing onRefresh>`. FlatList screens → `<Screen scroll={false} padded={false} edges={[]}>` + `contentContainerStyle={useScreenPadding()}`. Delete `paddingTop: 60` styles.
+3. Header: replace `← Back` TouchableOpacity + title Text with `<ScreenHeader title="…" emoji="…" subtitle="…" />`. Keep the same title text; keep any custom back behaviour via `onBack`.
+4. Text: replace ad-hoc `fontSize/fontWeight` with `type.*` presets (`[type.title, { color: theme.text }]`). Colours from theme keys; `'#fff'` on primary → `theme.onPrimary`.
+5. Cards: `<TouchableOpacity><Card>` → `<Card onPress accessibilityLabel>`; add `index={i}` in lists; use `tint` for category tiles; use `StatCard` for numbers.
+6. Lists: wrap items in `AnimatedListItem` (or `Card index`). Sections → `SectionTitle`.
+7. Loading: `ActivityIndicator` → `SkeletonList` / `PawLoader` / `FullScreenLoader`.
+8. Empty: plain "No X" text → `EmptyState` with mascot + friendly message (+ action if the screen already has that action).
+9. Errors: keep `ErrorState` (now styled) or inline banners via `ErrorState compact`.
+10. Filters/tabs: custom tab buttons → `SegmentedTabs`; filter pills → `Chip`. Status → `Badge`.
+11. Forms: `Input` with `leftIcon`, `hint`, `error`; primary CTA `Button fullWidth` (optionally in `Screen footer`). Keep validation & submit logic.
+12. Success moments: optional `SuccessBurst` / `toast.success` (don't remove existing Alerts that the flow depends on).
+13. Icons: emoji icons in buttons/rows may become Ionicons (`icon="calendar-outline"`); icon-only → `IconButton` with `accessibilityLabel`.
+14. Check dark mode mentally: no hard-coded whites/greys.
+15. Verify: parse with @babel/parser (jsx), scope-check (no undefined identifiers / unused imports), and the screen still renders the same data and actions.
+
+---
+
+## 6. Android gotchas (verified on the emulator)
+
+- **No positive `letterSpacing` on short, content-sized labels** (buttons, pills): Android clips the last glyph ("Track" → "Trac"). Negative tracking on big titles is fine. `type.overline` keeps tracking — give it room (don't put it in a tight content-sized pill).
+- **Text inside a row next to an icon:** give the Text `flex: 1` (not just `flexShrink: 1`) or Android may measure it too narrow and cut words.
+- **Overlays that must sit above siblings** (SuccessBurst, badges on icons): need `zIndex` + `elevation`, and `collapsable={false}` if the view has no background (Fabric flattens layout-only views). SuccessBurst already does this; just don't wrap it in a parent with `overflow: 'hidden'`.
+- **Reanimated layout animations vs. transforms:** don't put `entering` on the same view that also has an animated `transform` (press scale). `Card` handles this for you (entrance on an outer wrapper, press scale inside).
+- Reanimated names: `FadeInDown` starts 25 px **below** and rises; `FadeInUp` starts **above** and drops (used for the top toast).

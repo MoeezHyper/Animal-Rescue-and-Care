@@ -1,6 +1,11 @@
 // Shared helpers for the AI detection screens (emotion / eye disease / breed).
 import { Alert, Linking } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import {
+  NETWORK_ERROR_MESSAGE,
+  TIMEOUT_ERROR_MESSAGE,
+  isNetworkError,
+} from "../../api/axiosClient";
 
 // MIME types the backend's multer filter accepts (backend/middleware/upload.js).
 const IMAGE_MIME_BY_EXT = {
@@ -129,6 +134,22 @@ export const parseResult = (raw) => {
   return null;
 };
 
+/**
+ * Parse a server timestamp (UTC). Postgres `timestamp` columns can arrive
+ * without a zone suffix, which JS would read as local time — treat those as UTC.
+ * Returns a Date or null.
+ */
+export const parseServerDate = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  let str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(str) && !/(Z|[+-]\d{2}(:?\d{2})?)$/i.test(str)) {
+    str = `${str.replace(" ", "T")}Z`;
+  }
+  const d = new Date(str);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 /** Pull the model output out of an AI endpoint response. */
 export const extractPrediction = (responseData) =>
   parseResult(responseData?.prediction?.result) ||
@@ -195,6 +216,14 @@ export const describeAiError = (err, petLabel = "pet") => {
       };
     default:
       break;
+  }
+
+  // No HTTP response at all: offline, server unreachable, or our 120s timeout.
+  if (!status && (err?.isTimeout || /timed out|timeout/i.test(String(err?.message || "")))) {
+    return { code: "timeout", title: "Taking Too Long", message: TIMEOUT_ERROR_MESSAGE };
+  }
+  if (!status && isNetworkError(err)) {
+    return { code: "network", title: "No Connection", message: NETWORK_ERROR_MESSAGE };
   }
 
   if (status === 413) {

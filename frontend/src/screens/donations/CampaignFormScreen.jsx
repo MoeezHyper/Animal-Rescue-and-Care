@@ -1,0 +1,204 @@
+import React, { useRef, useState } from "react";
+import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { useTheme } from "../../context/ThemeContext";
+import { donationApi } from "../../api/index";
+import {
+  Screen,
+  ScreenHeader,
+  Button,
+  Input,
+  Chip,
+  FadeInView,
+  AnimatedPressable,
+  usePressScale,
+} from "../../ui";
+import { toneForCategory } from "./donationUi";
+import { CATEGORIES, CATEGORY_META, isIsoDate, todayIso } from "../../utils/donationFormat";
+import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+
+const STATUSES = [
+  { key: "active", label: "🟢 Active", tone: "mint" },
+  { key: "completed", label: "✅ Completed", tone: "sky" },
+  { key: "closed", label: "⛔ Closed", tone: "rose" },
+];
+
+// Params: { campaign? } — present → edit, absent → create. (ngo / admin)
+export default function CampaignFormScreen({ navigation, route }) {
+  const { theme, type, space, radius } = useTheme();
+  const editing = route.params?.campaign || null;
+  const [form, setForm] = useState({
+    title: editing?.title || "",
+    description: editing?.description || "",
+    category: editing?.category || "general",
+    goal_amount: editing ? String(editing.goal_amount) : "",
+    ends_at: editing?.ends_at || "",
+    status: editing?.status || "active",
+  });
+  const [image, setImage] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  const mounted = useMountedRef();
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const pickImage = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return Alert.alert("Permission needed", "Photo library access is required to add a cover image.");
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.7,
+        allowsEditing: true,
+        aspect: [16, 9],
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode?.Compatible,
+      });
+      if (!res.canceled && res.assets?.[0]) {
+        const a = res.assets[0];
+        setImage({ uri: a.uri, type: a.mimeType || "image/jpeg", name: a.fileName || `campaign-${Date.now()}.jpg` });
+      }
+    } catch (e) {
+      Alert.alert("Gallery unavailable", e?.message || "Could not open the photo library.");
+    }
+    return undefined;
+  };
+
+  const save = async () => {
+    if (inFlight.current) return undefined; // double-tap guard
+    const goal = String(form.goal_amount).replace(/,/g, "").trim();
+    if (form.title.trim().length < 3) return Alert.alert("Title needed", "Give the campaign a title (3+ characters).");
+    if (!/^\d+(\.\d{1,2})?$/.test(goal) || Number(goal) < 1000) return Alert.alert("Invalid goal", "Goal must be at least Rs 1,000.");
+    const endsChanged = form.ends_at !== (editing?.ends_at || "");
+    if (endsChanged && form.ends_at && !isIsoDate(form.ends_at)) return Alert.alert("Invalid date", "End date must be a real date in YYYY-MM-DD format.");
+    if (endsChanged && form.ends_at && form.ends_at < todayIso()) return Alert.alert("Invalid date", "End date cannot be in the past.");
+
+    inFlight.current = true;
+    setSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append("title", form.title.trim());
+      fd.append("description", form.description.trim());
+      fd.append("category", form.category);
+      fd.append("goal_amount", goal);
+      // Only send the end date when it changed (an old past date would fail validation).
+      if (endsChanged) fd.append("ends_at", form.ends_at || "");
+      if (editing) fd.append("status", form.status);
+      if (image) fd.append("image", image);
+      const res = editing ? await donationApi.updateCampaign(editing.id, fd) : await donationApi.createCampaign(fd);
+      Alert.alert("✅ Saved", editing ? "Campaign updated." : "Campaign is now live.");
+      const saved = res.data?.campaign;
+      if (!mounted.current) return undefined;
+      if (editing || !saved?.id) navigation.goBack();
+      else navigation.replace("CampaignDetail", { campaignId: saved.id, campaign: saved });
+    } catch (e) {
+      Alert.alert("Could not save", errorMessage(e));
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSaving(false);
+    }
+    return undefined;
+  };
+
+
+  const coverUri = image?.uri || editing?.image_url || null;
+
+  const footer = (
+    <Button
+      title={editing ? "Save changes" : "Launch campaign"}
+      icon={editing ? "checkmark-circle" : "rocket-outline"}
+      onPress={save}
+      loading={saving}
+      disabled={saving}
+      size="lg"
+      fullWidth
+    />
+  );
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen keyboard={false} footer={footer}>
+        <ScreenHeader
+          title={editing ? "Edit campaign" : "New campaign"}
+          emoji={editing ? "✏️" : "🎯"}
+          tone="peach"
+          subtitle={editing ? "Keep supporters in the loop." : "Rally help for animals in need."}
+        />
+
+        {/* Cover image */}
+        <FadeInView delay={40}>
+          {coverUri ? (
+            <View>
+              <Image source={{ uri: coverUri }} style={[styles.preview, { borderRadius: radius.lg }]} resizeMode="cover" />
+              <Button title="Change cover image" icon="image-outline" variant="secondary" size="sm" onPress={pickImage} style={styles.changeBtn} />
+            </View>
+          ) : (
+            <CoverPickerTile onPress={pickImage} />
+          )}
+        </FadeInView>
+
+        <FadeInView delay={90} style={{ marginTop: space.lg }}>
+          <Input label="Title" placeholder="e.g. Winter shelter for street dogs" leftIcon="megaphone-outline" value={form.title} onChangeText={(v) => set("title", v)} autoCapitalize="sentences" />
+          <Input label="Description" placeholder="What will the money be used for?" leftIcon="document-text-outline" value={form.description} onChangeText={(v) => set("description", v)} multiline numberOfLines={4} autoCapitalize="sentences" />
+
+          <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Category</Text>
+          <View style={styles.chips}>
+            {CATEGORIES.map((c) => (
+              <Chip
+                key={c}
+                label={`${CATEGORY_META[c].emoji} ${CATEGORY_META[c].label}`}
+                selected={form.category === c}
+                tone={toneForCategory(c)}
+                onPress={() => set("category", c)}
+              />
+            ))}
+          </View>
+
+          <Input label="Goal amount (Rs)" placeholder="e.g. 150000" leftIcon="flag-outline" keyboardType="numeric" value={form.goal_amount} onChangeText={(v) => set("goal_amount", v)} hint="Minimum Rs 1,000" />
+          <Input label="End date (YYYY-MM-DD, optional)" placeholder="Leave blank for no end date" leftIcon="calendar-outline" value={form.ends_at} onChangeText={(v) => set("ends_at", v)} />
+
+          {editing && (
+            <>
+              <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Status</Text>
+              <View style={styles.chips}>
+                {STATUSES.map((s) => (
+                  <Chip key={s.key} label={s.label} selected={form.status === s.key} tone={s.tone} onPress={() => set("status", s.key)} />
+                ))}
+              </View>
+            </>
+          )}
+        </FadeInView>
+      </Screen>
+    </KeyboardAvoidingView>
+  );
+}
+
+// Dashed tile shown before a cover is picked.
+function CoverPickerTile({ onPress }) {
+  const { theme, type, radius } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.97);
+  const p = theme.pastel.peach;
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      {...handlers}
+      accessibilityRole="button"
+      accessibilityLabel="Add cover image (optional)"
+      style={[styles.pickTile, { borderColor: p.fg, backgroundColor: p.bg, borderRadius: radius.lg }, animatedStyle]}
+    >
+      <View style={[styles.pickBubble, { backgroundColor: theme.surface }]}>
+        <Ionicons name="image-outline" size={26} color={p.fg} />
+      </View>
+      <Text style={[type.bodyStrong, { color: p.fg }]}>Add cover image (optional)</Text>
+      <Text style={[type.caption, { color: theme.textSecondary }]}>A happy face helps a campaign get noticed 🐾</Text>
+    </AnimatedPressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  label: { marginBottom: 8 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 },
+  preview: { width: "100%", height: 180 },
+  changeBtn: { position: "absolute", right: 10, bottom: 10 },
+  pickTile: { alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 24, paddingHorizontal: 16, borderWidth: 1.5, borderStyle: "dashed" },
+  pickBubble: { width: 54, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+});

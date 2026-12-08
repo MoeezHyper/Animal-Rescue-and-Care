@@ -1,16 +1,35 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, StatusBar } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { Input } from '../../components/Input';
-import { Button } from '../../components/Button';
+import { Screen, BackButton, Card, Input, Button, Mascot, PawIcon } from '../../ui';
+import { getErrorMessage } from '../../api/axiosClient';
+
+// "──── or ────" separator between email sign-in and Google.
+function OrDivider() {
+  const { theme, type } = useTheme();
+  return (
+    <View style={styles.divider} accessible={false}>
+      <View style={[styles.line, { backgroundColor: theme.border }]} />
+      <PawIcon size={12} color={theme.textMuted} />
+      <Text style={[type.caption, { color: theme.textMuted }]}>or</Text>
+      <PawIcon size={12} color={theme.textMuted} />
+      <View style={[styles.line, { backgroundColor: theme.border }]} />
+    </View>
+  );
+}
 
 export default function LoginScreen({ navigation }) {
-  const { theme } = useTheme();
+  const { theme, type } = useTheme();
   const { login, googleLogin, resendConfirmation } = useAuth();
   const [form, setForm] = useState({ email: '', password: '' });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
+  // Blocks a second tap that lands before `loading` re-renders the buttons.
+  const busyRef = useRef(false);
+  const passwordRef = useRef(null);
 
   const validate = () => {
     const e = {};
@@ -22,7 +41,8 @@ export default function LoginScreen({ navigation }) {
   };
 
   const handleLogin = async () => {
-    if (!validate()) return;
+    if (!validate() || busyRef.current) return;
+    busyRef.current = true;
     setLoading(true);
     try {
       await login(form.email, form.password);
@@ -38,108 +58,159 @@ export default function LoginScreen({ navigation }) {
               onPress: () =>
                 resendConfirmation(form.email)
                   .then(() => Alert.alert('Email Sent', 'Check your inbox for a new confirmation link.'))
-                  .catch((e) => Alert.alert('Could Not Resend', e.message)),
+                  .catch((e) => Alert.alert('Could Not Resend', getErrorMessage(e))),
             },
           ],
         );
       } else {
-        Alert.alert('Login Failed', err.message);
+        Alert.alert('Login Failed', getErrorMessage(err, 'Could not sign in.'));
       }
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   };
 
+  const handleGoogle = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setLoading(true);
+    try {
+      await googleLogin();
+    } catch (err) {
+      Alert.alert('Google Sign-In Failed', getErrorMessage(err));
+    } finally {
+      busyRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const canGoBack = navigation.canGoBack();
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      keyboardShouldPersistTaps="handled"
-    >
-      <StatusBar barStyle={theme.background === '#f8fafc' ? 'dark-content' : 'light-content'} />
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.emoji}>🐾</Text>
-        <Text style={[styles.title, { color: theme.text }]}>Welcome Back</Text>
-        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Sign in to your Animal Rescue account
-        </Text>
+    <Screen edges={['top', 'bottom']} pattern>
+      {canGoBack ? <BackButton onPress={() => navigation.goBack()} style={styles.back} /> : null}
+
+      {/* Hero */}
+      <View style={[styles.header, !canGoBack && styles.headerNoBack]}>
+        <Animated.View
+          entering={ZoomIn.springify().damping(14)}
+          style={[styles.mascotHalo, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft }]}
+        >
+          <Mascot name="paw" size={92} />
+        </Animated.View>
+        <Animated.Text
+          entering={FadeInDown.delay(120).springify().damping(18)}
+          style={[type.h1, styles.center, { color: theme.text }]}
+          accessibilityRole="header"
+        >
+          Welcome Back 👋
+        </Animated.Text>
+        <Animated.Text
+          entering={FadeInDown.delay(180).springify().damping(18)}
+          style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
+        >
+          Sign in to the Integrated Animal Welfare and Rescue System
+        </Animated.Text>
       </View>
 
       {/* Form */}
-      <View style={styles.form}>
-        <Input
-          label="Email"
-          placeholder="you@example.com"
-          value={form.email}
-          onChangeText={(v) => setForm(f => ({ ...f, email: v }))}
-          keyboardType="email-address"
-          error={errors.email}
-        />
-        <Input
-          label="Password"
-          placeholder="Your password"
-          value={form.password}
-          onChangeText={(v) => setForm(f => ({ ...f, password: v }))}
-          secureTextEntry
-          error={errors.password}
-        />
+      <Animated.View entering={FadeInDown.delay(240).springify().damping(18)}>
+        <Card padding={18} style={styles.formCard}>
+          <Input
+            label="Email"
+            placeholder="you@example.com"
+            leftIcon="mail-outline"
+            value={form.email}
+            onChangeText={(v) => setForm((f) => ({ ...f, email: v }))}
+            keyboardType="email-address"
+            autoComplete="email"
+            textContentType="emailAddress"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+            error={errors.email}
+          />
+          <Input
+            ref={passwordRef}
+            label="Password"
+            placeholder="Your password"
+            leftIcon="lock-closed-outline"
+            value={form.password}
+            onChangeText={(v) => setForm((f) => ({ ...f, password: v }))}
+            secureTextEntry
+            autoComplete="password"
+            textContentType="password"
+            returnKeyType="go"
+            onSubmitEditing={handleLogin}
+            error={errors.password}
+          />
 
-        <TouchableOpacity onPress={() => navigation.navigate('ForgotPassword')} style={styles.forgotBtn}>
-          <Text style={[styles.forgotText, { color: theme.primary }]}>Forgot Password?</Text>
-        </TouchableOpacity>
+          <Pressable
+            onPress={() => navigation.navigate('ForgotPassword')}
+            hitSlop={8}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.forgotBtn, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Text style={[type.smallStrong, { color: theme.primary }]}>Forgot Password?</Text>
+          </Pressable>
 
-        <Button title="Sign In" onPress={handleLogin} loading={loading} size="lg" style={{ marginTop: 8 }} />
+          <Button title="Sign In" icon="log-in-outline" onPress={handleLogin} loading={loading} size="lg" fullWidth />
+        </Card>
+      </Animated.View>
 
-        {/* Divider */}
-        <View style={styles.divider}>
-          <View style={[styles.line, { backgroundColor: theme.border }]} />
-          <Text style={[styles.orText, { color: theme.textSecondary }]}>or</Text>
-          <View style={[styles.line, { backgroundColor: theme.border }]} />
-        </View>
+      <Animated.View entering={FadeInDown.delay(320).springify().damping(18)}>
+        <OrDivider />
 
         {/* Google OAuth */}
-        <Button 
-          title="🔵  Continue with Google" 
-          onPress={async () => {
-            setLoading(true);
-            try { 
-              await googleLogin(); 
-            } catch (err) { 
-              Alert.alert('Google Sign-In Failed', err.message); 
-            } finally { 
-              setLoading(false); 
-            }
-          }} 
-          variant="secondary" 
-          size="lg" 
+        <Button
+          title="Continue with Google"
+          icon={<Ionicons name="logo-google" size={19} color={theme.text} />}
+          onPress={handleGoogle}
+          variant="secondary"
+          size="lg"
+          fullWidth
           disabled={loading}
         />
-      </View>
+      </Animated.View>
 
       {/* Footer */}
-      <TouchableOpacity onPress={() => navigation.navigate('Register')} style={styles.footer}>
-        <Text style={[styles.footerText, { color: theme.textSecondary }]}>
+      <View style={styles.spacer} />
+      <Pressable
+        onPress={() => navigation.navigate('Register')}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Don't have an account? Register"
+        style={({ pressed }) => [styles.footer, { opacity: pressed ? 0.6 : 1 }]}
+      >
+        <Text style={[type.body, { color: theme.textSecondary }]}>
           Don't have an account?{' '}
           <Text style={{ color: theme.primary, fontWeight: '700' }}>Register</Text>
         </Text>
-      </TouchableOpacity>
-    </ScrollView>
+      </Pressable>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, paddingHorizontal: 28, paddingTop: 80, paddingBottom: 40 },
-  header: { alignItems: 'center', marginBottom: 36 },
-  emoji: { fontSize: 52, marginBottom: 12 },
-  title: { fontSize: 28, fontWeight: '800', marginBottom: 6 },
-  subtitle: { fontSize: 14, textAlign: 'center' },
-  form: { flex: 1 },
-  forgotBtn: { alignSelf: 'flex-end', marginTop: -4, marginBottom: 16 },
-  forgotText: { fontSize: 13, fontWeight: '600' },
-  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 20, gap: 14, width: '100%' },
-  line: { flex: 1, height: 1 },
-  orText: { fontSize: 13, textAlign: 'center', fontWeight: '600', textTransform: 'uppercase' },
-  footer: { alignItems: 'center', marginTop: 24 },
-  footerText: { fontSize: 14 },
+  back: { marginTop: 4 },
+  header: { alignItems: 'center', marginTop: 8, marginBottom: 22 },
+  headerNoBack: { marginTop: 28 },
+  mascotHalo: {
+    width: 116,
+    height: 116,
+    borderRadius: 58,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  center: { textAlign: 'center' },
+  subtitle: { marginTop: 6, paddingHorizontal: 16 },
+  formCard: { marginVertical: 0 },
+  forgotBtn: { alignSelf: 'flex-end', marginTop: -4, marginBottom: 16, paddingVertical: 2 },
+  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 20, gap: 8 },
+  line: { flex: 1, height: StyleSheet.hairlineWidth * 2 },
+  spacer: { flexGrow: 1, minHeight: 20 },
+  footer: { alignSelf: 'center', paddingVertical: 10 },
 });

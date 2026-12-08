@@ -14,9 +14,13 @@ const {
 } = require("../controllers/aiController");
 const { verifyToken } = require("../middleware/auth");
 const upload = require("../middleware/upload");
+const { aiLimiter } = require("../middleware/rateLimits");
 
 router.use(verifyToken);
 router.get("/predictions", getAIPredictions);
+
+// Every POST below runs model inference on the Flask service.
+router.post("/*splat", aiLimiter);
 router.post("/emotion", upload.single("audio"), detectEmotion);
 router.post("/emotion/cat", upload.single("audio"), detectCatEmotion);
 router.post("/emotion/dog", upload.single("audio"), detectDogEmotion);

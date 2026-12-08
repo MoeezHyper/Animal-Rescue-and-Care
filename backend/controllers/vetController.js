@@ -3,15 +3,12 @@ const {
   ACTIVE_STATUSES, MIN, isValidDate, clinicToday, addDays, clinicDayRange,
   generateSlots, validateSchedule, dayOfWeek, CLINIC_TZ,
 } = require('../utils/slots');
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (v) => UUID_RE.test(String(v || ''));
+const { fail, handleError } = require('../utils/http');
+const { isUuid } = require('../utils/validation');
 
 const PROFILE_FIELDS = ['specialization', 'clinic_name', 'clinic_address', 'phone', 'bio', 'experience_years', 'consultation_fee'];
 const MAX_DAYS = 31;
 const MAX_LONGEST_SLOT = 240; // minutes; matches the DB check on slot_minutes
-
-const fail = (res, status, message) => res.status(status).json({ success: false, message });
 
 // PostgREST returns a one-to-one embed as an object, but be tolerant of arrays.
 const one = (v) => (Array.isArray(v) ? v[0] || null : v || null);
@@ -85,7 +82,7 @@ const listVets = async (req, res) => {
     vets.sort((a, b) => Number(b.has_availability) - Number(a.has_availability) || String(a.name).localeCompare(String(b.name)));
     res.json({ success: true, vets });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'listVets');
   }
 };
 
@@ -105,7 +102,7 @@ const getVet = async (req, res) => {
       timezone: CLINIC_TZ,
     });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getVet');
   }
 };
 
@@ -144,7 +141,7 @@ const getSlots = async (req, res) => {
     if (single) return res.json({ success: true, timezone: CLINIC_TZ, date: startDate, slots: result[0].slots });
     res.json({ success: true, timezone: CLINIC_TZ, days: result });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getSlots');
   }
 };
 
@@ -190,7 +187,7 @@ const getMyProfile = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, profile: data || { user_id: req.user.id, ...Object.fromEntries(PROFILE_FIELDS.map((k) => [k, null])) } });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getMyProfile');
   }
 };
 
@@ -205,7 +202,7 @@ const updateMyProfile = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, profile: data });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'updateMyProfile');
   }
 };
 
@@ -214,7 +211,7 @@ const getMyAvailability = async (req, res) => {
   try {
     res.json({ success: true, timezone: CLINIC_TZ, availability: await fetchAvailability(req.user.id) });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getMyAvailability');
   }
 };
 
@@ -236,15 +233,16 @@ const updateMyAvailability = async (req, res) => {
       if (insErr) {
         // Put the old schedule back so a failed save doesn't wipe it.
         if (previous.length) {
-          await supabase.from('vet_availability')
+          const { error: restoreErr } = await supabase.from('vet_availability')
             .insert(previous.map(({ id, ...r }) => ({ ...r, vet_id: req.user.id })));
+          if (restoreErr) console.error('updateMyAvailability: restoring old schedule failed:', restoreErr.message);
         }
         throw insErr;
       }
     }
     res.json({ success: true, timezone: CLINIC_TZ, availability: await fetchAvailability(req.user.id) });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'updateMyAvailability');
   }
 };
 
@@ -252,5 +250,5 @@ module.exports = {
   listVets, getVet, getSlots,
   getMyProfile, updateMyProfile, getMyAvailability, updateMyAvailability,
   // shared with appointmentController
-  fetchAvailability, fetchActiveAppointments, isUuid, validateProfile,
+  fetchAvailability, fetchActiveAppointments, validateProfile,
 };

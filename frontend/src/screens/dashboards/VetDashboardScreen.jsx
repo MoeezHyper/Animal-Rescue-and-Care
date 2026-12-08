@@ -1,16 +1,37 @@
-import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { appointmentApi, vetApi } from '../../api/index';
-import { Card } from '../../components/Card';
-import { Badge } from '../../components/Badge';
-import { Button } from '../../components/Button';
 import { formatDate, formatTime, isSameLocalDay, hasStarted, relativeLabel } from '../../utils/appointmentFormat';
+import { getErrorMessage } from '../../api/axiosClient';
+import {
+  Screen,
+  Card,
+  Badge,
+  Button,
+  Avatar,
+  StatCard,
+  SectionTitle,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  useToast,
+} from '../../ui';
+import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
+
+const QUICK = [
+  { icon: 'time-outline', tone: 'sky', label: 'My Hours', caption: 'Weekly schedule', screen: 'VetAvailability' },
+  { icon: 'person-outline', tone: 'mint', label: 'My Profile', caption: 'Clinic & fee', screen: 'VetProfileEdit' },
+  { icon: 'calendar-outline', tone: 'lavender', label: 'All Appointments', caption: 'Every booking', screen: 'Appointments' },
+  { icon: 'library-outline', tone: 'peach', label: 'Consultations', caption: 'Past visits', screen: 'ConsultationHistory' },
+];
 
 export default function VetDashboardScreen({ navigation }) {
-  const { theme } = useTheme();
+  const { theme, type, radius } = useTheme();
+  const toast = useToast();
   const { user } = useAuth();
   const [upcoming, setUpcoming] = useState([]);
   const [completedCount, setCompletedCount] = useState(0);
@@ -18,26 +39,48 @@ export default function VetDashboardScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState(null);
+  const [loaded, setLoaded] = useState(false); // UI only (count-up on real numbers)
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const load = useCallback(async () => {
-    setError(null);
     const [up, hist, prof, avail] = await Promise.allSettled([
       appointmentApi.getAll({ scope: 'upcoming' }),
       appointmentApi.getHistory(),
       vetApi.getMyProfile(),
       vetApi.getMyAvailability(),
     ]);
-    if (up.status === 'fulfilled') setUpcoming(up.value.data.appointments || []);
-    else setError(up.reason?.message);
-    if (hist.status === 'fulfilled') setCompletedCount((hist.value.data.history || []).length);
+    if (!mountedRef.current) return;
+    if (up.status === 'fulfilled') {
+      setUpcoming(up.value?.data?.appointments || []);
+      setError(null);
+    } else {
+      setError(getErrorMessage(up.reason, "Couldn't load your appointments."));
+    }
+    if (hist.status === 'fulfilled') setCompletedCount((hist.value?.data?.history || []).length);
     setSetup({
-      profile: prof.status !== 'fulfilled' || Boolean(prof.value.data.profile?.created_at),
-      hours: avail.status !== 'fulfilled' || (avail.value.data.availability || []).length > 0,
+      profile: prof.status !== 'fulfilled' || Boolean(prof.value?.data?.profile?.created_at),
+      hours: avail.status !== 'fulfilled' || (avail.value?.data?.availability || []).length > 0,
     });
   }, []);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  useFocusEffect(useCallback(() => {
+    load().finally(() => { if (mountedRef.current) setLoaded(true); });
+  }, [load]));
+  const onRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
+  };
 
   const todayAppts = upcoming.filter((a) => isSameLocalDay(a.appointment_date));
   const laterAppts = upcoming.filter((a) => !isSameLocalDay(a.appointment_date) && !hasStarted(a));
@@ -47,14 +90,21 @@ export default function VetDashboardScreen({ navigation }) {
   const openDetail = (a, extra = {}) => navigation.navigate('AppointmentDetail', { appointmentId: a.id, appointment: a, ...extra });
 
   const setStatus = async (a, status) => {
+    if (busyRef.current) return; // one status change at a time (no double taps)
+    busyRef.current = true;
     setBusyId(a.id);
     try {
       await appointmentApi.update(a.id, { status });
       await load();
+      if (mountedRef.current) {
+        if (status === 'confirmed') toast.success(`${a.pets?.name || 'Appointment'} confirmed`);
+        else if (status === 'cancelled') toast.info('Appointment cancelled');
+      }
     } catch (e) {
-      Alert.alert('Error', e.message);
+      Alert.alert('Error', getErrorMessage(e, 'Could not update the appointment.'));
     } finally {
-      setBusyId(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusyId(null);
     }
   };
 
@@ -63,133 +113,174 @@ export default function VetDashboardScreen({ navigation }) {
     { text: 'Yes, cancel', style: 'destructive', onPress: () => setStatus(a, 'cancelled') },
   ]);
 
-  const ApptCard = ({ a, showDate, today }) => (
-    <TouchableOpacity activeOpacity={0.85} onPress={() => openDetail(a)}>
-      <Card style={styles.apptCard}>
-        <View style={styles.apptTop}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.apptTime, { color: theme.accent }]}>
-              {showDate ? `${formatDate(a.appointment_date)} · ` : ''}{formatTime(a.appointment_date)}
+  // Plain render function (not a component declared inside render, which would
+  // remount every card on each state change).
+  const renderAppt = (a, i, { showDate = false, today = false, late = false } = {}) => {
+    const tone = late ? theme.pastel.butter : theme.pastel.sky;
+    return (
+      <Card key={a.id} index={i}>
+        <PressableArea
+          onPress={() => openDetail(a)}
+          accessibilityLabel={`Open appointment for ${a.pets?.name || 'pet'} at ${formatTime(a.appointment_date)}`}
+        >
+          <View style={styles.apptTop}>
+            <View style={[styles.timeBox, { backgroundColor: tone.bg, borderRadius: radius.md }]}>
+              <Ionicons name={late ? 'alarm-outline' : 'time-outline'} size={14} color={tone.fg} />
+              <Text style={[type.smallStrong, { color: tone.fg }]} numberOfLines={1}>
+                {formatTime(a.appointment_date)}
+              </Text>
+            </View>
+            <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+              {showDate ? formatDate(a.appointment_date) : relativeLabel(a.appointment_date)}
             </Text>
-            {!showDate && <Text style={[styles.apptDate, { color: theme.textSecondary }]}>{relativeLabel(a.appointment_date)}</Text>}
+            <Badge status={a.status} size="sm" />
           </View>
-          <Badge status={a.status} />
-        </View>
-        <Text style={[styles.apptPet, { color: theme.text }]}>🐾 {a.pets?.name}{a.pets?.species ? ` (${a.pets.species})` : ''} — {a.reason}</Text>
-        <Text style={[styles.apptDate, { color: theme.textSecondary }]}>👤 {a.owner?.name || 'Owner'}</Text>
+          <View style={styles.petRow}>
+            <Avatar name={a.pets?.name} species={a.pets?.species} size={42} />
+            <View style={styles.flex}>
+              <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
+                {a.pets?.name}{a.pets?.species ? ` (${a.pets.species})` : ''}
+              </Text>
+              <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={2}>
+                {a.reason}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.ownerRow}>
+            <Ionicons name="person-circle-outline" size={15} color={theme.textMuted} />
+            <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+              {a.owner?.name || 'Owner'}
+            </Text>
+          </View>
+        </PressableArea>
         <View style={styles.actions}>
           {a.status === 'pending' && (
-            <Button title="✓ Confirm" size="sm" style={{ flex: 1 }} loading={busyId === a.id} onPress={() => setStatus(a, 'confirmed')} />
+            <Button title="Confirm" icon="checkmark" size="sm" style={styles.actionBtn} loading={busyId === a.id} onPress={() => setStatus(a, 'confirmed')} />
           )}
           {today && (
-            <Button title="🩺 Complete" size="sm" variant="accent" style={{ flex: 1 }} onPress={() => openDetail(a, { openConsultation: true })} />
+            <Button title="Complete" icon="medkit-outline" size="sm" variant="accent" style={styles.actionBtn} onPress={() => openDetail(a, { openConsultation: true })} />
           )}
-          <Button title="Cancel" size="sm" variant="secondary" style={{ flex: 1 }} disabled={busyId === a.id} onPress={() => confirmCancel(a)} />
+          <Button title="Cancel" size="sm" variant="secondary" style={styles.actionBtn} disabled={busyId === a.id} onPress={() => confirmCancel(a)} />
         </View>
       </Card>
-    </TouchableOpacity>
-  );
+    );
+  };
+
+  const name = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.name;
+  const greeting = greetingFor();
+  const butter = theme.pastel.butter;
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: theme.background }} contentContainerStyle={styles.container}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}>
-      <View style={styles.header}>
-        <View>
-          <Text style={[styles.role, { color: theme.accent }]}>🩺 Veterinarian</Text>
-          <Text style={[styles.name, { color: theme.text }]}>Dr. {user?.user_metadata?.full_name || user?.user_metadata?.name || user?.name}</Text>
-        </View>
-      </View>
+    <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
+      <DashboardHero
+        kicker={`${greeting.text} ${greeting.emoji}`}
+        title={`Dr. ${name || ''}`}
+        subtitle="Here's your clinic at a glance."
+        mascot="paw"
+        badge={{ icon: 'medkit', label: 'Veterinarian' }}
+      />
 
       {(!setup.profile || !setup.hours) && (
-        <Card style={[styles.setupCard, { borderLeftColor: theme.warning }]}>
-          <Text style={[styles.setupTitle, { color: theme.text }]}>⚠️ Finish setting up</Text>
-          <Text style={[styles.setupText, { color: theme.textSecondary }]}>
-            {!setup.hours ? 'Add your weekly hours so pet owners can book you. ' : ''}
-            {!setup.profile ? 'Complete your profile (clinic, fee, specialization).' : ''}
-          </Text>
+        <Card tint="butter" index={0}>
+          <View style={styles.setupRow}>
+            <View style={[styles.setupIcon, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
+              <Ionicons name="construct-outline" size={20} color={butter.fg} />
+            </View>
+            <View style={styles.flex}>
+              <Text style={[type.title, { color: butter.fg }]}>Finish setting up</Text>
+              <Text style={[type.small, { color: theme.text, marginTop: 2 }]}>
+                {!setup.hours ? 'Add your weekly hours so pet owners can book you. ' : ''}
+                {!setup.profile ? 'Complete your profile (clinic, fee, specialization).' : ''}
+              </Text>
+            </View>
+          </View>
         </Card>
       )}
 
-      <View style={styles.statsRow}>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>📅</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>{todayAppts.length}</Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Today</Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>📋</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>{pendingCount}</Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>To confirm</Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={styles.statEmoji}>✅</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>{completedCount}</Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Completed</Text>
-        </Card>
-      </View>
+      {loaded ? (
+        <View style={styles.statsRow}>
+          <StatCard value={todayAppts.length} label="Today" icon="calendar" tone="sky" countUp index={0} />
+          <StatCard value={pendingCount} label="To confirm" icon="hourglass-outline" tone="butter" countUp index={1} />
+          <StatCard value={completedCount} label="Completed" icon="checkmark-done" tone="mint" countUp index={2} />
+        </View>
+      ) : (
+        <View style={styles.statsRow}>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} height={112} radius={radius.lg} style={styles.statSkeleton} />
+          ))}
+        </View>
+      )}
 
-      <View style={styles.quickRow}>
-        {[
-          { emoji: '🕒', label: 'My Hours', screen: 'VetAvailability' },
-          { emoji: '👤', label: 'My Profile', screen: 'VetProfileEdit' },
-          { emoji: '🗓️', label: 'All Appointments', screen: 'Appointments' },
-          { emoji: '📚', label: 'Consultations', screen: 'ConsultationHistory' },
-        ].map((q) => (
-          <TouchableOpacity key={q.screen} style={[styles.quick, { backgroundColor: theme.card, borderColor: theme.border }]} onPress={() => navigation.navigate(q.screen)}>
-            <Text style={styles.quickEmoji}>{q.emoji}</Text>
-            <Text style={[styles.quickLabel, { color: theme.text }]}>{q.label}</Text>
-          </TouchableOpacity>
+      <View style={styles.quickGrid}>
+        {QUICK.map((q, i) => (
+          <QuickActionTile
+            key={q.screen}
+            layout="row"
+            icon={q.icon}
+            tone={q.tone}
+            label={q.label}
+            caption={q.caption}
+            index={i}
+            onPress={() => navigation.navigate(q.screen)}
+            style={styles.quickItem}
+          />
         ))}
       </View>
 
-      {!!error && <Text style={[styles.empty, { color: theme.error }]}>{error}</Text>}
+      {!!error && <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />}
 
       {overdue.length > 0 && (
         <>
-          <Text style={[styles.section, { color: theme.text }]}>⏰ Needs follow-up ({overdue.length})</Text>
-          {overdue.map((a) => <ApptCard key={a.id} a={a} showDate today />)}
+          <SectionTitle title={`Needs follow-up (${overdue.length})`} icon="alarm-outline" subtitle="Past visits still open" />
+          {overdue.map((a, i) => renderAppt(a, i, { showDate: true, today: true, late: true }))}
         </>
       )}
 
-      <Text style={[styles.section, { color: theme.text }]}>📅 Today's Appointments</Text>
-      {todayAppts.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.textSecondary }]}>No appointments today 🎉</Text>
-      ) : todayAppts.map((a) => <ApptCard key={a.id} a={a} today />)}
+      <SectionTitle title="Today's Appointments" icon="today-outline" />
+      {!loaded ? (
+        <Skeleton height={150} radius={radius.lg} style={styles.listSkeleton} />
+      ) : todayAppts.length === 0 ? (
+        <EmptyState
+          compact
+          mascot="dog"
+          title="No appointments today 🎉"
+          message="Enjoy the calm — new bookings will show up here."
+        />
+      ) : todayAppts.map((a, i) => renderAppt(a, i, { today: true }))}
 
-      <Text style={[styles.section, { color: theme.text }]}>🗓️ Upcoming</Text>
-      {laterAppts.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.textSecondary }]}>No upcoming appointments</Text>
-      ) : laterAppts.slice(0, 10).map((a) => <ApptCard key={a.id} a={a} showDate />)}
+      <SectionTitle title="Upcoming" icon="calendar-outline" />
+      {loaded && laterAppts.length === 0 ? (
+        <EmptyState compact mascot="cat" title="No upcoming appointments" message="Your future bookings will appear here." />
+      ) : laterAppts.slice(0, 10).map((a, i) => renderAppt(a, i, { showDate: true }))}
       {laterAppts.length > 10 && (
-        <Button title={`View all (${laterAppts.length})`} variant="ghost" onPress={() => navigation.navigate('Appointments')} />
+        <Button
+          title={`View all (${laterAppts.length})`}
+          variant="ghost"
+          iconRight="arrow-forward"
+          style={styles.viewAll}
+          onPress={() => navigation.navigate('Appointments')}
+        />
       )}
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  role: { fontSize: 13, fontWeight: '700' },
-  name: { fontSize: 22, fontWeight: '800' },
-  setupCard: { borderLeftWidth: 4, marginBottom: 12 },
-  setupTitle: { fontSize: 15, fontWeight: '700' },
-  setupText: { fontSize: 13, marginTop: 4, lineHeight: 18 },
-  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
-  statCard: { flex: 1, alignItems: 'center', paddingVertical: 16 },
-  statEmoji: { fontSize: 22, marginBottom: 4 },
-  statNum: { fontSize: 20, fontWeight: '800' },
-  statLabel: { fontSize: 11, marginTop: 2 },
-  quickRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 8 },
-  quick: { width: '47%', flexGrow: 1, borderWidth: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
-  quickEmoji: { fontSize: 24 },
-  quickLabel: { fontSize: 13, fontWeight: '700', marginTop: 4 },
-  section: { fontSize: 17, fontWeight: '700', marginBottom: 8, marginTop: 16 },
-  apptCard: { marginBottom: 8 },
-  apptTop: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 4 },
-  apptTime: { fontSize: 14, fontWeight: '700' },
-  apptPet: { fontSize: 14, fontWeight: '600' },
-  apptDate: { fontSize: 12, marginTop: 2 },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  empty: { textAlign: 'center', fontSize: 14, marginVertical: 12 },
+  flex: { flex: 1 },
+  setupRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  setupIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 4 },
+  statSkeleton: { flex: 1, marginVertical: 6 },
+  listSkeleton: { marginVertical: 6 },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, marginTop: 4 },
+  quickItem: { width: '50%', padding: 5 },
+  apptTop: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  timeBox: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 5, paddingHorizontal: 10 },
+  petRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  ownerRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
+  // Wraps instead of squeezing: three buttons (pending + today) don't fit one
+  // row on narrow phones, so Cancel drops to its own full-width row there.
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  actionBtn: { flexGrow: 1, flexBasis: 104 },
+  viewAll: { marginTop: 8 },
 });

@@ -1,31 +1,168 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, Image, RefreshControl,
-} from 'react-native';
+import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, {
+  Easing, FadeIn, FadeInDown, ZoomIn, cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
+} from 'react-native-reanimated';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
 import { ocrApi } from '../api/index';
-import { Card } from '../components/Card';
-import { Button } from '../components/Button';
-import { Input } from '../components/Input';
-import { Badge } from '../components/Badge';
+import {
+  Screen, ScreenHeader, SegmentedTabs, Button, Card, Input, Badge, Chip, IconButton, EmptyState, ErrorState,
+  PawSpinner, SkeletonList, Skeleton, AnimatedPressable, usePressScale, hexToRgba,
+} from '../ui';
 import { PetPicker } from '../components/PetPicker';
 import {
   RECORD_TYPES, OCR_STATUS, recordEmoji, formatDate, groupByMonth, recordDate, isIsoDate,
 } from '../utils/medicalRecords';
+import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+// Record type → pastel for its icon bubble.
+const TYPE_TONE = {
+  checkup: 'sky',
+  vaccination: 'butter',
+  'lab report': 'lavender',
+  prescription: 'peach',
+  surgery: 'rose',
+  other: 'mint',
+};
+const toneForType = (t) => TYPE_TONE[String(t || '').toLowerCase()] || 'sky';
 
 const guessMime = (name = '', fallback = 'image/jpeg') => {
   const ext = String(name).split('.').pop().toLowerCase();
   return { pdf: 'application/pdf', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg' }[ext] || fallback;
 };
 
+// Card heading with a pastel icon bubble.
+function CardTitle({ icon, tone, title, subtitle }) {
+  const { theme, type, radius } = useTheme();
+  const p = theme.pastel[tone] || theme.pastel.sky;
+  return (
+    <View style={styles.cardTitleRow}>
+      <View style={[styles.cardTitleIcon, { backgroundColor: p.bg, borderRadius: radius.sm }]}>
+        <Ionicons name={icon} size={18} color={p.fg} />
+      </View>
+      <View style={styles.flex}>
+        <Text style={[type.title, { color: theme.text }]} accessibilityRole="header">{title}</Text>
+        {subtitle ? <Text style={[type.caption, { color: theme.textSecondary }]}>{subtitle}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
+// Big pressable tile used for the three file sources.
+function SourceTile({ icon, label, tone, onPress, disabled }) {
+  const { theme, type, radius } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.94, disabled);
+  const p = theme.pastel[tone] || theme.pastel.mint;
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      disabled={disabled}
+      {...handlers}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      style={[
+        styles.sourceTile,
+        { backgroundColor: p.bg, borderColor: p.border, borderRadius: radius.md, opacity: disabled ? 0.5 : 1 },
+        animatedStyle,
+      ]}
+    >
+      <View style={[styles.sourceIcon, { backgroundColor: theme.surface }]}>
+        <Ionicons name={icon} size={20} color={p.fg} />
+      </View>
+      <Text style={[type.smallStrong, { color: p.fg }]} numberOfLines={1}>{label}</Text>
+    </AnimatedPressable>
+  );
+}
+
+// Document preview with a scan beam sweeping over it while the report is
+// being uploaded / read. (Looping is fine here: it is a loader.)
+function ScanningCard({ stage, file }) {
+  const { theme, type, radius, shadow } = useTheme();
+  const sweep = useSharedValue(0);
+  const H = 112;
+
+  useEffect(() => {
+    sweep.value = withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.quad) }), -1, true);
+    return () => cancelAnimation(sweep);
+  }, [sweep]);
+
+  const beam = useAnimatedStyle(() => ({
+    transform: [{ translateY: interpolate(sweep.value, [0, 1], [-18, H - 6]) }],
+  }));
+
+  const reading = stage === 'extracting';
+  const steps = [
+    { key: 'uploading', label: 'Upload', done: reading, active: !reading },
+    { key: 'extracting', label: 'Read & structure', done: false, active: reading },
+  ];
+
+  return (
+    <Animated.View entering={FadeInDown.springify().damping(18)}>
+      <Card style={{ borderColor: theme.primary, borderWidth: 1.5 }}>
+        <View style={styles.scanRow}>
+          <View style={[styles.scanDoc, { height: H, borderRadius: radius.sm, backgroundColor: theme.surface, borderColor: theme.border }]}>
+            {file && !file.isPdf ? (
+              <Image source={{ uri: file.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ) : (
+              <View style={styles.scanLines}>
+                <Ionicons name="document-text" size={22} color={theme.pastel.rose.fg} />
+                <View style={[styles.docLine, { backgroundColor: theme.skeleton, width: '90%' }]} />
+                <View style={[styles.docLine, { backgroundColor: theme.skeleton, width: '70%' }]} />
+                <View style={[styles.docLine, { backgroundColor: theme.skeleton, width: '82%' }]} />
+                <View style={[styles.docLine, { backgroundColor: theme.skeleton, width: '55%' }]} />
+              </View>
+            )}
+            <Animated.View pointerEvents="none" style={[styles.beamWrap, beam]}>
+              <LinearGradient
+                colors={[hexToRgba(theme.primary, 0), hexToRgba(theme.primary, 0.28)]}
+                style={styles.beamTrail}
+              />
+              <View style={[styles.beamLine, { backgroundColor: theme.primary }, shadow.glow(theme.primary)]} />
+            </Animated.View>
+          </View>
+          <View style={styles.flex}>
+            <Text style={[type.title, { color: theme.text }]}>
+              {stage === 'uploading' ? 'Uploading document…' : 'Reading the report…'}
+            </Text>
+            <Text style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}>
+              {stage === 'uploading' ? 'Sending your file securely.' : 'Extracting text and structuring the data. PDFs can take up to a minute.'}
+            </Text>
+            <View style={styles.stageList}>
+              {steps.map((s) => (
+                <View key={s.key} style={styles.stageRow}>
+                  {s.done ? (
+                    <Animated.View entering={ZoomIn.springify().damping(12)} style={[styles.stageDot, { backgroundColor: theme.primary }]}>
+                      <Ionicons name="checkmark" size={11} color={theme.onPrimary} />
+                    </Animated.View>
+                  ) : s.active ? (
+                    <View style={[styles.stageDot, { backgroundColor: theme.primaryLight }]}>
+                      <PawSpinner size={11} color={theme.primary} />
+                    </View>
+                  ) : (
+                    <View style={[styles.stageDot, { borderWidth: 1.5, borderColor: theme.borderStrong }]} />
+                  )}
+                  <Text style={[type.caption, styles.flex, { color: s.active || s.done ? theme.text : theme.textMuted }]}>{s.label}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        </View>
+      </Card>
+    </Animated.View>
+  );
+}
+
 export default function OCRMedicalRecordsScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, radius, space } = useTheme();
   const params = route?.params || {};
   const lockedPetId = params.petId || '';
 
@@ -43,22 +180,39 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   const [loadingList, setLoadingList] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [listError, setListError] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const mounted = useMountedRef();
+  const uploading = useRef(false);
+  const listReq = useRef(0);
 
   useEffect(() => () => clearTimeout(stageTimer.current), []);
 
+  // Entrance once: the keyed tab view remounts on every Upload/History switch,
+  // so only the first visit to each tab plays the card stagger. The flag stays
+  // fixed while a tab is shown, because toggling Card's `animated` on a
+  // mounted Card swaps its wrapper and would remount it (dropping input focus).
+  const visitedTabs = useRef(new Set());
+  const tabAnim = useRef({ tab, animate: true });
+  if (tabAnim.current.tab !== tab) tabAnim.current = { tab, animate: !visitedTabs.current.has(tab) };
+  const animateCards = tabAnim.current.animate;
+  useEffect(() => { visitedTabs.current.add(tab); }, [tab]);
+
   const loadRecords = useCallback(async (isRefresh = false) => {
+    const id = ++listReq.current; // a newer request (e.g. filter changed) wins
     if (isRefresh) setRefreshing(true); else setLoadingList(true);
     setListError(null);
     try {
       const res = await ocrApi.list(filterPet ? { pet_id: filterPet } : undefined);
-      setRecords(res.data.records || []);
+      if (mounted.current && id === listReq.current) setRecords(res.data.records || []);
     } catch (err) {
-      setListError(err.message);
+      if (mounted.current && id === listReq.current) setListError(errorMessage(err, 'Could not load records.'));
     } finally {
-      setLoadingList(false);
-      setRefreshing(false);
+      if (mounted.current && id === listReq.current) {
+        setLoadingList(false);
+        setRefreshing(false);
+      }
     }
-  }, [filterPet]);
+  }, [filterPet, mounted]);
 
   // Reload whenever the history tab is shown (e.g. after editing/deleting in detail).
   useFocusEffect(useCallback(() => {
@@ -90,33 +244,49 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   };
 
   const takePhoto = async () => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) return Alert.alert('Permission needed', 'Camera access is required to photograph a report.');
-    const res = await ImagePicker.launchCameraAsync(imageOptions);
-    if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], 'photo');
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) return Alert.alert('Permission needed', 'Camera access is required to photograph a report.');
+      const res = await ImagePicker.launchCameraAsync(imageOptions);
+      if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], 'photo');
+    } catch (err) {
+      Alert.alert('Camera unavailable', err?.message || 'Could not open the camera.');
+    }
+    return undefined;
   };
 
   const pickImage = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return Alert.alert('Permission needed', 'Photo library access is required to choose a report.');
-    const res = await ImagePicker.launchImageLibraryAsync(imageOptions);
-    if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], 'image');
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) return Alert.alert('Permission needed', 'Photo library access is required to choose a report.');
+      const res = await ImagePicker.launchImageLibraryAsync(imageOptions);
+      if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], 'image');
+    } catch (err) {
+      Alert.alert('Gallery unavailable', err?.message || 'Could not open the photo library.');
+    }
+    return undefined;
   };
 
   const pickDocument = async () => {
-    const res = await DocumentPicker.getDocumentAsync({
-      type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
-      copyToCacheDirectory: true,
-    });
-    if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], res.assets[0].mimeType === 'application/pdf' ? 'pdf' : 'image');
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'],
+        copyToCacheDirectory: true,
+      });
+      if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], res.assets[0].mimeType === 'application/pdf' ? 'pdf' : 'image');
+    } catch (err) {
+      Alert.alert('Could not open files', err?.message || 'Please try again.');
+    }
   };
 
   // ── Upload ──
   const upload = async () => {
+    if (uploading.current) return undefined; // double-tap guard
     if (!file) return Alert.alert('No document', 'Take a photo or choose an image/PDF first.');
     if (meta.visit_date && !isIsoDate(meta.visit_date)) {
       return Alert.alert('Invalid date', 'Visit date must be in YYYY-MM-DD format (or leave it blank to read it from the report).');
     }
+    uploading.current = true;
     setStage('uploading');
     stageTimer.current = setTimeout(() => setStage('extracting'), 2500);
     try {
@@ -125,6 +295,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
       Object.entries(meta).forEach(([k, v]) => { if (v) formData.append(k, v); });
       const res = await ocrApi.upload(formData);
       const { record, ocr } = res.data;
+      // The user left the screen while uploading: the record is saved, don't pull them back.
+      if (!mounted.current) return undefined;
       setFile(null);
       setMeta((m) => ({ ...m, vet_name: '', visit_date: '' }));
       if (ocr?.status === 'failed') {
@@ -132,25 +304,31 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
       }
       navigation.navigate('MedicalRecordDetail', { recordId: record.id, record, justUploaded: true });
     } catch (err) {
-      Alert.alert('Upload failed', err.message || 'Could not upload the document.');
+      Alert.alert('Upload failed', errorMessage(err, 'Could not upload the document.'));
     } finally {
+      uploading.current = false;
       clearTimeout(stageTimer.current);
-      setStage(null);
+      if (mounted.current) setStage(null);
     }
+    return undefined;
   };
 
   const confirmDelete = (record) => {
+    if (deletingId) return;
     Alert.alert('Delete record?', `"${record.record_type || 'Medical record'}" and its document will be permanently deleted.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          setDeletingId(record.id);
           try {
             await ocrApi.deleteRecord(record.id);
-            setRecords((rs) => rs.filter((r) => r.id !== record.id));
+            if (mounted.current) setRecords((rs) => rs.filter((r) => r.id !== record.id));
           } catch (err) {
-            Alert.alert('Error', err.message);
+            Alert.alert('Could not delete', errorMessage(err));
+          } finally {
+            if (mounted.current) setDeletingId(null);
           }
         },
       },
@@ -162,128 +340,159 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   // ── Render helpers ──
   const renderUpload = () => (
     <>
-      <Card>
-        <Text style={[styles.cardTitle, { color: theme.text }]}>📥 Veterinary Report</Text>
+      <Card index={0} animated={animateCards}>
+        <CardTitle icon="document-text-outline" tone="sky" title="Veterinary Report" subtitle="Image or PDF, up to 20 MB" />
         {file ? (
-          <View style={styles.filePreview}>
+          <Animated.View
+            key={file.uri}
+            entering={FadeIn.duration(260)}
+            style={[styles.filePreview, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}
+          >
             {file.isPdf ? (
-              <Text style={styles.fileEmoji}>📕</Text>
+              <View style={[styles.thumb, styles.pdfThumb, { backgroundColor: theme.pastel.rose.bg, borderRadius: radius.sm }]}>
+                <Ionicons name="document" size={28} color={theme.pastel.rose.fg} />
+                <Text style={[type.caption, { color: theme.pastel.rose.fg }]}>PDF</Text>
+              </View>
             ) : (
-              <Image source={{ uri: file.uri }} style={[styles.thumb, { borderColor: theme.border }]} />
+              <Image source={{ uri: file.uri }} style={[styles.thumb, { borderColor: theme.border, borderRadius: radius.sm }]} />
             )}
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.fileName, { color: theme.text }]} numberOfLines={2}>{file.name}</Text>
-              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+            <View style={styles.flex}>
+              <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={2}>{file.name}</Text>
+              <Text style={[type.caption, { color: theme.textSecondary, marginTop: 2 }]}>
                 {file.isPdf ? 'PDF document' : 'Image'}{file.size ? ` · ${(file.size / 1024 / 1024).toFixed(1)} MB` : ''}
               </Text>
+              <View style={styles.readyRow}>
+                <Ionicons name="checkmark-circle" size={14} color={theme.primary} />
+                <Text style={[type.caption, { color: theme.primary }]}>Ready to scan</Text>
+              </View>
             </View>
             {!busy && (
-              <TouchableOpacity onPress={() => setFile(null)}>
-                <Text style={{ color: theme.error, fontWeight: '700' }}>✕</Text>
-              </TouchableOpacity>
+              <IconButton name="close" variant="danger" size="sm" accessibilityLabel="Remove selected file" onPress={() => setFile(null)} />
             )}
-          </View>
+          </Animated.View>
         ) : (
-          <View style={styles.uploadPlaceholder}>
-            <Text style={styles.uploadEmoji}>🧾</Text>
-            <Text style={[styles.uploadText, { color: theme.textSecondary }]}>
+          <View style={[styles.dropZone, { borderColor: theme.borderStrong, borderRadius: radius.md, backgroundColor: theme.surfaceAlt }]}>
+            <View style={[styles.dropIcon, { backgroundColor: theme.pastel.sky.bg }]}>
+              <Ionicons name="scan-outline" size={30} color={theme.pastel.sky.fg} />
+            </View>
+            <Text style={[type.body, styles.center, { color: theme.textSecondary }]}>
               Photograph a printed report or pick an image / PDF
             </Text>
           </View>
         )}
         <View style={styles.sourceRow}>
-          <Button title="📷 Camera" onPress={takePhoto} variant="secondary" size="sm" disabled={busy} style={styles.sourceBtn} />
-          <Button title="🖼️ Gallery" onPress={pickImage} variant="secondary" size="sm" disabled={busy} style={styles.sourceBtn} />
-          <Button title="📁 PDF/File" onPress={pickDocument} variant="secondary" size="sm" disabled={busy} style={styles.sourceBtn} />
+          <SourceTile icon="camera-outline" label="Camera" tone="mint" onPress={takePhoto} disabled={busy} />
+          <SourceTile icon="images-outline" label="Gallery" tone="sky" onPress={pickImage} disabled={busy} />
+          <SourceTile icon="document-attach-outline" label="PDF/File" tone="lavender" onPress={pickDocument} disabled={busy} />
         </View>
-        <Text style={[styles.tip, { color: theme.textSecondary }]}>
-          Tip: lay the page flat, fill the frame and avoid shadows for the best text extraction.
-        </Text>
+        <View style={[styles.tip, { backgroundColor: theme.pastel.butter.bg, borderRadius: radius.sm }]}>
+          <Ionicons name="bulb-outline" size={16} color={theme.pastel.butter.fg} />
+          <Text style={[type.caption, styles.flex, { color: theme.pastel.butter.fg }]}>
+            Tip: lay the page flat, fill the frame and avoid shadows for the best text extraction.
+          </Text>
+        </View>
       </Card>
 
-      <Card>
-        <Text style={[styles.cardTitle, { color: theme.text }]}>📝 Record Details</Text>
+      <Card index={1} animated={animateCards}>
+        <CardTitle icon="create-outline" tone="mint" title="Record Details" subtitle="Leave blank and we'll read it from the report" />
         {lockedPetId ? (
-          <Text style={[styles.lockedPet, { color: theme.text }]}>🐾 Pet: <Text style={{ fontWeight: '700' }}>{params.petName || 'Selected pet'}</Text></Text>
+          <View style={[styles.lockedPet, { backgroundColor: theme.pastel.mint.bg, borderRadius: radius.pill }]}>
+            <Ionicons name="paw" size={14} color={theme.pastel.mint.fg} />
+            <Text style={[type.smallStrong, { color: theme.pastel.mint.fg }]} numberOfLines={1}>
+              Pet: {params.petName || 'Selected pet'}
+            </Text>
+          </View>
         ) : (
           <PetPicker label="Pet (optional)" optional noneLabel="General record" value={meta.pet_id} onChange={(id) => setMeta((m) => ({ ...m, pet_id: id }))} />
         )}
-        <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Record Type</Text>
+        <Text style={[type.smallStrong, styles.fieldLabel, { color: theme.textSecondary }]}>Record Type</Text>
         <View style={styles.chips}>
-          {RECORD_TYPES.map((t) => {
-            const active = meta.record_type === t.key;
-            return (
-              <TouchableOpacity
-                key={t.key}
-                onPress={() => setMeta((m) => ({ ...m, record_type: t.key }))}
-                style={[styles.chip, { borderColor: active ? theme.primary : theme.border, backgroundColor: active ? theme.primaryLight : theme.surface }]}
-              >
-                <Text style={{ color: active ? theme.primary : theme.text, fontWeight: active ? '700' : '500', fontSize: 13 }}>
-                  {t.emoji} {t.key}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+          {RECORD_TYPES.map((t) => (
+            <Chip
+              key={t.key}
+              label={`${t.emoji} ${t.key}`}
+              size="sm"
+              selected={meta.record_type === t.key}
+              onPress={() => setMeta((m) => ({ ...m, record_type: t.key }))}
+              accessibilityLabel={t.key}
+            />
+          ))}
         </View>
-        <Input label="Vet Name (optional)" placeholder="Read from the report if blank" value={meta.vet_name} onChangeText={(v) => setMeta((m) => ({ ...m, vet_name: v }))} autoCapitalize="words" />
-        <Input label="Visit Date (optional)" placeholder="YYYY-MM-DD — read from the report if blank" value={meta.visit_date} onChangeText={(v) => setMeta((m) => ({ ...m, visit_date: v.trim() }))} />
+        <Input label="Vet Name (optional)" placeholder="Read from the report if blank" leftIcon="person-outline" value={meta.vet_name} onChangeText={(v) => setMeta((m) => ({ ...m, vet_name: v }))} autoCapitalize="words" />
+        <Input label="Visit Date (optional)" placeholder="YYYY-MM-DD — read from the report if blank" leftIcon="calendar-outline" value={meta.visit_date} onChangeText={(v) => setMeta((m) => ({ ...m, visit_date: v.trim() }))} style={styles.lastInput} />
       </Card>
 
-      {busy && (
-        <Card style={[styles.progressCard, { borderColor: theme.primary }]}>
-          <ActivityIndicator color={theme.primary} />
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.progressTitle, { color: theme.text }]}>
-              {stage === 'uploading' ? 'Uploading document…' : 'Reading the report…'}
-            </Text>
-            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
-              {stage === 'uploading' ? 'Sending your file securely.' : 'Extracting text and structuring the data. PDFs can take up to a minute.'}
-            </Text>
-          </View>
-        </Card>
-      )}
+      {busy && <ScanningCard stage={stage} file={file} />}
 
-      <Button title="🔍 Upload & Extract" onPress={upload} loading={busy} disabled={!file} size="lg" style={{ marginTop: 8, marginBottom: 16 }} />
+      <Button
+        title="Upload & Extract"
+        icon="scan"
+        onPress={upload}
+        loading={busy}
+        disabled={!file}
+        size="lg"
+        fullWidth
+        style={{ marginTop: space.sm, marginBottom: space.lg }}
+      />
     </>
   );
 
-  const renderRecord = (record) => {
+  const renderRecord = (record, index) => {
     const status = OCR_STATUS[record.ocr_status] || OCR_STATUS.completed;
+    const p = theme.pastel[toneForType(record.record_type)];
     return (
-      <TouchableOpacity
+      <Card
         key={record.id}
-        activeOpacity={0.85}
+        index={index}
+        animated={animateCards}
         onPress={() => navigation.navigate('MedicalRecordDetail', { recordId: record.id, record })}
         onLongPress={() => confirmDelete(record)}
+        accessibilityLabel={`Open ${record.record_type || 'medical record'} from ${formatDate(recordDate(record))}`}
+        accessibilityHint="Long-press to delete"
       >
-        <Card style={styles.recordCard}>
-          <View style={styles.recordHeader}>
+        <View style={styles.recordHeader}>
+          <View style={[styles.recordIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
             <Text style={styles.recordEmoji}>{recordEmoji(record.record_type)}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.recordTitle, { color: theme.text }]} numberOfLines={1}>{record.record_type || 'Medical record'}</Text>
-              <Text style={{ color: theme.textSecondary, fontSize: 12 }} numberOfLines={1}>
-                📅 {formatDate(recordDate(record))}{!record.visit_date ? ' (uploaded)' : ''}
+          </View>
+          <View style={styles.flex}>
+            <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{record.record_type || 'Medical record'}</Text>
+            <View style={styles.recordMeta}>
+              <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
+              <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+                {formatDate(recordDate(record))}{!record.visit_date ? ' (uploaded)' : ''}
                 {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : '  ·  General'}
               </Text>
-              {record.vet_name ? (
-                <Text style={{ color: theme.textSecondary, fontSize: 12 }} numberOfLines={1}>👨‍⚕️ {record.vet_name}</Text>
-              ) : null}
             </View>
-            <TouchableOpacity onPress={() => confirmDelete(record)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Text style={styles.trash}>🗑️</Text>
-            </TouchableOpacity>
+            {record.vet_name ? (
+              <View style={styles.recordMeta}>
+                <Ionicons name="medkit-outline" size={12} color={theme.textMuted} />
+                <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{record.vet_name}</Text>
+              </View>
+            ) : null}
           </View>
-          {record.summary ? (
-            <Text style={[styles.recordSummary, { color: theme.text }]} numberOfLines={3}>{record.summary}</Text>
-          ) : null}
-          {record.ocr_status !== 'completed' && <Badge label={status.label} status={status.status} style={{ marginTop: 8 }} />}
-        </Card>
-      </TouchableOpacity>
+          {deletingId === record.id ? (
+            <View style={styles.deleting}><PawSpinner size={18} color={theme.error} /></View>
+          ) : (
+            <IconButton
+              name="trash-outline"
+              variant="danger"
+              size="sm"
+              accessibilityLabel={`Delete ${record.record_type || 'medical record'}`}
+              onPress={() => confirmDelete(record)}
+            />
+          )}
+        </View>
+        {record.summary ? (
+          <Text style={[type.small, styles.recordSummary, { color: theme.text }]} numberOfLines={3}>{record.summary}</Text>
+        ) : null}
+        {record.ocr_status !== 'completed' && <Badge label={status.label} status={status.status} size="sm" style={{ marginTop: space.sm }} />}
+      </Card>
     );
   };
 
   const renderHistory = () => {
     const groups = groupByMonth(records);
+    let n = 0; // running index across groups, for the entrance stagger
     return (
       <>
         {!lockedPetId && (
@@ -292,31 +501,34 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
           </Card>
         )}
         {loadingList && !refreshing ? (
-          <ActivityIndicator color={theme.primary} style={{ marginTop: 24 }} />
+          <View>
+            <Skeleton width={160} height={12} style={{ marginVertical: space.sm }} />
+            <SkeletonList count={3} />
+          </View>
         ) : listError ? (
-          <Card>
-            <Text style={{ color: theme.error, marginBottom: 10 }}>⚠️ {listError}</Text>
-            <Button title="Retry" variant="secondary" size="sm" onPress={() => loadRecords()} />
-          </Card>
+          <ErrorState message={listError} onRetry={() => loadRecords()} />
         ) : records.length === 0 ? (
-          <Card style={styles.emptyCard}>
-            <Text style={styles.uploadEmoji}>🗂️</Text>
-            <Text style={[styles.uploadText, { color: theme.textSecondary }]}>No medical records yet.</Text>
-            <Button title="➕ Upload a report" size="sm" onPress={() => setTab('upload')} style={{ marginTop: 12 }} />
-          </Card>
+          <EmptyState
+            mascot="paw"
+            tone="sky"
+            title="No medical records yet."
+            message="Upload a vet report and we'll turn it into a tidy digital record."
+            action={{ label: 'Upload a report', icon: 'add', onPress: () => setTab('upload') }}
+          />
         ) : (
           <>
-            <Text style={[styles.countText, { color: theme.textSecondary }]}>
+            <Text style={[type.caption, styles.countText, { color: theme.textSecondary }]}>
               {records.length} record{records.length === 1 ? '' : 's'} · tap to view, long-press to delete
             </Text>
             {groups.map((g) => (
               <View key={g.title}>
                 <View style={styles.groupHeader}>
-                  <View style={[styles.timelineDot, { backgroundColor: theme.primary }]} />
-                  <Text style={[styles.groupTitle, { color: theme.text }]}>{g.title}</Text>
+                  <View style={[styles.timelineDot, { backgroundColor: theme.primary, borderColor: theme.primaryLight }]} />
+                  <Text style={[type.title, { color: theme.text }]}>{g.title}</Text>
+                  <Badge label={String(g.data.length)} size="sm" />
                 </View>
                 <View style={[styles.timeline, { borderLeftColor: theme.border }]}>
-                  {g.data.map(renderRecord)}
+                  {g.data.map((r) => renderRecord(r, n++))}
                 </View>
               </View>
             ))}
@@ -327,71 +539,71 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={tab === 'history' ? (
-        <RefreshControl refreshing={refreshing} onRefresh={() => loadRecords(true)} tintColor={theme.primary} />
-      ) : undefined}
-    >
-      <TouchableOpacity onPress={() => navigation.goBack()}><Text style={[styles.back, { color: theme.primary }]}>← Back</Text></TouchableOpacity>
-      <Text style={[styles.title, { color: theme.text }]}>📄 Medical Records</Text>
-      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-        {lockedPetId ? `Medical history for ${params.petName || 'this pet'}` : 'Upload vet reports — text is extracted automatically and stored as a digital record'}
-      </Text>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen
+        keyboard={false}
+        refreshing={refreshing}
+        onRefresh={tab === 'history' ? () => loadRecords(true) : undefined}
+      >
+        <ScreenHeader
+          title="Medical Records"
+          emoji="📄"
+          tone="sky"
+          subtitle={lockedPetId ? `Medical history for ${params.petName || 'this pet'}` : 'Upload vet reports — text is extracted automatically and stored as a digital record'}
+        />
 
-      <View style={[styles.tabs, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        {[{ key: 'upload', label: '📤 Upload' }, { key: 'history', label: '🗂️ History' }].map((t) => (
-          <TouchableOpacity
-            key={t.key}
-            onPress={() => setTab(t.key)}
-            style={[styles.tab, tab === t.key && { backgroundColor: theme.primary }]}
-          >
-            <Text style={{ color: tab === t.key ? '#fff' : theme.text, fontWeight: '700' }}>{t.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+        <SegmentedTabs
+          options={[{ key: 'upload', label: 'Upload' }, { key: 'history', label: 'History' }]}
+          value={tab}
+          onChange={setTab}
+          style={{ marginBottom: space.sm }}
+        />
 
-      {tab === 'upload' ? renderUpload() : renderHistory()}
-    </ScrollView>
+        <Animated.View key={tab} entering={FadeIn.duration(220)}>
+          {tab === 'upload' ? renderUpload() : renderHistory()}
+        </Animated.View>
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: '600', marginBottom: 12 },
-  title: { fontSize: 24, fontWeight: '800', marginBottom: 6 },
-  subtitle: { fontSize: 13, lineHeight: 20, marginBottom: 16 },
-  tabs: { flexDirection: 'row', borderRadius: 12, borderWidth: 1, padding: 4, marginBottom: 12 },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center' },
-  cardTitle: { fontSize: 16, fontWeight: '700', marginBottom: 12 },
-  uploadPlaceholder: { alignItems: 'center', paddingVertical: 18 },
-  uploadEmoji: { fontSize: 40, marginBottom: 8, textAlign: 'center' },
-  uploadText: { fontSize: 14, textAlign: 'center' },
-  filePreview: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
-  thumb: { width: 64, height: 84, borderRadius: 8, borderWidth: 1 },
-  fileEmoji: { fontSize: 40 },
-  fileName: { fontSize: 14, fontWeight: '600' },
+  flex: { flex: 1 },
+  center: { textAlign: 'center' },
+  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  cardTitleIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  dropZone: { alignItems: 'center', gap: 10, paddingVertical: 22, paddingHorizontal: 16, borderWidth: 1.5, borderStyle: 'dashed' },
+  dropIcon: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  filePreview: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10 },
+  thumb: { width: 60, height: 78, borderWidth: 1 },
+  pdfThumb: { alignItems: 'center', justifyContent: 'center', borderWidth: 0, gap: 2 },
+  readyRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
   sourceRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  sourceBtn: { flex: 1, paddingHorizontal: 6 },
-  tip: { fontSize: 11, marginTop: 10, lineHeight: 16 },
-  lockedPet: { fontSize: 14, marginBottom: 12 },
-  fieldLabel: { fontSize: 12, fontWeight: '600', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
+  sourceTile: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, paddingHorizontal: 4, borderWidth: 1 },
+  sourceIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  tip: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, marginTop: 12 },
+  lockedPet: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 12, marginBottom: 12 },
+  fieldLabel: { marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, borderWidth: 1.5 },
-  progressCard: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1.5 },
-  progressTitle: { fontSize: 14, fontWeight: '700', marginBottom: 2 },
-  emptyCard: { alignItems: 'center', paddingVertical: 28 },
-  countText: { fontSize: 12, marginVertical: 8 },
-  groupHeader: { flexDirection: 'row', alignItems: 'center', marginTop: 12, marginBottom: 4 },
-  timelineDot: { width: 12, height: 12, borderRadius: 6, marginRight: 10 },
-  groupTitle: { fontSize: 15, fontWeight: '800' },
-  timeline: { borderLeftWidth: 2, marginLeft: 5, paddingLeft: 12 },
-  recordCard: { paddingVertical: 12 },
-  recordHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  recordEmoji: { fontSize: 26 },
-  recordTitle: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
-  recordSummary: { fontSize: 13, lineHeight: 19, marginTop: 8 },
-  trash: { fontSize: 18 },
+  lastInput: { marginBottom: 0 },
+  scanRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  scanDoc: { width: 84, borderWidth: 1, overflow: 'hidden' },
+  scanLines: { flex: 1, padding: 10, gap: 7 },
+  docLine: { height: 6, borderRadius: 3 },
+  beamWrap: { position: 'absolute', left: 0, right: 0, top: 0, height: 24 },
+  beamTrail: { flex: 1 },
+  beamLine: { height: 3, borderRadius: 2 },
+  stageList: { gap: 6, marginTop: 10 },
+  stageRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stageDot: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  countText: { marginVertical: 8 },
+  groupHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, marginBottom: 4 },
+  timelineDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 3 },
+  timeline: { borderLeftWidth: 2, marginLeft: 6, paddingLeft: 12 },
+  recordHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  recordIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  recordEmoji: { fontSize: 22 },
+  recordMeta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  deleting: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  recordSummary: { marginTop: 10 },
 });

@@ -55,8 +55,16 @@ export const isIsoDate = (value) => {
   return d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
 };
 
-/** Date used to place a record in the timeline: visit date, else upload date. */
-export const recordDate = (record) => record.visit_date || String(record.created_at || "").slice(0, 10);
+/** Local calendar date (YYYY-MM-DD) of a UTC timestamp — slicing the ISO string would give the UTC day. */
+const localDay = (ts) => {
+  const d = new Date(ts);
+  if (!ts || Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/** Date used to place a record in the timeline: visit date (calendar date), else local upload date. */
+export const recordDate = (record) => record.visit_date || localDay(record.created_at);
 
 /** Group records (already sorted newest first) into [{ title: 'March 2026', data: [...] }]. */
 export const groupByMonth = (records) => {

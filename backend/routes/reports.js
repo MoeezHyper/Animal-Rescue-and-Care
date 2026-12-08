@@ -13,8 +13,10 @@ const {
 } = require('../controllers/reportController');
 const { verifyToken, authorizeRoles } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const { uuidParam } = require('../utils/validation');
 
 router.use(verifyToken);
+router.param('id', uuidParam('Report not found'));
 router.get('/', getReports);
 // Static paths must come before /:id
 router.get('/stats', getReportStats);

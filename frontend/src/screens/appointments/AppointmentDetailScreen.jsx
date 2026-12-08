@@ -1,22 +1,104 @@
-import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, RefreshControl } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Alert, KeyboardAvoidingView } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
+import Animated, { FadeInDown, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { appointmentApi } from "../../api/index";
-import { Card } from "../../components/Card";
-import { Button } from "../../components/Button";
-import { Input } from "../../components/Input";
-import { Badge } from "../../components/Badge";
-import { formatDateTime, formatDate, isActive, hasStarted, statusFor, toDateString, isSameLocalDay } from "../../utils/appointmentFormat";
+import { Screen, ScreenHeader, Card, Button, Input, Badge, Chip, EmptyState, FullScreenLoader, FadeInView, useToast } from "../../ui";
+import { formatDate, formatTime, relativeLabel, describeDate, isActive, hasStarted, statusFor, toDateString, isSameLocalDay } from "../../utils/appointmentFormat";
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
+import { isIsoDate } from "../../utils/vaccineFormat";
+import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from "../../utils/screenHelpers";
 
 const addDaysLocal = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return toDateString(d); };
+const toForm = (a) => ({
+  diagnosis: a?.diagnosis || "",
+  prescription: a?.prescription || "",
+  notes: a?.notes || "",
+  follow_up_date: a?.follow_up_date || "",
+});
 const FOLLOW_UPS = [{ label: "1 week", days: 7 }, { label: "2 weeks", days: 14 }, { label: "1 month", days: 30 }, { label: "3 months", days: 90 }];
+
+const STEPS = [
+  { key: "pending", label: "Requested", icon: "paper-plane" },
+  { key: "confirmed", label: "Confirmed", icon: "checkmark" },
+  { key: "completed", label: "Completed", icon: "medkit" },
+];
+
+// Requested → Confirmed → Completed, with an animated progress line.
+function StatusTracker({ status }) {
+  const { theme, type, motion } = useTheme();
+  const idx = Math.max(0, STEPS.findIndex((s) => s.key === status));
+  const [lineW, setLineW] = useState(0);
+  const fill = useSharedValue(0);
+
+  useEffect(() => {
+    if (lineW > 0) fill.value = withTiming((lineW * idx) / (STEPS.length - 1), { duration: motion.duration.slow + 240 });
+  }, [lineW, idx, fill, motion.duration.slow]);
+
+  const fillStyle = useAnimatedStyle(() => ({ width: fill.value }));
+
+  return (
+    <View style={styles.tracker} accessibilityLabel={`Status: ${STEPS[idx].label}`}>
+      <View style={styles.trackLine} onLayout={(e) => setLineW(e.nativeEvent.layout.width)}>
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.surface, borderRadius: 2 }]} />
+        <Animated.View style={[styles.trackFill, { backgroundColor: theme.primary }, fillStyle]} />
+      </View>
+      {STEPS.map((s, i) => {
+        const reached = i <= idx;
+        return (
+          <View key={s.key} style={styles.stepCol}>
+            <Animated.View
+              entering={ZoomIn.delay(120 + i * 140).springify().damping(13)}
+              style={[
+                styles.stepDot,
+                reached
+                  ? { backgroundColor: theme.primary, borderColor: theme.primary }
+                  : { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name={s.icon} size={15} color={reached ? theme.onPrimary : theme.textMuted} />
+            </Animated.View>
+            <Text style={[type.caption, { color: reached ? theme.text : theme.textMuted, marginTop: 6 }]}>{s.label}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function InfoRow({ icon, label, value }) {
+  const { theme, type, radius } = useTheme();
+  if (!value) return null;
+  return (
+    <View style={styles.infoRow}>
+      <View style={[styles.infoIcon, { backgroundColor: theme.primaryLight, borderRadius: radius.sm }]}>
+        <Ionicons name={icon} size={16} color={theme.primary} />
+      </View>
+      <View style={styles.flex}>
+        <Text style={[type.caption, { color: theme.textSecondary }]}>{label}</Text>
+        <Text style={[type.body, { color: theme.text }]}>{value}</Text>
+      </View>
+    </View>
+  );
+}
+
+function CardHeading({ icon, title }) {
+  const { theme, type } = useTheme();
+  return (
+    <View style={styles.heading}>
+      <Ionicons name={icon} size={18} color={theme.primary} />
+      <Text style={[type.title, styles.flex, { color: theme.text }]}>{title}</Text>
+    </View>
+  );
+}
 
 // Params: { appointmentId, appointment? (for instant render), openConsultation? }
 export default function AppointmentDetailScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, space, radius } = useTheme();
+  const toast = useToast();
   const { user, role } = useAuth();
   const { appointmentId, openConsultation } = route.params || {};
   const [appt, setAppt] = useState(route.params?.appointment || null);
@@ -24,64 +106,82 @@ export default function AppointmentDetailScreen({ navigation, route }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [showForm, setShowForm] = useState(Boolean(openConsultation));
-  const [form, setForm] = useState({ diagnosis: "", prescription: "", notes: "", follow_up_date: "" });
+  const [form, setForm] = useState(() => toForm(route.params?.appointment));
+  const [refreshing, setRefreshing] = useState(false);
+  const mounted = useMountedRef();
+  const guard = useSingleFlight();
+  // Reloading on focus must not wipe a consultation the vet is typing.
+  const showFormRef = useRef(showForm);
+  showFormRef.current = showForm;
 
-  const fillForm = (a) => setForm({
-    diagnosis: a.diagnosis || "",
-    prescription: a.prescription || "",
-    notes: a.notes || "",
-    follow_up_date: a.follow_up_date || "",
-  });
+  const fillForm = (a) => setForm(toForm(a));
 
   const load = useCallback(async () => {
     setError(null);
     try {
       const res = await appointmentApi.getOne(appointmentId);
+      if (!mounted.current) return;
       setAppt(res.data.appointment);
-      fillForm(res.data.appointment);
+      if (!showFormRef.current) setForm(toForm(res.data.appointment));
     } catch (e) {
-      setError(e.message);
+      if (mounted.current) setError(errorMessage(e, "Could not load this appointment."));
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
-  }, [appointmentId]);
+  }, [appointmentId, mounted]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  if (loading && !appt) {
-    return <View style={[styles.center, { backgroundColor: theme.background }]}><ActivityIndicator color={theme.primary} /></View>;
+  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
+  const retry = () => { setLoading(true); load(); };
+
+  if (loading && !appt) return <FullScreenLoader message="Fetching the appointment…" />;
+
+  if (!appt) {
+    return (
+      <Screen pattern>
+        <ScreenHeader title="Appointment" compact />
+        <EmptyState
+          mascot="oops"
+          title="Oops! Ruff moment."
+          message={error || "Appointment not found"}
+          action={appointmentId ? { label: "Try again", icon: "refresh", variant: "secondary", onPress: retry } : undefined}
+        />
+      </Screen>
+    );
   }
 
-  const isAssignedVet = appt && appt.vet_id === user?.id;
-  const isOwner = appt && appt.owner_id === user?.id && !isAssignedVet;
+  const isAssignedVet = appt.vet_id === user?.id;
+  const isOwner = appt.owner_id === user?.id && !isAssignedVet;
   const isAdmin = role === "admin";
-  const status = appt ? statusFor(appt) : null;
+  const status = statusFor(appt);
   // Server allows completion from the appointment's (clinic) date onwards.
-  const canComplete = appt && isActive(appt) && (hasStarted(appt) || isSameLocalDay(appt.appointment_date));
+  const canComplete = isActive(appt) && (hasStarted(appt) || isSameLocalDay(appt.appointment_date));
 
-  const patch = async (body, successMsg) => {
+  const patch = (body, successMsg) => guard(async () => {
     setBusy(true);
     try {
       const res = await appointmentApi.update(appt.id, body);
+      if (isOwner) refreshAppointmentReminders(user?.id);
+      if (!mounted.current) return true;
       setAppt(res.data.appointment);
       fillForm(res.data.appointment);
-      if (isOwner) refreshAppointmentReminders(user?.id);
-      if (successMsg) Alert.alert("✅ Saved", successMsg);
+      if (successMsg) toast.success(successMsg);
       return true;
     } catch (e) {
-      Alert.alert("Error", e.message);
+      Alert.alert("Could not update appointment", errorMessage(e));
       return false;
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
-  };
+  });
 
   const confirmAction = (title, message, onYes, destructive) =>
     Alert.alert(title, message, [{ text: "No", style: "cancel" }, { text: "Yes", style: destructive ? "destructive" : "default", onPress: onYes }]);
 
   const saveConsultation = async () => {
     const fu = form.follow_up_date.trim();
-    if (fu && !/^\d{4}-\d{2}-\d{2}$/.test(fu)) return Alert.alert("Invalid date", "Follow-up date must be YYYY-MM-DD.");
+    if (fu && !isIsoDate(fu)) return Alert.alert("Invalid date", "Follow-up date must be a real date in YYYY-MM-DD format.");
     if (appt.status !== "completed" && !form.diagnosis.trim()) return Alert.alert("Missing info", "Please enter a diagnosis.");
     const body = {
       diagnosis: form.diagnosis,
@@ -92,143 +192,174 @@ export default function AppointmentDetailScreen({ navigation, route }) {
     if (appt.status !== "completed") body.status = "completed";
     const ok = await patch(body, appt.status === "completed" ? "Consultation updated." : "Appointment completed and consultation recorded.");
     if (ok) setShowForm(false);
+    return undefined;
   };
 
-  const Row = ({ icon, label, value }) => (value ? (
-    <View style={styles.infoRow}>
-      <Text style={[styles.infoLabel, { color: theme.textSecondary }]}>{icon} {label}</Text>
-      <Text style={[styles.infoValue, { color: theme.text }]}>{value}</Text>
-    </View>
-  ) : null);
+  const openHistory = () => navigation.navigate("ConsultationHistory", { petId: appt.pet_id, petName: appt.pets?.name });
+  const upcoming = isActive(appt) && !hasStarted(appt);
+  const tracked = ["pending", "confirmed", "completed"].includes(status);
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={theme.primary} />}
-    >
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen keyboard={false} refreshing={refreshing} onRefresh={onRefresh}>
+        <ScreenHeader
+          title="Appointment"
+          emoji="🩺"
+          tone="sky"
+          right={<Badge dot status={status === "missed" ? "closed" : status} label={status === "missed" ? "NOT ATTENDED" : undefined} />}
+        />
 
-      {!appt ? (
-        <Text style={[styles.empty, { color: theme.error }]}>{error || "Appointment not found"}</Text>
-      ) : (
-        <>
-          <View style={styles.headerRow}>
-            <Text style={[styles.title, { color: theme.text }]}>🩺 Appointment</Text>
-            <Badge status={status} label={status === "missed" ? "NOT ATTENDED" : undefined} />
-          </View>
-
-          <Card>
-            <Text style={[styles.when, { color: theme.accent }]}>{formatDateTime(appt.appointment_date)}</Text>
-            <Text style={[styles.duration, { color: theme.textSecondary }]}>{appt.duration_minutes || 30} minutes</Text>
-            <Row icon="🐾" label="Pet" value={`${appt.pets?.name || "—"}${appt.pets?.species ? ` (${appt.pets.species})` : ""}`} />
-            <Row icon="🩺" label="Vet" value={appt.vet?.name ? `Dr. ${appt.vet.name}` : null} />
-            {!isOwner && <Row icon="👤" label="Owner" value={appt.owner ? `${appt.owner.name}${appt.owner.email ? `\n${appt.owner.email}` : ""}` : null} />}
-            <Row icon="📝" label="Reason" value={appt.reason} />
-            {appt.status !== "completed" && <Row icon="🗒️" label="Notes" value={appt.notes} />}
+        {/* When + status */}
+        <FadeInView>
+          <Card tint="sky" elevated={false}>
+            <View style={styles.whenRow}>
+              <View style={styles.flex}>
+                <Text style={[type.overline, { color: theme.pastel.sky.fg }]}>{upcoming ? relativeLabel(appt.appointment_date) : "Scheduled for"}</Text>
+                <Text style={[type.h2, { color: theme.text, marginTop: 2 }]}>{formatTime(appt.appointment_date)}</Text>
+                <Text style={[type.bodyStrong, { color: theme.textSecondary }]}>{formatDate(appt.appointment_date)}</Text>
+              </View>
+              <View style={[styles.durationPill, { backgroundColor: theme.surface }]}>
+                <Ionicons name="hourglass-outline" size={13} color={theme.pastel.sky.fg} />
+                <Text style={[type.caption, { color: theme.pastel.sky.fg }]}>{appt.duration_minutes || 30} minutes</Text>
+              </View>
+            </View>
+            {tracked ? (
+              <StatusTracker status={status} />
+            ) : (
+              <View style={[styles.statusNote, { backgroundColor: status === "cancelled" ? theme.errorSoft : theme.surface, borderRadius: radius.md }]}>
+                <Ionicons
+                  name={status === "cancelled" ? "close-circle" : "alert-circle-outline"}
+                  size={18}
+                  color={status === "cancelled" ? theme.error : theme.textSecondary}
+                />
+                <Text style={[type.small, styles.flex, { color: theme.text }]}>
+                  {status === "cancelled" ? "This appointment was cancelled." : "This visit was never marked as completed."}
+                </Text>
+              </View>
+            )}
           </Card>
+        </FadeInView>
 
-          {appt.status === "completed" && (
-            <Card style={{ borderLeftWidth: 4, borderLeftColor: theme.primary }}>
-              <Text style={[styles.section, { color: theme.text }]}>📋 Consultation Results</Text>
-              <Row icon="🩻" label="Diagnosis" value={appt.diagnosis || "Not recorded"} />
-              <Row icon="💊" label="Prescription" value={appt.prescription} />
-              <Row icon="🗒️" label="Vet notes" value={appt.notes} />
-              <Row icon="📅" label="Follow-up" value={appt.follow_up_date ? formatDate(`${appt.follow_up_date}T12:00:00`) : null} />
-            </Card>
+        {/* Who / why */}
+        <Card index={1}>
+          <InfoRow icon="paw" label="Pet" value={`${appt.pets?.name || "—"}${appt.pets?.species ? ` (${appt.pets.species})` : ""}`} />
+          <InfoRow icon="medkit-outline" label="Vet" value={appt.vet?.name ? `Dr. ${appt.vet.name}` : "Former vet (account removed)"} />
+          {!isOwner && (
+            <InfoRow
+              icon="person-outline"
+              label="Owner"
+              value={appt.owner ? `${appt.owner.name || "Unknown"}${appt.owner.email ? `\n${appt.owner.email}` : ""}` : "Former user (account removed)"}
+            />
           )}
+          <InfoRow icon="document-text-outline" label="Reason" value={appt.reason} />
+          {appt.status !== "completed" && <InfoRow icon="reader-outline" label="Notes" value={appt.notes} />}
+        </Card>
 
-          {/* Owner actions */}
-          {isOwner && isActive(appt) && !hasStarted(appt) && (
-            <View style={styles.actions}>
-              <Button title="🔁 Reschedule" variant="secondary" onPress={() => navigation.navigate("BookAppointment", { vetId: appt.vet_id, vetName: appt.vet?.name, rescheduleId: appt.id, petName: appt.pets?.name })} />
-              <Button title="Cancel Appointment" variant="danger" loading={busy}
-                onPress={() => confirmAction("Cancel appointment?", "The vet will be notified that you cancelled.", () => patch({ status: "cancelled" }), true)} />
-            </View>
-          )}
-          {isOwner && (
-            <Button title="📚 Consultation history" variant="ghost" style={{ marginTop: 10 }}
-              onPress={() => navigation.navigate("ConsultationHistory", { petId: appt.pet_id, petName: appt.pets?.name })} />
-          )}
+        {appt.status === "completed" && (
+          <Card index={2} style={{ borderLeftWidth: 4, borderLeftColor: theme.primary }}>
+            <CardHeading icon="clipboard-outline" title="Consultation Results" />
+            <InfoRow icon="pulse-outline" label="Diagnosis" value={appt.diagnosis || "Not recorded"} />
+            <InfoRow icon="medical-outline" label="Prescription" value={appt.prescription} />
+            <InfoRow icon="create-outline" label="Vet notes" value={appt.notes} />
+            <InfoRow icon="calendar-outline" label="Follow-up" value={appt.follow_up_date ? describeDate(appt.follow_up_date).label : null} />
+          </Card>
+        )}
 
-          {/* Vet / admin actions */}
-          {(isAssignedVet || isAdmin) && isActive(appt) && (
-            <View style={styles.actions}>
-              {appt.status === "pending" && (
-                <Button title="✓ Confirm Appointment" loading={busy} onPress={() => patch({ status: "confirmed" })} />
-              )}
-              {isAssignedVet && canComplete && !showForm && (
-                <Button title="🩺 Complete & Record Consultation" variant="accent" onPress={() => setShowForm(true)} />
-              )}
-              {isAdmin && !isAssignedVet && canComplete && (
-                <Button title="Mark Completed" variant="accent" loading={busy} onPress={() => patch({ status: "completed" })} />
-              )}
-              <Button title="Cancel Appointment" variant="danger" disabled={busy}
-                onPress={() => confirmAction("Cancel appointment?", "The owner will see it as cancelled.", () => patch({ status: "cancelled" }), true)} />
-              {!canComplete && isAssignedVet && (
-                <Text style={[styles.hint, { color: theme.textSecondary }]}>You can record the consultation on the day of the appointment.</Text>
-              )}
-            </View>
-          )}
-          {isAssignedVet && appt.status === "completed" && !showForm && (
-            <Button title="✏️ Edit Consultation" variant="secondary" style={{ marginTop: 12 }} onPress={() => setShowForm(true)} />
-          )}
-          {isAssignedVet && (
-            <Button title="📚 Pet's consultation history" variant="ghost" style={{ marginTop: 10 }}
-              onPress={() => navigation.navigate("ConsultationHistory", { petId: appt.pet_id, petName: appt.pets?.name })} />
-          )}
+        {/* Owner actions */}
+        {isOwner && upcoming && (
+          <FadeInView index={3} style={styles.actions}>
+            <Button title="Reschedule" icon="repeat" variant="secondary" fullWidth
+              onPress={() => navigation.navigate("BookAppointment", { vetId: appt.vet_id, vetName: appt.vet?.name, rescheduleId: appt.id, petName: appt.pets?.name })} />
+            <Button title="Cancel Appointment" icon="close-circle-outline" variant="danger" fullWidth loading={busy}
+              onPress={() => !busy && confirmAction("Cancel appointment?", "The vet will be notified that you cancelled.", () => patch({ status: "cancelled" }), true)} />
+          </FadeInView>
+        )}
+        {isOwner && (
+          <Button title="Consultation history" icon="library-outline" variant="ghost" fullWidth style={{ marginTop: space.md }} onPress={openHistory} />
+        )}
 
-          {isAssignedVet && showForm && (appt.status === "completed" || canComplete) && (
-            <Card style={{ marginTop: 12 }}>
-              <Text style={[styles.section, { color: theme.text }]}>🩺 Record Consultation</Text>
+        {/* Vet / admin actions */}
+        {(isAssignedVet || isAdmin) && isActive(appt) && (
+          <FadeInView index={3} style={styles.actions}>
+            {appt.status === "pending" && (
+              <Button title="Confirm Appointment" icon="checkmark-circle" fullWidth loading={busy} onPress={() => patch({ status: "confirmed" })} />
+            )}
+            {isAssignedVet && canComplete && !showForm && (
+              <Button title="Complete & Record Consultation" icon="medkit" variant="accent" fullWidth onPress={() => setShowForm(true)} />
+            )}
+            {isAdmin && !isAssignedVet && canComplete && (
+              <Button title="Mark Completed" icon="checkmark-done" variant="accent" fullWidth loading={busy} onPress={() => patch({ status: "completed" })} />
+            )}
+            <Button title="Cancel Appointment" icon="close-circle-outline" variant="danger" fullWidth disabled={busy}
+              onPress={() => !busy && confirmAction("Cancel appointment?", "The owner will see it as cancelled.", () => patch({ status: "cancelled" }), true)} />
+            {!canComplete && isAssignedVet && (
+              <View style={[styles.hint, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+                <Ionicons name="information-circle-outline" size={16} color={theme.textSecondary} />
+                <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>You can record the consultation on the day of the appointment.</Text>
+              </View>
+            )}
+          </FadeInView>
+        )}
+        {isAssignedVet && appt.status === "completed" && !showForm && (
+          <Button title="Edit Consultation" icon="create-outline" variant="secondary" fullWidth style={{ marginTop: space.md }} onPress={() => setShowForm(true)} />
+        )}
+        {isAssignedVet && (
+          <Button title="Pet's consultation history" icon="library-outline" variant="ghost" fullWidth style={{ marginTop: space.md }} onPress={openHistory} />
+        )}
+
+        {isAssignedVet && showForm && (appt.status === "completed" || canComplete) && (
+          <Animated.View entering={FadeInDown.springify().damping(18)}>
+            <Card style={{ marginTop: space.md }}>
+              <CardHeading icon="medkit-outline" title="Record Consultation" />
               <Input label="Diagnosis *" placeholder="e.g. Otitis externa (left ear)" value={form.diagnosis} onChangeText={(v) => setForm((f) => ({ ...f, diagnosis: v }))} multiline numberOfLines={2} autoCapitalize="sentences" />
               <Input label="Prescription" placeholder="e.g. Ear drops 2x daily for 7 days" value={form.prescription} onChangeText={(v) => setForm((f) => ({ ...f, prescription: v }))} multiline numberOfLines={3} autoCapitalize="sentences" />
               <Input label="Notes" placeholder="Observations, advice for the owner…" value={form.notes} onChangeText={(v) => setForm((f) => ({ ...f, notes: v }))} multiline numberOfLines={3} autoCapitalize="sentences" />
-              <Input label="Follow-up date (YYYY-MM-DD, optional)" placeholder="2026-11-15" value={form.follow_up_date} onChangeText={(v) => setForm((f) => ({ ...f, follow_up_date: v }))} />
+              <Input label="Follow-up date (YYYY-MM-DD, optional)" placeholder="2026-11-15" leftIcon="calendar-outline" value={form.follow_up_date} onChangeText={(v) => setForm((f) => ({ ...f, follow_up_date: v }))} />
               <View style={styles.chips}>
-                {FOLLOW_UPS.map((f) => (
-                  <TouchableOpacity key={f.label} onPress={() => setForm((s) => ({ ...s, follow_up_date: addDaysLocal(f.days) }))}
-                    style={[styles.chip, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                    <Text style={[styles.chipText, { color: theme.text }]}>+{f.label}</Text>
-                  </TouchableOpacity>
-                ))}
+                {FOLLOW_UPS.map((f) => {
+                  const date = addDaysLocal(f.days);
+                  return (
+                    <Chip
+                      key={f.label}
+                      size="sm"
+                      label={`+${f.label}`}
+                      selected={form.follow_up_date === date}
+                      onPress={() => setForm((s) => ({ ...s, follow_up_date: addDaysLocal(f.days) }))}
+                      accessibilityLabel={`Follow-up in ${f.label}`}
+                    />
+                  );
+                })}
                 {!!form.follow_up_date && (
-                  <TouchableOpacity onPress={() => setForm((s) => ({ ...s, follow_up_date: "" }))} style={[styles.chip, { borderColor: theme.border }]}>
-                    <Text style={[styles.chipText, { color: theme.error }]}>Clear</Text>
-                  </TouchableOpacity>
+                  <Chip size="sm" icon="close" label="Clear" onPress={() => setForm((s) => ({ ...s, follow_up_date: "" }))} accessibilityLabel="Clear follow-up date" />
                 )}
               </View>
-              <View style={styles.actions}>
-                <Button title={appt.status === "completed" ? "Save Changes" : "Complete Appointment"} loading={busy} onPress={saveConsultation} />
-                <Button title="Close" variant="secondary" onPress={() => { fillForm(appt); setShowForm(false); }} />
+              <View style={styles.formActions}>
+                <Button title={appt.status === "completed" ? "Save Changes" : "Complete Appointment"} icon="checkmark-circle" fullWidth loading={busy} onPress={saveConsultation} />
+                <Button title="Close" variant="secondary" fullWidth disabled={busy} onPress={() => { fillForm(appt); setShowForm(false); }} />
               </View>
             </Card>
-          )}
-        </>
-      )}
-    </ScrollView>
+          </Animated.View>
+        )}
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 60 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
-  title: { fontSize: 24, fontWeight: "800" },
-  when: { fontSize: 17, fontWeight: "800" },
-  duration: { fontSize: 12, marginBottom: 8 },
-  section: { fontSize: 15, fontWeight: "700", marginBottom: 8 },
-  infoRow: { marginTop: 8 },
-  infoLabel: { fontSize: 12, fontWeight: "600" },
-  infoValue: { fontSize: 14, marginTop: 2, lineHeight: 20 },
+  flex: { flex: 1 },
+  whenRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  durationPill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  tracker: { flexDirection: "row", marginTop: 18 },
+  trackLine: { position: "absolute", top: 15, left: "16.66%", right: "16.66%", height: 4, borderRadius: 2, overflow: "hidden" },
+  trackFill: { position: "absolute", left: 0, top: 0, bottom: 0, borderRadius: 2 },
+  stepCol: { flex: 1, alignItems: "center" },
+  stepDot: { width: 34, height: 34, borderRadius: 17, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  statusNote: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, marginTop: 14 },
+  heading: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
+  infoRow: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 8 },
+  infoIcon: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
   actions: { gap: 10, marginTop: 12 },
-  hint: { fontSize: 12, fontStyle: "italic", textAlign: "center" },
+  formActions: { gap: 10, marginTop: 8 },
+  hint: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 6 },
-  chip: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1 },
-  chipText: { fontSize: 12, fontWeight: "600" },
-  empty: { textAlign: "center", fontSize: 14, marginTop: 20 },
 });

@@ -1,19 +1,58 @@
 import React, { useState, useEffect, useRef } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  RefreshControl,
-  ActivityIndicator,
-  Image,
-} from "react-native";
+import { View, Text, StyleSheet } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi, petApi } from "../api/index";
-import { Card } from "../components/Card";
+import {
+  AnimatedListItem,
+  Avatar,
+  Badge,
+  BackButton,
+  Card,
+  Divider,
+  EmptyState,
+  ErrorState,
+  FadeInView,
+  FullScreenLoader,
+  PawPattern,
+  Screen,
+  SectionTitle,
+  SkeletonList,
+  StatCard,
+} from "../ui";
 import { getCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
-import { parseResult } from "./ai/aiHelpers";
+import { parseResult, parseServerDate } from "./ai/aiHelpers";
+import { getErrorMessage } from "../api/axiosClient";
+
+// Health status → Badge look (labels unchanged).
+const HEALTH_LOOK = {
+  Critical: { tone: "rose", icon: "medkit" },
+  "Needs Attention": { tone: "butter", icon: "alert-circle" },
+  Healthy: { tone: "mint", icon: "heart" },
+};
+
+// Pastel per prediction family (AI = lavender, eye = sky, breed = butter).
+const typeTone = (type = "") =>
+  String(type).startsWith("eye_disease") ? "sky" : String(type).startsWith("breed") ? "butter" : "lavender";
+
+// One tappable module row: pastel icon bubble, title, description, chevron.
+function ModuleCard({ icon, iconFamily, tone, title, desc, onPress, index }) {
+  const { theme, type, radius } = useTheme();
+  const p = theme.pastel[tone] || theme.pastel.mint;
+  const Icon = iconFamily === "mci" ? MaterialCommunityIcons : Ionicons;
+  return (
+    <Card onPress={onPress} index={index} accessibilityLabel={title} accessibilityHint={desc} style={styles.moduleCard}>
+      <View style={[styles.moduleIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+        <Icon name={icon} size={22} color={p.fg} />
+      </View>
+      <View style={styles.flex1}>
+        <Text style={[type.title, { color: theme.text }]}>{title}</Text>
+        <Text style={[type.small, { color: theme.textSecondary, marginTop: 1 }]}>{desc}</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+    </Card>
+  );
+}
 
 const toNumber = (v) => {
   const n = Number(v);
@@ -22,7 +61,7 @@ const toNumber = (v) => {
 
 
 export default function PetDetailScreen({ navigation, route }) {
-  const { theme } = useTheme();
+  const { theme, type, radius } = useTheme();
   const params = route.params || {};
   const { petId } = params;
   // Route params are a snapshot; the live pet record (fetched below) wins so
@@ -42,6 +81,7 @@ export default function PetDetailScreen({ navigation, route }) {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [isCacheMiss, setIsCacheMiss] = useState(false);
+  const [historyError, setHistoryError] = useState(null);
   // petBreed can be updated live after a breed scan — start from route params
   const [livePetBreed, setLivePetBreed] = useState(petBreed || null);
   const mountedRef = useRef(true);
@@ -89,23 +129,26 @@ export default function PetDetailScreen({ navigation, route }) {
         hasLoadedRef.current = true;
         setLoadingHistory(false);
         setIsCacheMiss(false);
+        setHistoryError(null);
         return;
       }
     }
 
     // ── 2. Fetch from backend. Only blank the screen on the very first load;
     //       later refreshes keep showing the current list.
+    if (!mountedRef.current) return;
     if (!hasLoadedRef.current) {
       setIsCacheMiss(true);
       setLoadingHistory(true);
     }
     try {
       const res = await aiApi.getHistory({ pet_id: petId });
-      const fresh = res.data.predictions || [];
+      const fresh = res?.data?.predictions || [];
       if (!mountedRef.current) return;
       setHistory(fresh);
       setCachedAIPet(petId, fresh);
       hasLoadedRef.current = true;
+      setHistoryError(null);
 
       // Auto-update breed from latest breed prediction so it appears immediately
       const latestBreed = fresh.find(p => p.prediction_type?.startsWith('breed'));
@@ -113,7 +156,10 @@ export default function PetDetailScreen({ navigation, route }) {
       if (breedResult?.breed) {
         setLivePetBreed(breedResult.breed);
       }
-    } catch (e) {}
+    } catch (e) {
+      // Don't fall through to a misleading "No predictions yet".
+      if (mountedRef.current) setHistoryError(getErrorMessage(e, "Couldn't load predictions."));
+    }
     if (mountedRef.current) {
       setLoadingHistory(false);
       setIsCacheMiss(false);
@@ -125,34 +171,36 @@ export default function PetDetailScreen({ navigation, route }) {
 
 
   const onRefresh = async () => {
+    if (refreshing) return;
     setRefreshing(true);
-    await loadHistory({ forceRefresh: true });
-    setRefreshing(false);
+    try {
+      await loadHistory({ forceRefresh: true });
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
   };
 
 
   // The AI models only support cats and dogs.
   const AI_MODULES = !(isCat || isDog) ? [] : [
     {
-      emoji: isCat ? "🐱" : "🐶",
+      icon: "mic-outline",
       label: `${speciesLabel} Emotion Detection`,
       screen: isCat ? "EmotionDetectionCat" : "EmotionDetectionDog",
       desc: `Analyze ${petName}'s sounds to detect emotions`,
-      color: "#dbeafe",
     },
     {
-      emoji: "👁️",
+      icon: "eye-outline",
       label: `${speciesLabel} Eye Disease Scan`,
       screen: isCat ? "EyeDiseaseCat" : "EyeDiseaseDog",
       desc: `Detect eye conditions from ${petName}'s photos`,
-      color: "#ede9fe",
     },
     {
-      emoji: "🐾",
+      icon: "dna",
+      iconFamily: "mci",
       label: `${speciesLabel} Breed Identification`,
       screen: isCat ? "BreedDetectionCat" : "BreedDetectionDog",
       desc: `Identify ${petName}'s breed`,
-      color: "#fef3c7",
     },
   ];
 
@@ -198,7 +246,7 @@ export default function PetDetailScreen({ navigation, route }) {
     if (eyeResult?.disease) {
       const disease = String(eyeResult.disease).toLowerCase();
       if (disease !== "healthy") {
-        return { label: "Critical", color: "#fecaca", textColor: "#991b1b", emoji: "🔴" };
+        return { label: "Critical" };
       }
     }
 
@@ -210,18 +258,20 @@ export default function PetDetailScreen({ navigation, route }) {
     if (emotionResult?.emotion) {
       const emotion = String(emotionResult.emotion).toLowerCase();
       if (emotion === "angry" || emotion === "distressed") {
-        return { label: "Needs Attention", color: "#fef3c7", textColor: "#92400e", emoji: "🟡" };
+        return { label: "Needs Attention" };
       }
     }
 
-    return { label: "Healthy", color: "#d1fae5", textColor: "#065f46", emoji: "🟢" };
+    return { label: "Healthy" };
   };
 
   const healthStatus = getHealthStatus();
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return "";
-    const d = new Date(dateStr);
+    // Server timestamps are UTC; parseServerDate makes sure zone-less ones are
+    // read as UTC, then everything below is shown in local time.
+    const d = parseServerDate(dateStr);
+    if (!d) return "";
     const now = new Date();
     const diffMs = now - d;
     const diffMins = Math.floor(diffMs / 60000);
@@ -235,148 +285,71 @@ export default function PetDetailScreen({ navigation, route }) {
   };
 
   if (loadingHistory && isCacheMiss) {
-    return (
-      <View
-        style={[
-          styles.loadingContainer,
-          { backgroundColor: theme.background },
-        ]}
-      >
-        <ActivityIndicator size="large" color={theme.primary} />
-        <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-          Loading pet details...
-        </Text>
-      </View>
-    );
+    return <FullScreenLoader message="Loading pet details..." />;
   }
 
-  return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={theme.primary}
-        />
-      }
-    >
-      {/* Header */}
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
+  const heroTone = isDog ? "butter" : isCat ? "sky" : "mint";
+  const hero = theme.pastel[heroTone];
+  const healthLook = HEALTH_LOOK[healthStatus.label] || HEALTH_LOOK.Healthy;
+  const highConfidence = history.filter((h) => (toNumber(h.confidence) || 0) >= 80).length;
 
-      {/* Pet Info Header */}
-      <View style={styles.petHeader}>
-        {petAvatar ? (
-          <Image source={{ uri: petAvatar }} style={styles.petHeaderAvatar} />
-        ) : (
-          <Text style={styles.petHeaderEmoji}>{petEmoji}</Text>
-        )}
-        <View style={styles.petHeaderInfo}>
-          <View style={styles.nameRow}>
-            <Text style={[styles.petHeaderName, { color: theme.text }]}>
-              {petName}
-            </Text>
-            <View
-              style={[
-                styles.healthBadge,
-                { backgroundColor: healthStatus.color },
-              ]}
-            >
-              <Text style={styles.healthBadgeEmoji}>{healthStatus.emoji}</Text>
-              <Text
-                style={[
-                  styles.healthBadgeText,
-                  { color: healthStatus.textColor },
-                ]}
-              >
-                {healthStatus.label}
-              </Text>
-            </View>
-          </View>
-          <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
-            <View
-              style={[
-                styles.speciesBadge,
-                {
-                  backgroundColor: isDog ? "#fef3c7" : "#dbeafe",
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.speciesBadgeText,
-                  {
-                    color: isDog ? "#b45309" : "#1d4ed8",
-                  },
-                ]}
-              >
-                {speciesLabel}
-              </Text>
-            </View>
-            {livePetBreed && (
-              <View
-                style={[
-                  styles.speciesBadge,
-                  {
-                    backgroundColor: theme.primaryLight,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.speciesBadgeText,
-                    {
-                      color: theme.primary,
-                    },
-                  ]}
-                >
-                  {livePetBreed}
-                </Text>
-              </View>
-            )}
+  return (
+    <Screen refreshing={refreshing} onRefresh={onRefresh}>
+      <BackButton onPress={() => navigation.goBack()} style={styles.back} />
+
+      {/* Pet hero */}
+      <FadeInView from="down">
+        <View
+          style={[
+            styles.hero,
+            { backgroundColor: hero.bg, borderColor: hero.border, borderRadius: radius.xl },
+          ]}
+        >
+          <PawPattern color={hero.fg} opacity={0.08} />
+          <Avatar
+            uri={petAvatar}
+            name={petName}
+            emoji={petAvatar ? undefined : petEmoji}
+            size={88}
+            tone={heroTone}
+            ring
+          />
+          <Text style={[type.h1, styles.center, { color: theme.text, marginTop: 12 }]} accessibilityRole="header">
+            {petName}
+          </Text>
+          <View style={styles.badgeRow}>
+            <Badge label={healthStatus.label} tone={healthLook.tone} icon={healthLook.icon} />
+            <Badge label={speciesLabel} tone={heroTone === "mint" ? "sky" : heroTone} />
+            {livePetBreed ? <Badge label={livePetBreed} tone="mint" icon="ribbon-outline" /> : null}
           </View>
         </View>
-      </View>
+      </FadeInView>
 
       {/* Stats */}
       <View style={styles.statsRow}>
-        <Card style={styles.statCard}>
-          <Text style={[styles.statEmoji, { color: theme.primary }]}>⛶</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {history.length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Total Scans
-          </Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={[styles.statEmoji, { color: theme.primary }]}>✓</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {history.filter((h) => (toNumber(h.confidence) || 0) >= 80).length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            High Confidence
-          </Text>
-        </Card>
+        <StatCard value={history.length} label="Total Scans" icon="scan-outline" tone="lavender" countUp index={1} />
+        <StatCard value={highConfidence} label="High Confidence" icon="checkmark-done" tone="mint" countUp index={2} />
       </View>
 
       {/* AI Health Modules */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-        AI Health Modules
-      </Text>
+      <SectionTitle title="AI Health Modules" icon="sparkles" subtitle={`Quick checks for ${petName}`} />
       {AI_MODULES.length === 0 && (
-        <Card style={styles.emptyCard}>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+        <Card tint="butter" elevated={false} style={styles.infoCard}>
+          <Ionicons name="information-circle-outline" size={20} color={theme.pastel.butter.fg} />
+          <Text style={[type.small, styles.flex1, { color: theme.text }]}>
             AI health checks currently support cats and dogs only.
           </Text>
         </Card>
       )}
       {AI_MODULES.map((mod, i) => (
-        <TouchableOpacity
-          key={i}
+        <ModuleCard
+          key={mod.screen}
+          icon={mod.icon}
+          iconFamily={mod.iconFamily}
+          tone="lavender"
+          title={mod.label}
+          desc={mod.desc}
+          index={3 + i}
           onPress={() =>
             navigation.navigate(mod.screen, {
               petId,
@@ -384,157 +357,81 @@ export default function PetDetailScreen({ navigation, route }) {
               petSpecies,
             })
           }
-          activeOpacity={0.8}
-        >
-          <Card style={[styles.moduleCard, { backgroundColor: mod.color }]}>
-            <Text style={styles.moduleEmoji}>{mod.emoji}</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.moduleName, { color: "#0f172a" }]}>
-                {mod.label}
-              </Text>
-              <Text style={[styles.moduleDesc, { color: "#334155" }]}>
-                {mod.desc}
-              </Text>
-            </View>
-            <Text style={{ color: "#64748b", fontSize: 18 }}>→</Text>
-          </Card>
-        </TouchableOpacity>
+        />
       ))}
 
+      <SectionTitle title="Care & Records" icon="folder-open-outline" />
       {/* Medical records / OCR history (Module 7) */}
-      <TouchableOpacity
+      <ModuleCard
+        icon="document-text-outline"
+        tone="sky"
+        title="Medical Records"
+        desc="Scanned vet reports, prescriptions & lab results"
         onPress={() => navigation.navigate("MedicalRecords", { petId, petName, initialTab: "history" })}
-        activeOpacity={0.8}
-      >
-        <Card style={[styles.moduleCard, { backgroundColor: "#fef9c3" }]}>
-          <Text style={styles.moduleEmoji}>📄</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.moduleName, { color: "#0f172a" }]}>
-              Medical Records
-            </Text>
-            <Text style={[styles.moduleDesc, { color: "#334155" }]}>
-              Scanned vet reports, prescriptions & lab results
-            </Text>
-          </View>
-          <Text style={{ color: "#64748b", fontSize: 18 }}>→</Text>
-        </Card>
-      </TouchableOpacity>
-
+      />
       {/* Vet consultations (Module 9) */}
-      <TouchableOpacity
+      <ModuleCard
+        icon="library-outline"
+        tone="sky"
+        title="Consultation History"
+        desc="Diagnoses & prescriptions from past vet visits"
         onPress={() => navigation.navigate("ConsultationHistory", { petId, petName })}
-        activeOpacity={0.8}
-      >
-        <Card style={[styles.moduleCard, { backgroundColor: "#e0f2fe" }]}>
-          <Text style={styles.moduleEmoji}>📚</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.moduleName, { color: "#0f172a" }]}>
-              Consultation History
-            </Text>
-            <Text style={[styles.moduleDesc, { color: "#334155" }]}>
-              Diagnoses & prescriptions from past vet visits
-            </Text>
-          </View>
-          <Text style={{ color: "#64748b", fontSize: 18 }}>→</Text>
-        </Card>
-      </TouchableOpacity>
+      />
+      {/* Vaccinations (Module 10) */}
+      <ModuleCard
+        icon="needle"
+        iconFamily="mci"
+        tone="butter"
+        title="Vaccinations"
+        desc="Schedule, due dates & full vaccination history"
+        onPress={() => navigation.navigate("Vaccination", { petId, petName })}
+      />
 
       {/* Recent AI Predictions */}
-      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-        Recent AI Predictions
-      </Text>
+      <SectionTitle title="Recent AI Predictions" icon="time-outline" />
       {loadingHistory ? (
-        <Card style={styles.emptyCard}>
-          {isCacheMiss && (
-            <ActivityIndicator
-              size="small"
-              color={theme.primary}
-              style={{ marginBottom: 12 }}
-            />
-          )}
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            Loading predictions...
-          </Text>
-        </Card>
+        <SkeletonList count={2} />
+      ) : historyError && history.length === 0 ? (
+        <ErrorState
+          message={historyError}
+          onRetry={() => loadHistory({ forceRefresh: true })}
+        />
       ) : history.length === 0 ? (
-        <Card style={styles.emptyCard}>
-          <Text style={styles.emptyEmoji}>📊</Text>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            No predictions yet
-          </Text>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            Use an AI module above to analyze {petName}'s health
-          </Text>
-        </Card>
+        <EmptyState
+          mascot="paw"
+          compact
+          title="No predictions yet"
+          message={`Use an AI module above to analyze ${petName}'s health`}
+        />
       ) : (
-        <Card style={styles.predictionsCard}>
+        <Card padding={6}>
           {history.slice(0, 3).map((h, i) => {
             const conf = toNumber(h.confidence);
+            const p = theme.pastel[typeTone(h.prediction_type)];
             return (
-            <View
-              key={h.id || i}
-              style={[
-                styles.histRow,
-                i > 0 && {
-                  borderTopWidth: 1,
-                  borderTopColor: theme.border,
-                  paddingTop: 12,
-                  marginTop: 12,
-                },
-              ]}
-            >
-              <Text style={styles.histEmoji}>
-                {getTypeIcon(h.prediction_type)}
-              </Text>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.histType, { color: theme.text }]}>
-                  {getTypeLabel(h.prediction_type)}
-                </Text>
-                <Text
-                  style={[styles.histResult, { color: theme.textSecondary }]}
-                >
-                  {getResultSummary(h)}
-                </Text>
-                <Text style={[styles.histDate, { color: theme.textSecondary }]}>
-                  {formatDate(h.created_at)}
-                </Text>
-              </View>
-              {conf != null && (
-                <View
-                  style={[
-                    styles.confBadge,
-                    {
-                      backgroundColor:
-                        conf >= 80 ? "#d1fae5" : "#fef3c7",
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.confText,
-                      {
-                        color: conf >= 80 ? "#065f46" : "#92400e",
-                      },
-                    ]}
-                  >
-                    {conf.toFixed(0)}%
-                  </Text>
+              <AnimatedListItem key={h.id || i} index={i}>
+                {i > 0 ? <Divider inset /> : null}
+                <View style={styles.histRow}>
+                  <View style={[styles.histBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+                    <Text style={styles.histEmoji}>{getTypeIcon(h.prediction_type)}</Text>
+                  </View>
+                  <View style={styles.flex1}>
+                    <Text style={[type.caption, { color: p.fg }]}>{getTypeLabel(h.prediction_type)}</Text>
+                    <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>
+                      {getResultSummary(h)}
+                    </Text>
+                    <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
+                  </View>
+                  {conf != null && (
+                    <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
+                  )}
                 </View>
-              )}
-            </View>
+              </AnimatedListItem>
             );
           })}
           {history.length >= 1 && (
-            <TouchableOpacity
-              style={[
-                styles.showMoreInlineBtn,
-                {
-                  borderTopWidth: 1,
-                  borderTopColor: theme.border,
-                  paddingTop: 12,
-                  marginTop: 12,
-                },
-              ]}
+            <Card
+              elevated={false}
               onPress={() =>
                 navigation.navigate("AllPredictions", {
                   petId,
@@ -542,124 +439,49 @@ export default function PetDetailScreen({ navigation, route }) {
                   petSpecies,
                 })
               }
-              activeOpacity={0.7}
+              accessibilityLabel="View Details"
+              style={[styles.viewAll, { backgroundColor: theme.primaryLight, borderColor: theme.primaryLight }]}
             >
-              <Text style={[styles.showMoreText, { color: theme.primary, textAlign: "center" }]}>
-                View Details →
-              </Text>
-            </TouchableOpacity>
+              <Text style={[type.button, { color: theme.primary }]}>View Details</Text>
+              <Ionicons name="arrow-forward" size={16} color={theme.primary} />
+            </Card>
           )}
         </Card>
       )}
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
+  flex1: { flex: 1 },
+  center: { textAlign: "center" },
+  back: { marginBottom: 14 },
 
-  // Pet header
-  petHeader: {
-    flexDirection: "row",
+  hero: {
     alignItems: "center",
-    marginBottom: 20,
-    gap: 14,
+    paddingVertical: 24,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    overflow: "hidden",
   },
-  petHeaderEmoji: { fontSize: 48 },
-  petHeaderAvatar: { width: 64, height: 64, borderRadius: 32 },
-  petHeaderInfo: { flex: 1 },
-  nameRow: {
+  badgeRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 10 },
+
+  statsRow: { flexDirection: "row", gap: 12, marginTop: 14 },
+
+  moduleCard: { flexDirection: "row", alignItems: "center", gap: 14 },
+  moduleIcon: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
+  infoCard: { flexDirection: "row", alignItems: "center", gap: 10 },
+
+  histRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 10 },
+  histBubble: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
+  histEmoji: { fontSize: 20 },
+  viewAll: {
     flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 10,
-    marginBottom: 6,
-  },
-  petHeaderName: { fontSize: 26, fontWeight: "900" },
-  healthBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 20,
-    gap: 4,
-  },
-  healthBadgeEmoji: { fontSize: 10 },
-  healthBadgeText: { fontSize: 11, fontWeight: "700" },
-  speciesBadge: {
-    alignSelf: "flex-start",
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 20,
-  },
-  speciesBadgeText: { fontSize: 12, fontWeight: "700" },
-
-  // Stats
-  statsRow: { flexDirection: "row", gap: 10, marginBottom: 24 },
-  statCard: { flex: 1, alignItems: "center", paddingVertical: 16 },
-  statEmoji: { fontSize: 22, marginBottom: 4 },
-  statNum: { fontSize: 20, fontWeight: "800" },
-  statLabel: { fontSize: 11, marginTop: 2 },
-
-  // Section
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    marginBottom: 12,
-    marginTop: 4,
-  },
-
-  // Modules
-  moduleCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    marginBottom: 10,
-    borderWidth: 0,
-  },
-  moduleEmoji: { fontSize: 32 },
-  moduleName: { fontSize: 15, fontWeight: "700" },
-  moduleDesc: { fontSize: 12, marginTop: 2 },
-
-  // Empty
-  emptyCard: { alignItems: "center", padding: 24 },
-  emptyEmoji: { fontSize: 40, marginBottom: 8 },
-  emptyTitle: { fontSize: 15, fontWeight: "700", marginBottom: 4 },
-  emptyText: { fontSize: 13, textAlign: "center" },
-
-  // History
-  predictionsCard: {
-    padding: 16,
-  },
-  histRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  histEmoji: { fontSize: 26 },
-  histType: { fontSize: 13, fontWeight: "700" },
-  histResult: { fontSize: 12, marginTop: 2 },
-  histDate: { fontSize: 10, marginTop: 2, fontStyle: "italic" },
-  confBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
-  confText: { fontSize: 12, fontWeight: "700" },
-
-  // Show More
-  showMoreInlineBtn: {
     alignItems: "center",
     justifyContent: "center",
-  },
-  showMoreText: { fontSize: 14, fontWeight: "700" },
-  loadingContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "transparent",
-    gap: 14,
-  },
-  loadingText: {
-    fontSize: 14,
-    fontWeight: "600",
+    gap: 6,
+    paddingVertical: 12,
+    margin: 6,
     marginTop: 8,
   },
 });

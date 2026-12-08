@@ -1,7 +1,9 @@
 const supabase = require('../config/supabase');
 const { pick, canAccessPet } = require('../utils/access');
 const { ACTIVE_STATUSES, MIN, clinicDayRange, epochToClinic, clinicToday, findFreeSlot, isValidDate } = require('../utils/slots');
-const { fetchAvailability, fetchActiveAppointments, isUuid } = require('./vetController');
+const { fetchAvailability, fetchActiveAppointments } = require('./vetController');
+const { fail, handleError } = require('../utils/http');
+const { isUuid } = require('../utils/validation');
 
 const SELECT = '*, pets(name, species), owner:users!owner_id(name, email), vet:users!vet_id(name, email)';
 const MAX_BOOKING_DAYS_AHEAD = 90;
@@ -19,7 +21,6 @@ const TRANSITIONS = {
 };
 const CONSULTATION_FIELDS = ['diagnosis', 'prescription', 'follow_up_date'];
 
-const fail = (res, status, message, extra = {}) => res.status(status).json({ success: false, message, ...extra });
 const isUniqueViolation = (err) => err?.code === '23505';
 const SLOT_TAKEN = 'Sorry, that slot just got booked. Please pick another time.';
 
@@ -63,10 +64,11 @@ const createAppointment = async (req, res) => {
     if (!reason) return fail(res, 400, 'Please give a reason for the visit');
 
     // You can only book for your own pet, and only with a real vet.
-    const [{ data: pet }, { data: vet }] = await Promise.all([
+    const [{ data: pet, error: petErr }, { data: vet, error: vetErr }] = await Promise.all([
       supabase.from('pets').select('id').eq('id', pet_id).eq('owner_id', req.user.id).maybeSingle(),
       supabase.from('users').select('id').eq('id', vet_id).eq('role', 'vet').maybeSingle(),
     ]);
+    if (petErr || vetErr) throw petErr || vetErr;
     if (!pet) return fail(res, 404, 'Pet not found');
     if (!vet) return fail(res, 400, 'Invalid vet');
 
@@ -88,7 +90,7 @@ const createAppointment = async (req, res) => {
     if (error) throw error;
     res.status(201).json({ success: true, appointment: data });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'createAppointment');
   }
 };
 
@@ -125,7 +127,7 @@ const getAppointments = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, appointments: data || [] });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getAppointments');
   }
 };
 
@@ -145,7 +147,7 @@ const getAppointment = async (req, res) => {
     if (!appt) return fail(res, 404, 'Appointment not found');
     res.json({ success: true, appointment: appt });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getAppointment');
   }
 };
 
@@ -226,7 +228,7 @@ const updateAppointment = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, appointment: data });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'updateAppointment');
   }
 };
 
@@ -247,7 +249,7 @@ const getHistory = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, history: data || [] });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getHistory');
   }
 };
 
@@ -259,7 +261,7 @@ const getVets = async (req, res) => {
     if (error) throw error;
     res.json({ success: true, vets: data });
   } catch (err) {
-    fail(res, 500, err.message);
+    handleError(res, err, 'getVets');
   }
 };
 

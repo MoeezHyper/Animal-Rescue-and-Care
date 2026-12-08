@@ -4,19 +4,47 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
-  RefreshControl,
-  TextInput,
+  Pressable,
   Alert,
-  ActivityIndicator,
-  Modal,
-  Image,
+  BackHandler,
+  KeyboardAvoidingView,
 } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  SlideInDown,
+  SlideOutDown,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
 import { petApi, aiApi } from "../api/index";
-import { Card } from "../components/Card";
-import { Button } from "../components/Button";
+import { getErrorMessage } from "../api/axiosClient";
+import {
+  AnimatedPressable,
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  Input,
+  Screen,
+  ScreenHeader,
+  SectionTitle,
+  Skeleton,
+  SkeletonList,
+  StatCard,
+  SuccessBurst,
+  usePressScale,
+  useToast,
+} from "../ui";
 import {
   getCachedPets,
   setCachedPets,
@@ -26,8 +54,20 @@ import {
   invalidateAICache,
 } from "../utils/petHealthCache";
 import { pickImageAsset, imageFilePart, parseResult } from "./ai/aiHelpers";
+import { KEYBOARD_BEHAVIOR } from "../utils/screenHelpers";
 
 const isDogSpecies = (species) => String(species || "").toLowerCase() === "dog";
+
+// Age input → value for `age_years`: "" when blank (the backend stores NULL),
+// a number 0–100, or null when the text is not a valid age.
+const parseAgeInput = (text) => {
+  const trimmed = String(text || "").trim().replace(",", ".");
+  if (!trimmed) return "";
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+};
+
+const INVALID_AGE_MESSAGE = "Enter your pet's age in years (e.g. 3, or 0.25 for a 3-month-old).";
 
 // Multipart body for POST/PUT /pets — the backend reads the photo from 'avatar'.
 const buildPetFormData = (fields, avatarAsset) => {
@@ -39,26 +79,95 @@ const buildPetFormData = (fields, avatarAsset) => {
   return fd;
 };
 
-const PetAvatar = ({ pet, uri, size = 44, style }) => {
-  const src = uri || pet?.avatar_url;
-  if (src) {
-    return (
-      <Image
-        source={{ uri: src }}
-        style={[{ width: size, height: size, borderRadius: size / 2 }, style]}
-      />
-    );
-  }
-  return (
-    <Text style={[{ fontSize: size * 0.8 }, style]}>
-      {isDogSpecies(pet?.species) ? "🐶" : "🐱"}
-    </Text>
-  );
+// Health status → Badge look (labels unchanged).
+const HEALTH_LOOK = {
+  Critical: { tone: "rose", icon: "medkit" },
+  "Needs Attention": { tone: "butter", icon: "alert-circle" },
+  Healthy: { tone: "mint", icon: "heart" },
 };
 
+const AI_TOOLS = [
+  { icon: "mic-outline", label: "Emotion", screen: "EmotionDetection" },
+  { icon: "eye-outline", label: "Eye Check", screen: "EyeDisease" },
+  { icon: "dna", family: "mci", label: "Breed", screen: "BreedDetection" },
+];
+
+// Big Cat / Dog selector tile with an animated fill (local primitive).
+function SpeciesTile({ label, emoji, tone, selected, onPress, compact }) {
+  const { theme, type, radius, motion } = useTheme();
+  const p = theme.pastel[tone];
+  const { animatedStyle, handlers } = usePressScale(0.95);
+  const on = useSharedValue(selected ? 1 : 0);
+  useEffect(() => {
+    on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
+  }, [selected, on, motion.duration.base]);
+  const offBg = theme.surface;
+  const offBorder = theme.border;
+  const fill = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(on.value, [0, 1], [offBg, p.bg]),
+    borderColor: interpolateColor(on.value, [0, 1], [offBorder, p.fg]),
+  }));
+  const pop = useAnimatedStyle(() => ({ transform: [{ scale: 1 + on.value * 0.15 }] }));
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      {...handlers}
+      accessibilityRole="radio"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      style={[styles.speciesTile, compact && styles.speciesTileCompact, { borderRadius: radius.md }, fill, animatedStyle]}
+    >
+      <Animated.Text style={[styles.speciesEmoji, pop]}>{emoji}</Animated.Text>
+      <Text style={[type.bodyStrong, { color: selected ? p.fg : theme.textSecondary }]}>{label}</Text>
+      {selected ? <Ionicons name="checkmark-circle" size={16} color={p.fg} /> : null}
+    </AnimatedPressable>
+  );
+}
+
+function SpeciesToggle({ value, onChange, compact }) {
+  return (
+    <View style={styles.speciesRow} accessibilityRole="radiogroup">
+      <SpeciesTile label="Cat" emoji="🐱" tone="sky" selected={value === "Cat"} onPress={() => onChange("Cat")} compact={compact} />
+      <SpeciesTile label="Dog" emoji="🐶" tone="butter" selected={value === "Dog"} onPress={() => onChange("Dog")} compact={compact} />
+    </View>
+  );
+}
+
+// Dashed "add a photo" row with a live avatar preview (local primitive).
+function PhotoPickRow({ uri, species, name, label, onPress, size = 48 }) {
+  const { theme, type, radius } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.98);
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      {...handlers}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[
+        styles.photoRow,
+        { borderColor: theme.primarySoft, backgroundColor: theme.primaryLight, borderRadius: radius.md },
+        animatedStyle,
+      ]}
+    >
+      <Avatar
+        uri={uri}
+        name={name}
+        species={String(species || "").toLowerCase()}
+        tone={species === "Dog" ? "butter" : "sky"}
+        size={size}
+      />
+      <Text style={[type.bodyStrong, styles.flex1, { color: theme.primary }]}>{label}</Text>
+      <View style={[styles.photoIcon, { backgroundColor: theme.surface }]}>
+        <Ionicons name="camera-outline" size={18} color={theme.primary} />
+      </View>
+    </AnimatedPressable>
+  );
+}
 
 export default function PetHealthDashboardScreen({ navigation }) {
-  const { theme } = useTheme();
+  const { theme, type, radius, shadow } = useTheme();
+  const toast = useToast();
+  const [addBurst, setAddBurst] = useState(0);
   const [pets, setPets] = useState([]);
   const [history, setHistory] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -67,18 +176,24 @@ export default function PetHealthDashboardScreen({ navigation }) {
   const [newPetName, setNewPetName] = useState("");
   const [newPetSpecies, setNewPetSpecies] = useState("Cat");
   const [newPetBreed, setNewPetBreed] = useState("");
+  const [newPetAge, setNewPetAge] = useState("");
   const [newPetPhoto, setNewPetPhoto] = useState(null);
   const [addingPet, setAddingPet] = useState(false);
   const [menuPetId, setMenuPetId] = useState(null);
   const [editingPet, setEditingPet] = useState(null);
   const [editName, setEditName] = useState("");
   const [editBreed, setEditBreed] = useState("");
+  const [editAge, setEditAge] = useState("");
   const [editSpecies, setEditSpecies] = useState("Cat");
   const [editPhoto, setEditPhoto] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const mountedRef = useRef(true);
   const hasDataRef = useRef(false);
+  const submittingRef = useRef(false);
+  const deletingRef = useRef(false);
+  // Tab screens stay mounted in the background; only handle Back while focused.
+  const isFocused = useIsFocused();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -87,15 +202,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
     };
   }, []);
 
-  // Reload data every time this screen comes into focus (e.g. after AI scan).
-  // Cache is invalidated by scan screens when data changes, so cache-first is safe.
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [])
-  );
-
-  const load = async ({ forceRefresh = false } = {}) => {
+  const load = useCallback(async ({ forceRefresh = false } = {}) => {
     try {
       // ── 1. Try AsyncStorage cache first ────────────────────────────────
       if (!forceRefresh) {
@@ -132,7 +239,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
         hasDataRef.current = true;
         setLoadError(null);
       } else {
-        setLoadError(petsRes.reason?.message || "Could not load your pets.");
+        setLoadError(getErrorMessage(petsRes.reason, "Could not load your pets."));
       }
       if (histRes.status === "fulfilled") {
         const freshHistory = histRes.value.data.predictions || [];
@@ -140,17 +247,28 @@ export default function PetHealthDashboardScreen({ navigation }) {
         setCachedAIAll(freshHistory);
       }
     } catch (e) {
-      if (mountedRef.current) setLoadError(e?.message || "Could not load your pets.");
+      if (mountedRef.current) setLoadError(getErrorMessage(e, "Could not load your pets."));
     }
     if (mountedRef.current) setInitialLoading(false);
-  };
+  }, []);
 
+  // Reload data every time this screen comes into focus (e.g. after AI scan).
+  // Cache is invalidated by scan screens when data changes, so cache-first is safe.
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
 
   const onRefresh = async () => {
+    if (refreshing) return;
     setRefreshing(true);
-    // Pull-to-refresh always bypasses cache for fresh data
-    await load({ forceRefresh: true });
-    setRefreshing(false);
+    try {
+      // Pull-to-refresh always bypasses cache for fresh data
+      await load({ forceRefresh: true });
+    } finally {
+      if (mountedRef.current) setRefreshing(false);
+    }
   };
 
 
@@ -159,26 +277,35 @@ export default function PetHealthDashboardScreen({ navigation }) {
     if (!trimmed) {
       return Alert.alert("Name Required", "Please enter a name for your pet.");
     }
+    const age = parseAgeInput(newPetAge);
+    if (age === null) return Alert.alert("Invalid Age", INVALID_AGE_MESSAGE);
+    // Ref guard: a fast double tap can fire before `addingPet` re-renders the button.
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setAddingPet(true);
     try {
       await petApi.create(
         buildPetFormData(
-          { name: trimmed, species: newPetSpecies, breed: newPetBreed.trim() },
+          { name: trimmed, species: newPetSpecies, breed: newPetBreed.trim(), age_years: age },
           newPetPhoto,
         ),
       );
       setNewPetName("");
       setNewPetSpecies("Cat");
       setNewPetBreed("");
+      setNewPetAge("");
       setNewPetPhoto(null);
       setShowAddForm(false);
+      setAddBurst((n) => n + 1);
+      toast.success(`${trimmed} joined the family! 🐾`);
       // Invalidate pets cache then force a fresh load
       await invalidatePetsCache();
       await load({ forceRefresh: true });
     } catch (err) {
-      Alert.alert("Error", err?.message || "Failed to add pet.");
+      Alert.alert("Error", getErrorMessage(err, "Failed to add pet."));
     } finally {
-      setAddingPet(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setAddingPet(false);
     }
   };
 
@@ -194,6 +321,8 @@ export default function PetHealthDashboardScreen({ navigation }) {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
+            if (deletingRef.current) return;
+            deletingRef.current = true;
             try {
               await petApi.delete(pet.id);
               // Invalidate pets + AI caches for this pet, then reload fresh
@@ -203,7 +332,9 @@ export default function PetHealthDashboardScreen({ navigation }) {
               ]);
               await load({ forceRefresh: true });
             } catch (err) {
-              Alert.alert("Error", err?.message || "Failed to delete pet.");
+              Alert.alert("Error", getErrorMessage(err, "Failed to delete pet."));
+            } finally {
+              deletingRef.current = false;
             }
           },
         },
@@ -217,6 +348,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
     setEditingPet(pet);
     setEditName(pet.name);
     setEditBreed(pet.breed || "");
+    setEditAge(pet.age_years == null ? "" : String(pet.age_years));
     setEditSpecies(isDogSpecies(pet.species) ? "Dog" : "Cat");
     setEditPhoto(null);
   };
@@ -226,6 +358,20 @@ export default function PetHealthDashboardScreen({ navigation }) {
     setEditingPet(null);
     setEditPhoto(null);
   };
+
+  // The edit sheet is an in-screen overlay (not an RN <Modal>), so Android's
+  // back button has to be wired up by hand: close the sheet instead of leaving.
+  useEffect(() => {
+    if (!editingPet || !isFocused) return undefined;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!savingEdit) {
+        setEditingPet(null);
+        setEditPhoto(null);
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [editingPet, savingEdit, isFocused]);
 
   const choosePhoto = (onPicked) => {
     Alert.alert("Pet Photo", "Choose a photo source", [
@@ -240,26 +386,32 @@ export default function PetHealthDashboardScreen({ navigation }) {
     if (!trimmed) {
       return Alert.alert("Name Required", "Please enter a name for your pet.");
     }
-    if (savingEdit) return;
+    if (savingEdit || submittingRef.current) return;
+    const age = parseAgeInput(editAge);
+    if (age === null) return Alert.alert("Invalid Age", INVALID_AGE_MESSAGE);
+    submittingRef.current = true;
     setSavingEdit(true);
     try {
       await petApi.update(
         editingPet.id,
         buildPetFormData(
-          { name: trimmed, species: editSpecies, breed: editBreed.trim() },
+          { name: trimmed, species: editSpecies, breed: editBreed.trim(), age_years: age },
           editPhoto,
         ),
       );
       setEditingPet(null);
+      toast.success("Pet details saved");
       setEditName("");
       setEditBreed("");
+      setEditAge("");
       setEditPhoto(null);
       // Invalidate pets cache then force a fresh load
       await invalidatePetsCache();
       await load({ forceRefresh: true });
     } catch (err) {
-      Alert.alert("Error", err?.message || "Failed to update pet details.");
+      Alert.alert("Error", getErrorMessage(err, "Failed to update pet details."));
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) setSavingEdit(false);
     }
   };
@@ -279,7 +431,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
     if (eyeResult?.disease) {
       const disease = String(eyeResult.disease).toLowerCase();
       if (disease !== "healthy") {
-        return { label: "Critical", color: "#fecaca", textColor: "#991b1b", emoji: "🔴" };
+        return { label: "Critical" };
       }
     }
 
@@ -291,670 +443,475 @@ export default function PetHealthDashboardScreen({ navigation }) {
     if (emotionResult?.emotion) {
       const emotion = String(emotionResult.emotion).toLowerCase();
       if (emotion === "angry" || emotion === "distressed") {
-        return { label: "Needs Attention", color: "#fef3c7", textColor: "#92400e", emoji: "🟡" };
+        return { label: "Needs Attention" };
       }
     }
 
-    return { label: "Healthy", color: "#d1fae5", textColor: "#065f46", emoji: "🟢" };
+    return { label: "Healthy" };
   };
 
+  const lavender = theme.pastel.lavender;
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.container}
-      onScrollBeginDrag={() => setMenuPetId(null)}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={theme.primary}
+    <View style={styles.flex1}>
+      {/* Android runs edge-to-edge (the window isn't resized for the keyboard),
+          so the inline Add Pet form needs keyboard padding on both platforms.
+          Screen's own iOS-only avoider is turned off to avoid double padding. */}
+      <KeyboardAvoidingView style={styles.flex1} behavior={KEYBOARD_BEHAVIOR}>
+      <Screen
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        pattern
+        keyboard={false}
+        scrollProps={{ onScrollBeginDrag: () => setMenuPetId(null) }}
+      >
+        <ScreenHeader
+          title="Pet Health Dashboard"
+          emoji="🐾"
+          subtitle="Manage your pets and track AI-powered health analysis"
         />
-      }
-    >
-      {/* Header */}
-      <TouchableOpacity onPress={() => navigation.goBack()}>
-        <Text style={[styles.back, { color: theme.primary }]}>← Back</Text>
-      </TouchableOpacity>
-      <Text style={[styles.title, { color: theme.text }]}>
-        🐾 Pet Health Dashboard
-      </Text>
-      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-        Manage your pets and track AI-powered health analysis
-      </Text>
 
-      {/* First-load spinner — shown only until initial data arrives */}
-      {initialLoading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-            Loading your pets...
-          </Text>
-        </View>
-      ) : (
-        <>
-
-      <View style={styles.statsRow}>
-        <Card style={styles.statCard}>
-          <Text style={[styles.emoji, { color: theme.primary }]}>✦</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {pets.length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            Pets
-          </Text>
-        </Card>
-        <Card style={styles.statCard}>
-          <Text style={[styles.emoji, { color: theme.primary }]}>⛶</Text>
-          <Text style={[styles.statNum, { color: theme.text }]}>
-            {history.length}
-          </Text>
-          <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
-            AI Scans
-          </Text>
-        </Card>
-      </View>
-
-      {/* Quick AI health checks (pet can be chosen on the next screen) */}
-      <View style={styles.toolsRow}>
-        {[
-          { emoji: "🎙️", label: "Emotion", screen: "EmotionDetection" },
-          { emoji: "👁️", label: "Eye Check", screen: "EyeDisease" },
-          { emoji: "🧬", label: "Breed", screen: "BreedDetection" },
-        ].map((tool) => (
-          <TouchableOpacity
-            key={tool.screen}
-            style={{ flex: 1 }}
-            activeOpacity={0.8}
-            onPress={() => navigation.navigate(tool.screen)}
-          >
-            <Card style={styles.toolCard}>
-              <Text style={styles.toolEmoji}>{tool.emoji}</Text>
-              <Text style={[styles.toolLabel, { color: theme.text }]}>{tool.label}</Text>
-            </Card>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {loadError && (
-        <TouchableOpacity onPress={() => load({ forceRefresh: true })} activeOpacity={0.8}>
-          <Card style={[styles.errorCard, { borderColor: theme.error }]}>
-            <Text style={[styles.errorText, { color: theme.error }]}>
-              {loadError} — tap to retry
-            </Text>
-          </Card>
-        </TouchableOpacity>
-      )}
-
-      {/* My Pets Section */}
-      <View style={styles.sectionRow}>
-        <Text style={[styles.sectionTitle, { color: theme.text }]}>
-          My Pets
-        </Text>
-        <TouchableOpacity
-          onPress={() => setShowAddForm(!showAddForm)}
-          style={[
-            styles.addBtn,
-            { backgroundColor: showAddForm ? theme.error : theme.primary },
-          ]}
-        >
-          <Text style={styles.addBtnText}>
-            {showAddForm ? "✕" : "+ Add Pet"}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Add Pet Form */}
-      {showAddForm && (
-        <Card style={styles.addFormCard}>
-          <Text style={[styles.formLabel, { color: theme.text }]}>
-            Pet Name
-          </Text>
-          <TextInput
-            style={[
-              styles.input,
-              {
-                color: theme.text,
-                borderColor: theme.border,
-                backgroundColor: theme.surface || theme.background,
-              },
-            ]}
-            placeholder="e.g. Buddy, Whiskers..."
-            placeholderTextColor={theme.textSecondary}
-            value={newPetName}
-            onChangeText={setNewPetName}
-            autoFocus
-          />
-
-          <Text
-            style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}
-          >
-            Breed (optional)
-          </Text>
-          <TextInput
-            style={[
-              styles.input,
-              {
-                color: theme.text,
-                borderColor: theme.border,
-                backgroundColor: theme.surface || theme.background,
-              },
-            ]}
-            placeholder="Unknown? Use Breed Detection later"
-            placeholderTextColor={theme.textSecondary}
-            value={newPetBreed}
-            onChangeText={setNewPetBreed}
-          />
-
-          <TouchableOpacity
-            onPress={() => choosePhoto((asset) => asset && setNewPetPhoto(asset))}
-            style={[styles.photoRow, { borderColor: theme.border }]}
-            activeOpacity={0.8}
-          >
-            <PetAvatar pet={{ species: newPetSpecies }} uri={newPetPhoto?.uri} size={40} />
-            <Text style={[styles.photoText, { color: theme.primary }]}>
-              {newPetPhoto ? "Change photo" : "Add a photo (optional)"}
-            </Text>
-          </TouchableOpacity>
-
-          <Text
-            style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}
-          >
-            Species
-          </Text>
-          <View style={styles.speciesRow}>
-            <TouchableOpacity
-              onPress={() => setNewPetSpecies("Cat")}
-              style={[
-                styles.speciesBtn,
-                newPetSpecies === "Cat" && [
-                  styles.speciesBtnActive,
-                  { backgroundColor: "#dbeafe", borderColor: "#3b82f6" },
-                ],
-                newPetSpecies !== "Cat" && { borderColor: theme.border },
-              ]}
-            >
-              <Text style={styles.speciesEmoji}>🐱</Text>
-              <Text
-                style={[
-                  styles.speciesLabel,
-                  {
-                    color:
-                      newPetSpecies === "Cat" ? "#1d4ed8" : theme.textSecondary,
-                    fontWeight: newPetSpecies === "Cat" ? "700" : "500",
-                  },
-                ]}
-              >
-                Cat
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setNewPetSpecies("Dog")}
-              style={[
-                styles.speciesBtn,
-                newPetSpecies === "Dog" && [
-                  styles.speciesBtnActive,
-                  { backgroundColor: "#fef3c7", borderColor: "#f59e0b" },
-                ],
-                newPetSpecies !== "Dog" && { borderColor: theme.border },
-              ]}
-            >
-              <Text style={styles.speciesEmoji}>🐶</Text>
-              <Text
-                style={[
-                  styles.speciesLabel,
-                  {
-                    color:
-                      newPetSpecies === "Dog" ? "#b45309" : theme.textSecondary,
-                    fontWeight: newPetSpecies === "Dog" ? "700" : "500",
-                  },
-                ]}
-              >
-                Dog
-              </Text>
-            </TouchableOpacity>
+        {/* First-load skeleton — shown only until initial data arrives */}
+        {initialLoading ? (
+          <View accessibilityLabel="Loading your pets..." accessibilityRole="progressbar">
+            <View style={styles.statsRow}>
+              <Skeleton width={null} height={112} radius={radius.lg} style={styles.flex1} />
+              <Skeleton width={null} height={112} radius={radius.lg} style={styles.flex1} />
+            </View>
+            <Skeleton height={86} radius={radius.lg} style={styles.skeletonGap} />
+            <SkeletonList count={3} />
           </View>
+        ) : (
+          <>
+            <View style={styles.statsRow}>
+              <StatCard value={pets.length} label="Pets" icon="paw" tone="mint" countUp index={0} />
+              <StatCard value={history.length} label="AI Scans" icon="scan-outline" tone="lavender" countUp index={1} />
+            </View>
 
-          <Button
-            title={addingPet ? "Adding..." : "✓ Add Pet"}
-            onPress={handleAddPet}
-            disabled={addingPet || !newPetName.trim()}
-            loading={addingPet}
-            style={{ marginTop: 16 }}
-          />
-        </Card>
-      )}
-
-      {/* Pet List */}
-      {pets.length === 0 && !showAddForm ? (
-        <Card style={styles.emptyCard}>
-          <Text style={styles.emptyEmoji}>🐾</Text>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            No pets yet
-          </Text>
-          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-            Add your first pet to start using AI health tools
-          </Text>
-        </Card>
-      ) : (
-        pets.map((pet) => {
-          const petHistory = history.filter((h) => h.pet_id === pet.id);
-          const healthStatus = getHealthStatus(petHistory);
-          return (
-            <TouchableOpacity
-              key={pet.id}
-              onPress={() =>
-                navigation.navigate("PetDetail", {
-                  petId: pet.id,
-                  petName: pet.name,
-                  petSpecies: pet.species,
-                  petBreed: pet.breed,
-                  petAvatar: pet.avatar_url || null,
-                })
-              }
-              activeOpacity={0.8}
-              style={[
-                { position: "relative" },
-                menuPetId === pet.id && { zIndex: 100, elevation: 10 }
-              ]}
-            >
-              <Card
-                style={[
-                  styles.petCard,
-                  menuPetId === pet.id && { zIndex: 100, elevation: 10 }
-                ]}
-              >
-                <View style={styles.petLeft}>
-                  <PetAvatar pet={pet} size={44} style={pet.avatar_url ? null : styles.petEmoji} />
-                  <View style={styles.petInfo}>
-                    <View style={styles.petNameRow}>
-                      <Text style={[styles.petName, { color: theme.text }]}>
-                        {pet.name}
-                      </Text>
-                      <View
-                        style={[
-                          styles.healthBadge,
-                          { backgroundColor: healthStatus.color },
-                        ]}
-                      >
-                        <Text style={styles.healthBadgeEmoji}>{healthStatus.emoji}</Text>
-                        <Text
-                          style={[
-                            styles.healthBadgeText,
-                            { color: healthStatus.textColor },
-                          ]}
-                        >
-                          {healthStatus.label}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={[
-                        styles.petSpecies,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      {pet.species || "Pet"}
-                      {pet.breed ? ` · ${pet.breed}` : ""}
-                    </Text>
-                    {petHistory.length > 0 && (
-                      <Text
-                        style={[
-                          styles.petScans,
-                          { color: theme.primary },
-                        ]}
-                      >
-                        {petHistory.length} AI scan
-                        {petHistory.length !== 1 ? "s" : ""}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-                <View style={styles.petRight}>
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      showPetMenu(pet);
-                    }}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    style={styles.menuBtn}
+            {/* Quick AI health checks (pet can be chosen on the next screen) */}
+            <SectionTitle title="AI Health Checks" icon="sparkles" subtitle="Pick a check, then choose your pet" />
+            <View style={styles.toolsRow}>
+              {AI_TOOLS.map((tool, i) => {
+                const Icon = tool.family === "mci" ? MaterialCommunityIcons : Ionicons;
+                return (
+                  <Card
+                    key={tool.screen}
+                    index={2 + i}
+                    tint="lavender"
+                    elevated={false}
+                    onPress={() => navigation.navigate(tool.screen)}
+                    accessibilityLabel={tool.label}
+                    style={styles.toolCard}
                   >
-                    <Text style={[styles.menuDots, { color: theme.textSecondary }]}>⋮</Text>
-                  </TouchableOpacity>
-                </View>
-                {menuPetId === pet.id && (
-                  <>
-                    <TouchableOpacity
-                      style={styles.menuOverlay}
-                      activeOpacity={1}
-                      onPress={() => setMenuPetId(null)}
-                    />
-                    <View style={[styles.menuDropdown, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                      <TouchableOpacity
-                        style={styles.menuItem}
-                        onPress={() => handleEditPet(pet)}
-                      >
-                        <Text style={[styles.menuItemText, { color: theme.text }]}>Edit</Text>
-                      </TouchableOpacity>
-                      <View style={[styles.menuDivider, { backgroundColor: theme.border }]} />
-                      <TouchableOpacity
-                        style={styles.menuItem}
-                        onPress={() => handleDeletePet(pet)}
-                      >
-                        <Text style={[styles.menuItemText, { color: "#ef4444" }]}>Remove</Text>
-                      </TouchableOpacity>
+                    <View style={[styles.toolIcon, { backgroundColor: theme.surface }]}>
+                      <Icon name={tool.icon} size={22} color={lavender.fg} />
                     </View>
-                  </>
+                    <Text style={[type.smallStrong, { color: lavender.fg }]} numberOfLines={1}>
+                      {tool.label}
+                    </Text>
+                  </Card>
+                );
+              })}
+            </View>
+
+            {loadError ? (
+              <ErrorState compact message={loadError} onRetry={() => load({ forceRefresh: true })} />
+            ) : null}
+
+            {/* My Pets Section */}
+            {/* Raised above the following cards so the Add Pet burst isn't covered. */}
+            <View style={styles.sectionRow} collapsable={false}>
+              <SectionTitle title="My Pets" icon="heart" style={styles.sectionTitle} />
+              <View style={styles.addSlot}>
+                {showAddForm ? (
+                  <IconButton
+                    name="close"
+                    variant="danger"
+                    size="sm"
+                    onPress={() => setShowAddForm(false)}
+                    accessibilityLabel="Close add pet form"
+                  />
+                ) : (
+                  <Button title="Add Pet" icon="add" size="sm" onPress={() => setShowAddForm(true)} />
                 )}
-              </Card>
-            </TouchableOpacity>
-          );
-        })
-      )}
-      {/* Edit Name Modal */}
-      {editingPet && (
-        <Modal
-          transparent
-          animationType="fade"
-          visible={!!editingPet}
-          onRequestClose={closeEdit}
-        >
-          <TouchableOpacity
-            style={styles.modalOverlay}
-            activeOpacity={1}
-            onPress={closeEdit}
-          >
-            <View
-              style={[styles.modalContent, { backgroundColor: theme.card }]}
-              onStartShouldSetResponder={() => true}
-            >
-              <Text style={[styles.modalTitle, { color: theme.text }]}>
-                ✏️ Edit Pet Details
-              </Text>
-
-              <TouchableOpacity
-                onPress={() => choosePhoto((asset) => asset && setEditPhoto(asset))}
-                style={[styles.photoRow, { borderColor: theme.border, marginTop: 0, marginBottom: 12 }]}
-                activeOpacity={0.8}
-              >
-                <PetAvatar pet={editingPet} uri={editPhoto?.uri} size={48} />
-                <Text style={[styles.photoText, { color: theme.primary }]}>
-                  {editPhoto || editingPet.avatar_url ? "Change photo" : "Add a photo"}
-                </Text>
-              </TouchableOpacity>
-
-              <Text style={[styles.formLabel, { color: theme.text, marginBottom: 6 }]}>
-                Pet Name
-              </Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    color: theme.text,
-                    borderColor: theme.border,
-                    backgroundColor: theme.surface || theme.background,
-                    marginBottom: 12,
-                  },
-                ]}
-                value={editName}
-                onChangeText={setEditName}
-                placeholder="New name"
-                placeholderTextColor={theme.textSecondary}
-                autoFocus
-              />
-
-              <Text style={[styles.formLabel, { color: theme.text, marginBottom: 6 }]}>
-                Breed
-              </Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    color: theme.text,
-                    borderColor: theme.border,
-                    backgroundColor: theme.surface || theme.background,
-                  },
-                ]}
-                value={editBreed}
-                onChangeText={setEditBreed}
-                placeholder="Breed"
-                placeholderTextColor={theme.textSecondary}
-              />
-
-              <Text style={[styles.formLabel, { color: theme.text, marginTop: 12 }]}>
-                Species
-              </Text>
-              <View style={styles.speciesRow}>
-                {["Cat", "Dog"].map((sp) => (
-                  <TouchableOpacity
-                    key={sp}
-                    onPress={() => setEditSpecies(sp)}
-                    style={[
-                      styles.speciesBtn,
-                      { paddingVertical: 8 },
-                      editSpecies === sp
-                        ? sp === "Cat"
-                          ? { backgroundColor: "#dbeafe", borderColor: "#3b82f6" }
-                          : { backgroundColor: "#fef3c7", borderColor: "#f59e0b" }
-                        : { borderColor: theme.border },
-                    ]}
-                  >
-                    <Text style={styles.speciesEmoji}>{sp === "Cat" ? "🐱" : "🐶"}</Text>
-                    <Text
-                      style={[
-                        styles.speciesLabel,
-                        {
-                          color:
-                            editSpecies === sp
-                              ? sp === "Cat" ? "#1d4ed8" : "#b45309"
-                              : theme.textSecondary,
-                          fontWeight: editSpecies === sp ? "700" : "500",
-                        },
-                      ]}
-                    >
-                      {sp}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={styles.modalBtnRow}>
-                <Button
-                  title="Cancel"
-                  onPress={closeEdit}
-                  variant="secondary"
-                  size="sm"
-                  disabled={savingEdit}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  title="Save"
-                  onPress={handleRenamePet}
-                  disabled={!editName.trim()}
-                  loading={savingEdit}
-                  size="sm"
-                  style={{ flex: 1 }}
-                />
+                <SuccessBurst play={addBurst} size={120} />
               </View>
             </View>
-          </TouchableOpacity>
-        </Modal>
+
+            {/* Add Pet Form */}
+            {showAddForm && (
+              <Animated.View entering={FadeInDown.springify().damping(18)} exiting={FadeOut.duration(150)}>
+                <Card style={styles.addFormCard}>
+                  <View style={styles.formHeader}>
+                    <View style={[styles.formHeaderIcon, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}>
+                      <Ionicons name="paw" size={18} color={theme.primary} />
+                    </View>
+                    <View style={styles.flex1}>
+                      <Text style={[type.title, { color: theme.text }]}>New furry friend</Text>
+                      <Text style={[type.small, { color: theme.textSecondary }]}>Only the name is required.</Text>
+                    </View>
+                  </View>
+
+                  <Input
+                    label="Pet Name"
+                    placeholder="e.g. Buddy, Whiskers..."
+                    leftIcon="paw-outline"
+                    value={newPetName}
+                    onChangeText={setNewPetName}
+                    autoCapitalize="words"
+                    autoFocus
+                  />
+                  <Input
+                    label="Breed (optional)"
+                    placeholder="Unknown? Use Breed Detection later"
+                    leftIcon="ribbon-outline"
+                    value={newPetBreed}
+                    onChangeText={setNewPetBreed}
+                    autoCapitalize="words"
+                  />
+                  <Input
+                    label="Age in years (optional)"
+                    placeholder="e.g. 2, or 0.25 for a 3-month-old"
+                    leftIcon="calendar-outline"
+                    value={newPetAge}
+                    onChangeText={setNewPetAge}
+                    keyboardType="decimal-pad"
+                    maxLength={5}
+                  />
+
+                  <PhotoPickRow
+                    uri={newPetPhoto?.uri}
+                    species={newPetSpecies}
+                    name={newPetName}
+                    label={newPetPhoto ? "Change photo" : "Add a photo (optional)"}
+                    onPress={() => choosePhoto((asset) => asset && setNewPetPhoto(asset))}
+                  />
+
+                  <Text style={[type.smallStrong, styles.fieldLabel, { color: theme.text }]}>Species</Text>
+                  <SpeciesToggle value={newPetSpecies} onChange={setNewPetSpecies} />
+
+                  <Button
+                    title={addingPet ? "Adding..." : "Add Pet"}
+                    icon="checkmark-circle"
+                    onPress={handleAddPet}
+                    disabled={addingPet || !newPetName.trim()}
+                    loading={addingPet}
+                    fullWidth
+                    style={styles.formCta}
+                  />
+                </Card>
+              </Animated.View>
+            )}
+
+            {/* Pet List */}
+            {pets.length === 0 && !showAddForm && !loadError ? (
+              <EmptyState
+                mascot="cat"
+                title="No pets yet"
+                message="Add your first pet to start using AI health tools 🐾"
+                action={{ label: "Add Pet", icon: "add", onPress: () => setShowAddForm(true) }}
+              />
+            ) : (
+              pets.map((pet, i) => {
+                const petHistory = history.filter((h) => h.pet_id === pet.id);
+                const healthStatus = getHealthStatus(petHistory);
+                const look = HEALTH_LOOK[healthStatus.label] || HEALTH_LOOK.Healthy;
+                const menuOpen = menuPetId === pet.id;
+                return (
+                  <Card
+                    key={pet.id}
+                    index={i}
+                    onPress={() =>
+                      navigation.navigate("PetDetail", {
+                        petId: pet.id,
+                        petName: pet.name,
+                        petSpecies: pet.species,
+                        petBreed: pet.breed,
+                        petAvatar: pet.avatar_url || null,
+                      })
+                    }
+                    accessibilityLabel={`Open ${pet.name}, ${healthStatus.label}`}
+                  >
+                    <View style={styles.petRow}>
+                      <Avatar
+                        uri={pet.avatar_url}
+                        name={pet.name}
+                        species={isDogSpecies(pet.species) ? "dog" : "cat"}
+                        size={56}
+                      />
+                      <View style={styles.flex1}>
+                        <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
+                          {pet.name}
+                        </Text>
+                        <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>
+                          {pet.species || "Pet"}
+                          {pet.breed ? ` · ${pet.breed}` : ""}
+                        </Text>
+                        <View style={styles.petMeta}>
+                          <Badge label={healthStatus.label} tone={look.tone} icon={look.icon} size="sm" />
+                          {petHistory.length > 0 && (
+                            <View style={styles.scanCount}>
+                              <Ionicons name="sparkles" size={11} color={theme.primary} />
+                              <Text style={[type.caption, { color: theme.primary }]}>
+                                {petHistory.length} AI scan
+                                {petHistory.length !== 1 ? "s" : ""}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+                      <IconButton
+                        name={menuOpen ? "close" : "ellipsis-vertical"}
+                        variant={menuOpen ? "soft" : "ghost"}
+                        size="sm"
+                        color={menuOpen ? undefined : theme.textSecondary}
+                        onPress={() => showPetMenu(pet)}
+                        accessibilityLabel={menuOpen ? `Close options for ${pet.name}` : `More options for ${pet.name}`}
+                      />
+                    </View>
+                    {menuOpen && (
+                      <Animated.View
+                        entering={FadeInDown.springify().damping(18)}
+                        style={[styles.menuRow, { borderTopColor: theme.border }]}
+                      >
+                        <Button
+                          title="Edit"
+                          icon="create-outline"
+                          variant="soft"
+                          size="sm"
+                          onPress={() => handleEditPet(pet)}
+                          style={styles.flex1}
+                        />
+                        <Button
+                          title="Remove"
+                          icon={<Ionicons name="trash-outline" size={15} color={theme.error} />}
+                          variant="secondary"
+                          size="sm"
+                          textStyle={{ color: theme.error }}
+                          onPress={() => handleDeletePet(pet)}
+                          style={styles.flex1}
+                        />
+                      </Animated.View>
+                    )}
+                  </Card>
+                );
+              })
+            )}
+          </>
+        )}
+      </Screen>
+      </KeyboardAvoidingView>
+
+      {/* Edit Pet sheet — an absolutely-positioned overlay instead of an RN
+          <Modal>: in dev builds, hardware-keyboard presses inside a Modal also
+          reach the dev-menu shortcut handler, so typing "rr" reloaded the app. */}
+      {editingPet && (
+        <Animated.View
+          entering={FadeIn.duration(180)}
+          exiting={FadeOut.duration(180)}
+          style={[styles.overlayRoot, { backgroundColor: theme.overlay }]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeEdit}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          />
+          {/* Android runs edge-to-edge (the window isn't resized for the
+              keyboard), so pad on both platforms; the sheet scrolls when the
+              keyboard leaves too little room for it. */}
+          <KeyboardAvoidingView
+            style={styles.sheetHost}
+            behavior={KEYBOARD_BEHAVIOR}
+            pointerEvents="box-none"
+          >
+            <Animated.View
+              entering={SlideInDown.springify().damping(20).stiffness(170)}
+              exiting={SlideOutDown.duration(200)}
+              style={[
+                styles.sheet,
+                {
+                  backgroundColor: theme.card,
+                  borderTopLeftRadius: radius.xxl,
+                  borderTopRightRadius: radius.xxl,
+                  borderColor: theme.border,
+                },
+                shadow.lg,
+              ]}
+              onStartShouldSetResponder={() => true}
+            >
+              <View style={[styles.grabber, { backgroundColor: theme.borderStrong }]} />
+              <ScrollView
+                contentContainerStyle={styles.sheetScroll}
+                keyboardShouldPersistTaps="handled"
+                bounces={false}
+              >
+                <View style={styles.sheetHeader}>
+                  <Text style={[type.h2, styles.flex1, { color: theme.text }]} accessibilityRole="header">
+                    ✏️ Edit Pet Details
+                  </Text>
+                  <IconButton
+                    name="close"
+                    variant="surface"
+                    size="sm"
+                    onPress={closeEdit}
+                    disabled={savingEdit}
+                    accessibilityLabel="Close"
+                  />
+                </View>
+
+                <PhotoPickRow
+                  uri={editPhoto?.uri || editingPet.avatar_url}
+                  species={editSpecies}
+                  name={editName || editingPet.name}
+                  size={52}
+                  label={editPhoto || editingPet.avatar_url ? "Change photo" : "Add a photo"}
+                  onPress={() => choosePhoto((asset) => asset && setEditPhoto(asset))}
+                />
+
+                <Input
+                  label="Pet Name"
+                  value={editName}
+                  onChangeText={setEditName}
+                  placeholder="New name"
+                  leftIcon="paw-outline"
+                  autoCapitalize="words"
+                  autoFocus
+                />
+                <Input
+                  label="Breed"
+                  value={editBreed}
+                  onChangeText={setEditBreed}
+                  placeholder="Breed"
+                  leftIcon="ribbon-outline"
+                  autoCapitalize="words"
+                />
+                <Input
+                  label="Age in years"
+                  value={editAge}
+                  onChangeText={setEditAge}
+                  placeholder="e.g. 2, or 0.25 for a 3-month-old"
+                  leftIcon="calendar-outline"
+                  keyboardType="decimal-pad"
+                  maxLength={5}
+                />
+
+                <Text style={[type.smallStrong, styles.fieldLabel, { color: theme.text }]}>Species</Text>
+                <SpeciesToggle value={editSpecies} onChange={setEditSpecies} compact />
+
+                <View style={styles.sheetBtnRow}>
+                  <Button
+                    title="Cancel"
+                    onPress={closeEdit}
+                    variant="secondary"
+                    disabled={savingEdit}
+                    style={styles.flex1}
+                  />
+                  <Button
+                    title="Save"
+                    icon="checkmark-circle"
+                    onPress={handleRenamePet}
+                    disabled={!editName.trim()}
+                    loading={savingEdit}
+                    style={styles.flex1}
+                  />
+                </View>
+              </ScrollView>
+            </Animated.View>
+          </KeyboardAvoidingView>
+        </Animated.View>
       )}
-      </>
-      )}
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingTop: 60, paddingBottom: 40 },
-  back: { fontSize: 15, fontWeight: "600", marginBottom: 12 },
-  title: { fontSize: 24, fontWeight: "800", marginBottom: 6 },
-  subtitle: { fontSize: 13, lineHeight: 20, marginBottom: 20 },
+  flex1: { flex: 1 },
 
-  // First-load spinner
-  loadingContainer: {
-    flex: 1,
+  // Loading
+  skeletonGap: { marginTop: 16, marginBottom: 8 },
+
+  // Stats + tools
+  statsRow: { flexDirection: "row", gap: 12 },
+  toolsRow: { flexDirection: "row", gap: 10 },
+  toolCard: { flex: 1, alignItems: "center", gap: 8, paddingVertical: 14, paddingHorizontal: 6 },
+  toolIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+
+  // Section header
+  sectionRow: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 60,
-    gap: 14,
+    justifyContent: "space-between",
+    marginTop: 20,
+    marginBottom: 10,
+    zIndex: 10,
+    elevation: 10,
   },
-  loadingText: { fontSize: 13, fontWeight: "600" },
+  sectionTitle: { marginTop: 0, marginBottom: 0, flex: 1 },
+  addSlot: { alignItems: "center", justifyContent: "center" },
 
-  // Stats
-  statsRow: { flexDirection: "row", gap: 10, marginBottom: 24 },
-  statCard: { flex: 1, alignItems: "center", paddingVertical: 16 },
-  emoji: { fontSize: 22, marginBottom: 4 },
-  statNum: { fontSize: 20, fontWeight: "800" },
-  statLabel: { fontSize: 11, marginTop: 2 },
-
-  // Quick tools
-  toolsRow: { flexDirection: "row", gap: 10, marginTop: -12, marginBottom: 20 },
-  toolCard: { alignItems: "center", paddingVertical: 12 },
-  toolEmoji: { fontSize: 22, marginBottom: 4 },
-  toolLabel: { fontSize: 12, fontWeight: "700" },
-  errorCard: { borderWidth: 1.5, marginBottom: 12 },
-  errorText: { fontSize: 13, fontWeight: "600", textAlign: "center" },
+  // Add form
+  addFormCard: { marginBottom: 10 },
+  formHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
+  formHeaderIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
+  fieldLabel: { marginTop: 14, marginBottom: 8 },
+  formCta: { marginTop: 18 },
 
   // Photo picker
   photoRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    marginTop: 12,
+    marginTop: 4,
     padding: 10,
     borderWidth: 1.5,
     borderStyle: "dashed",
-    borderRadius: 12,
   },
-  photoText: { fontSize: 14, fontWeight: "600" },
+  photoIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
 
-  // Section header
-  sectionRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  sectionTitle: { fontSize: 17, fontWeight: "700" },
-  addBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  addBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
-
-  // Add form
-  addFormCard: { marginBottom: 12 },
-  formLabel: { fontSize: 13, fontWeight: "600", marginBottom: 6 },
-  input: {
-    borderWidth: 1.5,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 15,
-  },
+  // Species
   speciesRow: { flexDirection: "row", gap: 10 },
-  speciesBtn: {
+  speciesTile: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 12,
-    borderRadius: 12,
+    gap: 8,
+    paddingVertical: 14,
     borderWidth: 2,
-    gap: 6,
   },
-  speciesBtnActive: {},
-  speciesEmoji: { fontSize: 20 },
-  speciesLabel: { fontSize: 14 },
-
-  // Empty state
-  emptyCard: { alignItems: "center", padding: 30 },
-  emptyEmoji: { fontSize: 48, marginBottom: 8 },
-  emptyTitle: { fontSize: 16, fontWeight: "700", marginBottom: 4 },
-  emptyText: { fontSize: 13, textAlign: "center" },
+  speciesTileCompact: { paddingVertical: 10 },
+  speciesEmoji: { fontSize: 22 },
 
   // Pet cards
-  petCard: {
+  petRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  petMeta: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 6 },
+  scanCount: { flexDirection: "row", alignItems: "center", gap: 3 },
+  menuRow: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 4,
+    gap: 10,
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  petLeft: { flexDirection: "row", alignItems: "center", flex: 1, gap: 12 },
-  petEmoji: { fontSize: 36 },
-  petInfo: { flex: 1 },
-  petNameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  petName: { fontSize: 16, fontWeight: "700" },
-  healthBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 20,
-    gap: 3,
-  },
-  healthBadgeEmoji: { fontSize: 8 },
-  healthBadgeText: { fontSize: 10, fontWeight: "700" },
-  petSpecies: { fontSize: 12, marginTop: 2 },
-  petScans: { fontSize: 11, fontWeight: "600", marginTop: 2 },
-  petRight: { alignItems: "center" },
-  menuBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  menuDots: { fontSize: 22, fontWeight: "900", lineHeight: 24 },
-  menuDropdown: {
-    position: "absolute",
-    right: 16,
-    top: 50,
-    borderRadius: 12,
-    borderWidth: 1,
-    elevation: 8,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    zIndex: 200,
-    minWidth: 80,
-  },
-  menuOverlay: {
-    position: "absolute",
-    top: -1000,
-    bottom: -1000,
-    left: -1000,
-    right: -1000,
-    zIndex: 199,
-  },
-  menuItem: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  menuItemText: { fontSize: 14, fontWeight: "600" },
-  menuDivider: { height: 1 },
 
-  // Edit modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 30,
+  // Edit sheet (in-screen overlay)
+  overlayRoot: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 1000,
+    elevation: 1000,
   },
-  modalContent: {
+  sheetHost: { flex: 1, justifyContent: "flex-end" },
+  sheet: {
     width: "100%",
-    borderRadius: 20,
-    padding: 24,
+    maxHeight: "92%",
+    flexShrink: 1,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    overflow: "hidden",
   },
-  modalTitle: { fontSize: 18, fontWeight: "800", marginBottom: 16 },
-  modalBtnRow: { flexDirection: "row", gap: 10, marginTop: 16 },
+  grabber: { width: 44, height: 5, borderRadius: 3, alignSelf: "center", marginTop: 10 },
+  sheetScroll: { padding: 20, paddingTop: 12, paddingBottom: 28 },
+  sheetHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
+  sheetBtnRow: { flexDirection: "row", gap: 10, marginTop: 20 },
 });

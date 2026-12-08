@@ -112,16 +112,3 @@ export const setCachedVaccinations = (data) => _write(KEYS.vaccinations, data);
 
 /** Invalidate vaccination cache (call after adding a new record). */
 export const invalidateVaccinationsCache = () => _remove(KEYS.vaccinations);
-
-// ── Full invalidation ─────────────────────────────────────────────────────────
-
-/**
- * Wipe every pet-health cache entry.
- * Useful after logout or major data changes.
- * @param {string[]} [petIds] Known pet IDs to clear per-pet AI caches for.
- */
-export const invalidateAllPetHealthCache = async (petIds = []) => {
-  const keys = [KEYS.pets, KEYS.aiAll, KEYS.vaccinations];
-  petIds.forEach((id) => keys.push(KEYS.aiPet(id)));
-  return _remove(...keys);
-};
