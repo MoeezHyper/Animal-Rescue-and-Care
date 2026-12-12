@@ -18,6 +18,7 @@ Pillow==12.3.0            # version installed and tested in the venv
 
 # Audio processing
 librosa==0.10.2
+soundfile==0.14.0         # (pin) imported directly: in-memory WAV/FLAC/OGG/MP3 decoding
 imageio-ffmpeg==0.5.1     # ffmpeg fallback for m4a/aac/webm/3gp recordings
 
 # Deep learning
@@ -39,3 +40,4 @@ pymupdf==1.24.10
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 # before `pip install -r requirements.txt`. Local installs are unaffected.
 ultralytics==8.4.41
+opencv-python==4.11.0.86  # (pin) imported directly (cv2.imdecode); also an ultralytics dependency

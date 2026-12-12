@@ -5,31 +5,69 @@
 // tabBarLabel (or title / route name), tabBarAccessibilityLabel, tabBarBadge.
 // It is laid out BELOW the screens (not absolutely positioned), so screen
 // content is never hidden behind it.
+// Motion (UI thread, transform/opacity only, static with OS Reduce Motion):
+// the pill slides to the active tab, the active icon does a little hop, the
+// paw accent pops in with a wiggle, and icons squish slightly while pressed.
 import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
-  ZoomIn,
+  Easing,
+  Keyframe,
   ZoomOut,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { PawIcon } from './Paw';
+import { ReduceMotion, spring, timing } from './motion';
+
+// Paw accent: pops in past full size with a little wiggle, then settles.
+const PAW_IN = new Keyframe({
+  0: { opacity: 0, transform: [{ scale: 0.2 }, { rotate: '-30deg' }] },
+  60: { opacity: 1, transform: [{ scale: 1.25 }, { rotate: '24deg' }], easing: Easing.out(Easing.quad) },
+  100: { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }], easing: Easing.inOut(Easing.quad) },
+})
+  .delay(60)
+  .duration(320)
+  .reduceMotion(ReduceMotion.System);
+const PAW_OUT = ZoomOut.duration(120).reduceMotion(ReduceMotion.System);
 
 function TabItem({ route, options, focused, onPress, onLongPress }) {
   const { theme, font, motion } = useTheme();
   const f = useSharedValue(focused ? 1 : 0);
+  const hop = useSharedValue(0);
+  const pressed = useSharedValue(0);
+  const mounted = useRef(false);
 
   useEffect(() => {
-    f.value = withSpring(focused ? 1 : 0, motion.springBouncy);
-  }, [focused, f, motion.springBouncy]);
+    f.value = withSpring(focused ? 1 : 0, spring(motion.spring));
+    // Hop only when the tab becomes active (not on first render).
+    if (focused && mounted.current) {
+      hop.value = withSequence(
+        withTiming(1, timing(130, Easing.out(Easing.quad))),
+        withSpring(0, spring(motion.springRelease)),
+      );
+    }
+    mounted.current = true;
+  }, [focused, f, hop, motion.spring, motion.springRelease]);
 
   const iconStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: interpolate(f.value, [0, 1], [0, -1.5]) }, { scale: interpolate(f.value, [0, 1], [1, 1.12]) }],
+    transform: [
+      { translateY: interpolate(f.value, [0, 1], [0, -1.5]) - hop.value * 5 },
+      { scale: interpolate(f.value, [0, 1], [1, 1.12]) + hop.value * 0.06 - pressed.value * 0.1 },
+    ],
   }));
+  const onPressIn = () => {
+    pressed.value = withTiming(1, timing(motion.pressIn));
+  };
+  const onPressOut = () => {
+    pressed.value = withSpring(0, spring(motion.springRelease));
+  };
 
   const color = focused ? theme.tabBarActive : theme.tabBarInactive;
   const rawLabel = options.tabBarLabel ?? options.title ?? route.name;
@@ -40,6 +78,8 @@ function TabItem({ route, options, focused, onPress, onLongPress }) {
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       accessibilityRole="tab"
       accessibilityState={{ selected: focused }}
       accessibilityLabel={options.tabBarAccessibilityLabel || label}
@@ -49,7 +89,7 @@ function TabItem({ route, options, focused, onPress, onLongPress }) {
       <Animated.View style={[styles.iconWrap, iconStyle]}>
         {options.tabBarIcon ? options.tabBarIcon({ focused, color, size: 22 }) : null}
         {focused ? (
-          <Animated.View entering={ZoomIn.springify().damping(12)} exiting={ZoomOut.duration(120)} style={styles.paw}>
+          <Animated.View entering={PAW_IN} exiting={PAW_OUT} style={styles.paw}>
             <PawIcon size={11} color={theme.primary} style={styles.pawTilt} />
           </Animated.View>
         ) : null}
@@ -102,9 +142,9 @@ export function FloatingTabBar({ state, descriptors, navigation }) {
       placed.current = true;
       x.value = state.index * tabW;
     } else {
-      x.value = withSpring(state.index * tabW, motion.spring);
+      x.value = withSpring(state.index * tabW, spring(motion.springSlide));
     }
-  }, [state.index, tabW, x, motion.spring]);
+  }, [state.index, tabW, x, motion.springSlide]);
 
   const pillStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
 

@@ -15,6 +15,7 @@ import {
   SPECIES_OPTIONS, GENDER_OPTIONS, SIZE_OPTIONS, MAX_ADOPTION_IMAGES,
 } from '../../utils/adoption';
 import { errorMessage, useMountedRef } from '../../utils/screenHelpers';
+import { invalidateAdoptionQueries } from '../../utils/queryKeys';
 
 // ── Local primitives ─────────────────────────────────────────────────────────
 
@@ -234,11 +235,13 @@ export default function PostAdoptionScreen({ navigation, route }) {
       if (editing) {
         if (removed.length) fd.append('remove_images', JSON.stringify(removed));
         await adoptionApi.updateListing(editing.id, fd);
+        invalidateAdoptionQueries();
         toast.success('Your listing has been updated.', { emoji: '✅' });
         if (mounted.current) navigation.goBack();
       } else {
         if (petId) fd.append('pet_id', petId);
         const res = await adoptionApi.createListing(fd);
+        invalidateAdoptionQueries();
         toast.success(`${fields.pet_name} is now listed for adoption!`, { emoji: '🏡', duration: 3500 });
         const newId = res.data?.listing?.id;
         if (mounted.current) {

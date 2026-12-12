@@ -5,31 +5,51 @@
 //   <SkeletonText lines={3} />
 //   <SkeletonCard />            avatar + two lines, card-shaped
 //   <SkeletonList count={4} />  a stack of SkeletonCards
+//
+// Performance: every Skeleton on screen shares ONE looping clock (a module
+// level shared value), so 16 placeholders cost one animation, not 16, and the
+// shine sweeps in sync. The clock runs only while at least one skeleton is on
+// a focused screen, and with OS Reduce Motion the blocks are static (no shine).
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   Easing,
   cancelAnimation,
+  makeMutable,
   useAnimatedStyle,
-  useSharedValue,
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
+import { useLoopActive } from './motion';
+
+const shimmer = makeMutable(0);
+let shimmerUsers = 0;
+
+function useSharedShimmer(active) {
+  useEffect(() => {
+    if (!active) return undefined;
+    shimmerUsers += 1;
+    if (shimmerUsers === 1) {
+      shimmer.value = 0;
+      shimmer.value = withRepeat(withTiming(1, { duration: 1250, easing: Easing.inOut(Easing.quad) }), -1, false);
+    }
+    return () => {
+      shimmerUsers -= 1;
+      if (shimmerUsers === 0) cancelAnimation(shimmer);
+    };
+  }, [active]);
+}
 
 export function Skeleton({ width = '100%', height = 14, radius: r, style }) {
   const { theme, radius } = useTheme();
+  const active = useLoopActive();
   const [w, setW] = useState(0);
-  const x = useSharedValue(0);
-
-  useEffect(() => {
-    x.value = withRepeat(withTiming(1, { duration: 1250, easing: Easing.inOut(Easing.quad) }), -1, false);
-    return () => cancelAnimation(x);
-  }, [x]);
+  useSharedShimmer(active);
 
   const shine = useAnimatedStyle(() => ({
-    transform: [{ translateX: -w + x.value * w * 2 }],
+    transform: [{ translateX: -w + shimmer.value * w * 2 }],
   }));
 
   return (
@@ -42,7 +62,7 @@ export function Skeleton({ width = '100%', height = 14, radius: r, style }) {
         style,
       ]}
     >
-      {w > 0 ? (
+      {active && w > 0 ? (
         <Animated.View style={[StyleSheet.absoluteFill, { width: w }, shine]}>
           <LinearGradient
             colors={['transparent', theme.skeletonHighlight, 'transparent']}

@@ -3,47 +3,69 @@
 //   <StatCard value={12} label="Pending" emoji="⏳" tone="butter" countUp onPress={…} />
 //   <StatCard value="PKR 4,500" label="Raised" icon="cash-outline" tone="peach" />
 // Lay out several in a row: wrap them in <View style={{ flexDirection: 'row', gap: 12 }}>.
-// `countUp` animates numeric values from 0 once on mount (~700 ms).
-import React, { useEffect, useRef, useState } from 'react';
+// `countUp` animates numeric values: from 0 on mount, and from the previous
+// number whenever `value` changes (e.g. 0 → 12 once data has loaded). The
+// tween runs on the UI thread (Reanimated); the label is re-rendered only when
+// the shown number changes, at most ~20 times per tween, inside a tiny child
+// component — so the Card itself never re-renders while counting. With the OS
+// Reduce Motion setting the final number shows immediately.
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Easing, useAnimatedReaction, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../context/ThemeContext';
 import { Card } from './Card';
+import { timing } from './motion';
 
-function useCountUp(target, enabled) {
-  const numeric = typeof target === 'number' && Number.isFinite(target);
-  const [shown, setShown] = useState(enabled && numeric ? 0 : target);
-  const done = useRef(!enabled || !numeric);
+const MAX_STEPS = 20;
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+const CountUpText = memo(function CountUpText({ value, style, duration }) {
+  const reduceMotion = useReducedMotion();
+  const animate = !reduceMotion;
+  const [shown, setShown] = useState(animate ? 0 : value);
+  const from = useRef(animate ? 0 : value);
+  const progress = useSharedValue(1);
+  const range = useSharedValue({ a: from.current, b: value, step: 1 });
 
   useEffect(() => {
-    if (!numeric) {
-      setShown(target);
-      return undefined;
+    const a = from.current;
+    from.current = value;
+    if (!animate || a === value) {
+      setShown(value);
+      return;
     }
-    if (done.current) {
-      setShown(target);
-      return undefined;
-    }
-    // One-off tween on first mount; later value changes snap.
-    let raf;
-    const start = Date.now();
-    const DURATION = 700;
-    const tick = () => {
-      const t = Math.min(1, (Date.now() - start) / DURATION);
-      const eased = 1 - (1 - t) ** 3;
-      setShown(Math.round(target * eased));
-      if (t < 1) raf = requestAnimationFrame(tick);
-      else done.current = true;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      done.current = true;
-    };
-  }, [target, numeric]);
+    const decimals = Number.isInteger(value) && Number.isInteger(a) ? 0 : 1;
+    // Quantise so long tweens (0 → 4500) cause ≤ MAX_STEPS re-renders.
+    const unit = 10 ** -decimals;
+    const step = Math.max(unit, Math.ceil(Math.abs(value - a) / MAX_STEPS / unit) * unit);
+    range.value = { a, b: value, step };
+    progress.value = 0;
+    progress.value = withTiming(1, timing(duration, Easing.out(Easing.cubic)));
+  }, [value, animate, duration, progress, range]);
 
-  return shown;
-}
+  useAnimatedReaction(
+    () => {
+      const { a, b, step } = range.value;
+      const t = progress.value;
+      if (t >= 1) return b;
+      const raw = a + (b - a) * t;
+      return Math.round(raw / step) * step;
+    },
+    (next, prev) => {
+      if (next !== prev && prev !== null) scheduleOnRN(setShown, next);
+    },
+  );
+
+  const decimals = Number.isInteger(value) ? 0 : 1;
+  const text = isNum(shown) ? (decimals ? shown.toFixed(decimals) : String(Math.round(shown))) : String(shown);
+  return (
+    <Text style={style} numberOfLines={1} adjustsFontSizeToFit>
+      {text}
+    </Text>
+  );
+});
 
 export const StatCard = ({
   value,
@@ -57,9 +79,8 @@ export const StatCard = ({
   style,
   accessibilityLabel,
 }) => {
-  const { theme, type } = useTheme();
+  const { theme, type, motion } = useTheme();
   const p = theme.pastel[tone] || theme.pastel.mint;
-  const shown = useCountUp(value, countUp);
 
   return (
     <Card
@@ -77,9 +98,13 @@ export const StatCard = ({
           <Ionicons name={icon || 'paw'} size={18} color={p.fg} />
         )}
       </View>
-      <Text style={[type.number, { color: p.fg }]} numberOfLines={1} adjustsFontSizeToFit>
-        {shown == null ? '—' : String(shown)}
-      </Text>
+      {countUp && isNum(value) ? (
+        <CountUpText value={value} duration={motion.duration.countUp} style={[type.number, { color: p.fg }]} />
+      ) : (
+        <Text style={[type.number, { color: p.fg }]} numberOfLines={1} adjustsFontSizeToFit>
+          {value == null ? '—' : String(value)}
+        </Text>
+      )}
       <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={2}>
         {label}
       </Text>

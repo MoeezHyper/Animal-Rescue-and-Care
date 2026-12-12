@@ -30,4 +30,11 @@ const donationLimiter = createRateLimiter({
   message: 'Too many payment attempts. Please wait a minute and try again.',
 });
 
-module.exports = { emailCheckLimiter, aiLimiter, ocrLimiter, donationLimiter };
+// Street reports upload a photo and alert NGOs; stops spam and accidental double-submits.
+const reportLimiter = createRateLimiter({
+  windowMs: 10 * MINUTE,
+  max: 10,
+  message: 'Too many reports in a short time. Please wait a few minutes and try again.',
+});
+
+module.exports = { emailCheckLimiter, aiLimiter, ocrLimiter, donationLimiter, reportLimiter };

@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeOutUp, LinearTransition } from 'react-native-reanimated';
-import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { adoptionApi } from '../api/index';
@@ -17,6 +16,9 @@ import {
   formatAge, formatDate, speciesEmoji, capitalize,
 } from '../utils/adoption';
 import { errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { useCachedQuery } from '../hooks/useCachedQuery';
+import { invalidateAdoptionQueries, qk, TTL } from '../utils/queryKeys';
+const EMPTY_LIST = [];
 
 const PAGE_SIZE = 10;
 const POST_ROLES = ['user', 'ngo', 'admin'];
@@ -109,25 +111,16 @@ export default function PetAdoptionScreen({ navigation, route }) {
   ); // browse | mine | applications
 
   // Browse
-  const [listings, setListings] = useState([]);
-  const [total, setTotal] = useState(0);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
-  const [loading, setLoading] = useState(true);
+  // Pages after the first ("Load more"); the first page comes from the cache.
+  const [more, setMore] = useState({ rows: [], total: null });
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState('');
-  const browseReq = useRef(0);
+  const moreReq = useRef(0);
 
-  // Mine / applications
-  const [mine, setMine] = useState([]);
-  const [apps, setApps] = useState([]);
-  const [loadingMine, setLoadingMine] = useState(false);
-  const [loadingApps, setLoadingApps] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [mineError, setMineError] = useState('');
-  const [appsError, setAppsError] = useState('');
   const [withdrawingId, setWithdrawingId] = useState(null);
   const mounted = useMountedRef();
 
@@ -137,82 +130,92 @@ export default function PetAdoptionScreen({ navigation, route }) {
     return () => clearTimeout(t);
   }, [search]);
 
-  const loadBrowse = useCallback(async (append = false, offset = 0) => {
-    const reqId = ++browseReq.current;
-    append ? setLoadingMore(true) : setLoading(true);
-    try {
-      const params = { limit: PAGE_SIZE, offset, sort: 'newest' };
-      if (filters.species !== 'all') params.species = filters.species;
-      if (filters.size !== 'all') params.size = filters.size;
-      if (filters.gender !== 'all') params.gender = filters.gender;
-      if (query) params.q = query;
-      const res = await adoptionApi.getListings(params);
-      if (!mounted.current || reqId !== browseReq.current) return;
+  const browseParams = useMemo(() => {
+    const params = { limit: PAGE_SIZE, offset: 0, sort: 'newest' };
+    if (filters.species !== 'all') params.species = filters.species;
+    if (filters.size !== 'all') params.size = filters.size;
+    if (filters.gender !== 'all') params.gender = filters.gender;
+    if (query) params.q = query;
+    return params;
+  }, [filters, query]);
+  const isDefaultBrowse = !query && Object.values(filters).every((v) => v === 'all');
+
+  // First page per search/filter combination. Each combination has its own
+  // cache entry, so a slow response for an old search can't replace the
+  // current one; the previous results stay visible while a new one loads.
+  const browseQ = useCachedQuery(
+    qk.adoptionBrowse(browseParams),
+    () => adoptionApi.getListings(browseParams).then((res) => {
       const rows = res.data.listings || [];
-      setListings((prev) => (append ? [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))] : rows));
-      setTotal(res.data.total ?? rows.length);
-      setError('');
+      return { listings: rows, total: res.data.total ?? rows.length };
+    }),
+    { ttl: TTL.adoptions, persist: isDefaultBrowse, keepPreviousData: true },
+  );
+  const firstPage = browseQ.data;
+
+  // New first page (refresh, new search, invalidation) → drop extra pages,
+  // and ignore a "Load more" still in flight for the old one.
+  useEffect(() => {
+    moreReq.current += 1;
+    setMore({ rows: [], total: null });
+    setLoadingMore(false);
+  }, [firstPage]);
+
+  const listings = useMemo(() => {
+    const first = firstPage?.listings || [];
+    if (!more.rows.length) return first;
+    const seen = new Set(first.map((l) => l.id));
+    return [...first, ...more.rows.filter((r) => !seen.has(r.id) && seen.add(r.id))];
+  }, [firstPage, more.rows]);
+  const total = more.total ?? firstPage?.total ?? 0;
+  const loading = browseQ.loading || browseQ.fetching;
+  const error = browseQ.error ? errorMessage(browseQ.error, 'Could not load pets.') : '';
+
+  const loadMore = async () => {
+    if (loadingMore || !firstPage) return;
+    const reqId = ++moreReq.current;
+    setLoadingMore(true);
+    try {
+      const res = await adoptionApi.getListings({ ...browseParams, offset: listings.length });
+      if (!mounted.current || reqId !== moreReq.current) return;
+      const rows = res.data.listings || [];
+      setMore((prev) => ({ rows: [...prev.rows, ...rows], total: res.data.total ?? null }));
     } catch (e) {
-      if (mounted.current && reqId === browseReq.current) {
-        setError(errorMessage(e, 'Could not load pets.'));
-        if (append) Alert.alert('Could not load more', errorMessage(e, 'Please try again.'));
+      if (mounted.current && reqId === moreReq.current) {
+        Alert.alert('Could not load more', errorMessage(e, 'Please try again.'));
       }
     } finally {
-      if (mounted.current && reqId === browseReq.current) { setLoading(false); setLoadingMore(false); }
+      if (mounted.current && reqId === moreReq.current) setLoadingMore(false);
     }
-  }, [filters, query, mounted]);
+  };
 
-  const loadMine = useCallback(async () => {
-    if (!canPost) return;
-    setLoadingMine(true);
-    try {
-      const res = await adoptionApi.getMyListings();
-      if (!mounted.current) return;
-      setMine(res.data.listings || []);
-      setMineError('');
-    } catch (e) {
-      // keep the previous list; show the error with a retry
-      if (mounted.current) setMineError(errorMessage(e, 'Could not load your listings.'));
-    } finally {
-      if (mounted.current) setLoadingMine(false);
-    }
-  }, [canPost, mounted]);
-
-  const loadApps = useCallback(async () => {
-    if (!canApply) return;
-    setLoadingApps(true);
-    try {
-      const res = await adoptionApi.getMyRequests();
-      if (!mounted.current) return;
-      setApps(res.data.requests || []);
-      setAppsError('');
-    } catch (e) {
-      if (mounted.current) setAppsError(errorMessage(e, 'Could not load your applications.'));
-    } finally {
-      if (mounted.current) setLoadingApps(false);
-    }
-  }, [canApply, mounted]);
-
-  useEffect(() => { loadBrowse(false, 0); }, [loadBrowse]);
-
-  // Latest loaders, so the focus refresh uses the current filters/search
-  // without re-running the effect every time they change.
-  const loadersRef = useRef({});
-  loadersRef.current = { loadBrowse, loadMine, loadApps };
-
-  // Refresh the visible tab whenever the screen regains focus (e.g. after posting/applying).
-  useFocusEffect(useCallback(() => {
-    const loaders = loadersRef.current;
-    if (tab === 'mine') loaders.loadMine();
-    else if (tab === 'applications') loaders.loadApps();
-    else loaders.loadBrowse(false, 0);
-  }, [tab]));
+  // Mine / applications — fetched only while their tab is open (as before),
+  // shown from the cache instantly when the tab is reopened.
+  const mineQ = useCachedQuery(
+    canPost ? qk.myAdoptionListings() : null,
+    () => adoptionApi.getMyListings().then((res) => res.data.listings || []),
+    { ttl: TTL.adoptions, enabled: tab === 'mine' },
+  );
+  const appsQ = useCachedQuery(
+    canApply ? qk.myAdoptionRequests() : null,
+    () => adoptionApi.getMyRequests().then((res) => res.data.requests || []),
+    { ttl: TTL.adoptions, enabled: tab === 'applications' },
+  );
+  const mine = mineQ.data || EMPTY_LIST;
+  const apps = appsQ.data || EMPTY_LIST;
+  const loadingMine = mineQ.loading || mineQ.fetching;
+  const loadingApps = appsQ.loading || appsQ.fetching;
+  // A failed refresh keeps the previous list; the error shows with a retry.
+  const mineError = mineQ.error ? errorMessage(mineQ.error, 'Could not load your listings.') : '';
+  const appsError = appsQ.error ? errorMessage(appsQ.error, 'Could not load your applications.') : '';
+  const loadMine = mineQ.refetch;
+  const loadApps = appsQ.refetch;
 
   const onRefresh = async () => {
     setRefreshing(true);
-    if (tab === 'mine') await loadMine();
-    else if (tab === 'applications') await loadApps();
-    else await loadBrowse(false, 0);
+    if (tab === 'mine') await mineQ.refetch();
+    else if (tab === 'applications') await appsQ.refetch();
+    else await browseQ.refetch();
     if (mounted.current) setRefreshing(false);
   };
 
@@ -230,6 +233,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
           setWithdrawingId(app.id);
           try {
             await adoptionApi.withdrawRequest(app.id);
+            invalidateAdoptionQueries();
             await loadApps();
           } catch (err) {
             Alert.alert('Could not withdraw', errorMessage(err));
@@ -407,7 +411,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
             <ListingSkeleton />
           </View>
         ) : error && listings.length === 0 ? (
-          <ErrorState message={error} onRetry={() => loadBrowse(false, 0)} />
+          <ErrorState message={error} onRetry={browseQ.refetch} />
         ) : listings.length === 0 ? (
           query || activeFilterCount ? (
             <EmptyState
@@ -444,7 +448,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
                 variant="secondary"
                 icon="chevron-down"
                 loading={loadingMore}
-                onPress={() => { if (!loadingMore) loadBrowse(true, listings.length); }}
+                onPress={loadMore}
                 style={{ marginTop: space.sm }}
               />
             )}

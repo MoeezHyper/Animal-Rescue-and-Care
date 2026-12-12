@@ -1,6 +1,5 @@
-import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
-import { View, Text, StyleSheet, Image } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import React, { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { View, Text, StyleSheet, Image, FlatList, Platform, RefreshControl } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
@@ -15,10 +14,13 @@ import {
   ScreenHeader,
   SegmentedTabs,
   SkeletonList,
+  useScreenPadding,
 } from "../ui";
 import { getErrorMessage } from "../api/axiosClient";
 import { parseResult, toPercent, parseServerDate } from "./ai/aiHelpers";
 import { ScoreBar, confTone } from "./ai/aiUi";
+import { useCachedQuery } from "../hooks/useCachedQuery";
+import { qk, TTL } from "../utils/queryKeys";
 
 const toNumber = (v) => {
   const n = Number(v);
@@ -73,108 +75,97 @@ const TYPE_FILTERS = [
 const typeTone = (type = "") =>
   String(type).startsWith("eye_disease") ? "sky" : String(type).startsWith("breed") ? "butter" : "lavender";
 
+const getTypeIcon = (type) =>
+  ({
+    emotion: "😺",
+    emotion_cat: "🐱",
+    emotion_dog: "🐶",
+    eye_disease: "👁️",
+    eye_disease_cat: "👁️",
+    eye_disease_dog: "👁️",
+    breed: "🐾",
+    breed_cat: "🐱",
+    breed_dog: "🐶",
+  })[type] || "🤖";
+
+const getTypeLabel = (type) =>
+  ({
+    emotion: "Emotion",
+    emotion_cat: "Cat Emotion",
+    emotion_dog: "Dog Emotion",
+    eye_disease: "Eye Disease",
+    eye_disease_cat: "Cat Eye Disease",
+    eye_disease_dog: "Dog Eye Disease",
+    breed: "Breed",
+    breed_cat: "Cat Breed",
+    breed_dog: "Dog Breed",
+  })[type] || type;
+
+const getResultSummary = (prediction) => {
+  const r = prediction.result;
+  if (!r) return "See result";
+  return r.emotion || r.disease || r.breed || "See result";
+};
+
+// Server timestamps are UTC; shown in the device's local time.
+const formatDate = (dateStr) => {
+  const d = parseServerDate(dateStr);
+  if (!d) return "";
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
 export default function AllPredictionsScreen({ navigation, route }) {
   const { theme, type, radius } = useTheme();
   const { petId, petName = "Your pet", petSpecies } = route.params || {};
   const speciesKey = String(petSpecies || "").toLowerCase();
   const petEmoji = speciesKey === "dog" ? "🐶" : speciesKey === "cat" ? "🐱" : "🐾";
 
-  const [history, setHistory] = useState([]);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState("newest");
   const [filterType, setFilterType] = useState("all");
   const [expandedId, setExpandedId] = useState(null);
-  const [error, setError] = useState(null);
-  const mountedRef = useRef(true);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const loadHistory = useCallback(async () => {
-    try {
-      const res = await aiApi.getHistory({ pet_id: petId });
-      if (!mountedRef.current) return;
-      setHistory(
-        (res?.data?.predictions || []).map((p) => ({
-          ...p,
-          result: parseResult(p.result),
-          confidence: toNumber(p.confidence),
-        })),
-      );
-      setError(null);
-    } catch (e) {
-      if (mountedRef.current) setError(getErrorMessage(e, "Could not load predictions."));
-    }
-    if (mountedRef.current) setLoading(false);
-  }, [petId]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadHistory();
-    }, [loadHistory])
+  // Same cache entry as the pet's detail screen; scan screens invalidate it
+  // after saving a prediction, so returning here shows the new result.
+  const {
+    data: rawHistory,
+    error: loadError,
+    loading,
+    refreshing,
+    refresh,
+  } = useCachedQuery(
+    qk.predictions(petId),
+    () => aiApi.getHistory({ pet_id: petId }).then((res) => res?.data?.predictions || []),
+    { ttl: TTL.predictions },
   );
+  const history = useMemo(
+    () =>
+      (rawHistory || []).map((p) => ({
+        ...p,
+        result: parseResult(p.result),
+        confidence: toNumber(p.confidence),
+      })),
+    [rawHistory],
+  );
+  const error = loadError ? getErrorMessage(loadError, "Could not load predictions.") : null;
 
-  const onRefresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    await loadHistory();
-    if (mountedRef.current) setRefreshing(false);
-  };
+  // Scan photos only show when a card is expanded: warm the image cache for
+  // the newest few so expanding them doesn't wait on the download.
+  useEffect(() => {
+    if (!rawHistory?.length) return;
+    rawHistory
+      .filter((p) => p.input_url && !String(p.prediction_type || "").startsWith("emotion"))
+      .slice(0, 6)
+      .forEach((p) => { Image.prefetch(p.input_url).catch(() => {}); });
+  }, [rawHistory]);
 
-  const retryLoad = () => {
-    setLoading(true);
-    loadHistory();
-  };
-
-  const getTypeIcon = (type) =>
-    ({
-      emotion: "😺",
-      emotion_cat: "🐱",
-      emotion_dog: "🐶",
-      eye_disease: "👁️",
-      eye_disease_cat: "👁️",
-      eye_disease_dog: "👁️",
-      breed: "🐾",
-      breed_cat: "🐱",
-      breed_dog: "🐶",
-    })[type] || "🤖";
-
-  const getTypeLabel = (type) =>
-    ({
-      emotion: "Emotion",
-      emotion_cat: "Cat Emotion",
-      emotion_dog: "Dog Emotion",
-      eye_disease: "Eye Disease",
-      eye_disease_cat: "Cat Eye Disease",
-      eye_disease_dog: "Dog Eye Disease",
-      breed: "Breed",
-      breed_cat: "Cat Breed",
-      breed_dog: "Dog Breed",
-    })[type] || type;
-
-  const getResultSummary = (prediction) => {
-    const r = prediction.result;
-    if (!r) return "See result";
-    return r.emotion || r.disease || r.breed || "See result";
-  };
-
-  // Server timestamps are UTC; shown in the device's local time.
-  const formatDate = (dateStr) => {
-    const d = parseServerDate(dateStr);
-    if (!d) return "";
-    return d.toLocaleString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
+  const onRefresh = refresh;
+  const retryLoad = refresh;
 
   // Filter + sort
   const filteredAndSorted = useMemo(() => {
@@ -220,8 +211,24 @@ export default function AllPredictionsScreen({ navigation, route }) {
   });
 
 
-  return (
-    <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
+  const pad = useScreenPadding();
+  const toggleExpanded = useCallback((key) => setExpandedId((cur) => (cur === key ? null : key)), []);
+
+  const renderItem = ({ item: h, index: i }) => {
+    const key = h.id || String(i);
+    return (
+      <PredictionCard
+        item={h}
+        index={shouldAnimate(key) ? i : undefined}
+        expanded={expandedId === key}
+        itemKey={key}
+        onToggle={toggleExpanded}
+      />
+    );
+  };
+
+  const header = (
+    <View>
       <ScreenHeader
         title={`${petName}'s AI Tests`}
         emoji={petEmoji}
@@ -261,93 +268,133 @@ export default function AllPredictionsScreen({ navigation, route }) {
         <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />
       ) : null}
 
-      {/* Predictions List */}
       {loading ? (
         <SkeletonList count={4} />
       ) : error && history.length === 0 ? (
         <ErrorState message={error} onRetry={retryLoad} />
-      ) : filteredAndSorted.length === 0 ? (
-        <EmptyState
-          mascot={filterType !== "all" ? "cat" : "paw"}
-          compact
-          title={filterType !== "all" ? "No matching predictions" : "No predictions yet"}
-          message={
-            filterType !== "all"
-              ? "Try a different filter"
-              : `Run AI modules to see ${petName}'s results here`
-          }
-        />
-      ) : (
-        filteredAndSorted.map((h, i) => {
-          const key = h.id || String(i);
-          const expanded = expandedId === key;
-          const details = expanded ? getDetailLines(h.result) : [];
-          const isImage = !String(h.prediction_type || "").startsWith("emotion");
-          const tone = typeTone(h.prediction_type);
-          const p = theme.pastel[tone];
-          const conf = h.confidence;
-          const confFraction = conf != null ? (toPercent(conf) ?? 0) / 100 : 0;
-          return (
-            <Card
-              key={key}
-              index={shouldAnimate(key) ? i : undefined}
-              onPress={() => setExpandedId(expanded ? null : key)}
-              accessibilityLabel={`${getTypeLabel(h.prediction_type)}: ${getResultSummary(h)}`}
-              accessibilityHint={expanded ? "Collapse details" : "Show details"}
-            >
-              <View style={styles.histMain}>
-                <View style={[styles.typeBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-                  <Text style={styles.typeEmoji}>{getTypeIcon(h.prediction_type)}</Text>
-                </View>
-                <View style={styles.flex1}>
-                  <Text style={[type.caption, { color: p.fg }]}>{getTypeLabel(h.prediction_type)}</Text>
-                  <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
-                    {getResultSummary(h)}
-                  </Text>
-                  <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
-                </View>
-                {conf != null && (
-                  <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
-                )}
-                <Chevron open={expanded} color={theme.textMuted} />
-              </View>
-              {expanded && (
-                <Animated.View
-                  entering={FadeIn.duration(220)}
-                  style={[styles.detailBox, { borderTopColor: theme.border }]}
-                >
-                  {isImage && h.input_url ? (
-                    <Image
-                      source={{ uri: h.input_url }}
-                      style={[styles.detailImage, { borderRadius: radius.sm }]}
-                      resizeMode="cover"
-                      accessibilityLabel="Scanned photo"
-                    />
-                  ) : null}
-                  {conf != null ? (
-                    <ScoreBar label="Confidence" value={confFraction} tone={confTone(confFraction)} />
-                  ) : null}
-                  {details.length === 0 ? (
-                    <Text style={[type.small, { color: theme.textSecondary }]}>
-                      No additional details for this scan.
-                    </Text>
-                  ) : (
-                    details.map((line) => (
-                      <View key={line} style={styles.detailRow}>
-                        <View style={[styles.detailDot, { backgroundColor: p.fg }]} />
-                        <Text style={[type.small, styles.flex1, { color: theme.text }]}>{line}</Text>
-                      </View>
-                    ))
-                  )}
-                </Animated.View>
-              )}
-            </Card>
-          );
-        })
-      )}
+      ) : null}
+    </View>
+  );
+
+  const empty =
+    !loading && !(error && history.length === 0) ? (
+      <EmptyState
+        mascot={filterType !== "all" ? "cat" : "paw"}
+        compact
+        title={filterType !== "all" ? "No matching predictions" : "No predictions yet"}
+        message={
+          filterType !== "all"
+            ? "Try a different filter"
+            : `Run AI modules to see ${petName}'s results here`
+        }
+      />
+    ) : null;
+
+  // Long histories: a virtualised list instead of mapping every card into a ScrollView.
+  return (
+    <Screen scroll={false} padded={false} edges={[]} pattern>
+      <FlatList
+        data={listShown ? filteredAndSorted : EMPTY_LIST}
+        keyExtractor={predictionKey}
+        renderItem={renderItem}
+        extraData={expandedId}
+        ListHeaderComponent={header}
+        ListEmptyComponent={empty}
+        contentContainerStyle={pad}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={9}
+        removeClippedSubviews={Platform.OS === "android"}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+            progressBackgroundColor={theme.surface}
+            progressViewOffset={pad.paddingTop}
+          />
+        }
+      />
     </Screen>
   );
 }
+
+const EMPTY_LIST = [];
+const predictionKey = (h, i) => h.id || String(i);
+
+// One prediction; memoised so expanding a card re-renders only that card.
+const PredictionCard = memo(function PredictionCard({
+  item: h,
+  index,
+  expanded,
+  itemKey,
+  onToggle,
+}) {
+  const { theme, type, radius } = useTheme();
+  const details = expanded ? getDetailLines(h.result) : [];
+  const isImage = !String(h.prediction_type || "").startsWith("emotion");
+  const tone = typeTone(h.prediction_type);
+  const p = theme.pastel[tone];
+  const conf = h.confidence;
+  const confFraction = conf != null ? (toPercent(conf) ?? 0) / 100 : 0;
+  return (
+    <Card
+      index={index}
+      onPress={() => onToggle(itemKey)}
+      accessibilityLabel={`${getTypeLabel(h.prediction_type)}: ${getResultSummary(h)}`}
+      accessibilityHint={expanded ? "Collapse details" : "Show details"}
+    >
+      <View style={styles.histMain}>
+        <View style={[styles.typeBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+          <Text style={styles.typeEmoji}>{getTypeIcon(h.prediction_type)}</Text>
+        </View>
+        <View style={styles.flex1}>
+          <Text style={[type.caption, { color: p.fg }]}>{getTypeLabel(h.prediction_type)}</Text>
+          <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
+            {getResultSummary(h)}
+          </Text>
+          <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
+        </View>
+        {conf != null && (
+          <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
+        )}
+        <Chevron open={expanded} color={theme.textMuted} />
+      </View>
+      {expanded && (
+        <Animated.View
+          entering={FadeIn.duration(220)}
+          style={[styles.detailBox, { borderTopColor: theme.border }]}
+        >
+          {isImage && h.input_url ? (
+            <Image
+              source={{ uri: h.input_url }}
+              style={[styles.detailImage, { borderRadius: radius.sm }]}
+              resizeMode="cover"
+              accessibilityLabel="Scanned photo"
+            />
+          ) : null}
+          {conf != null ? (
+            <ScoreBar label="Confidence" value={confFraction} tone={confTone(confFraction)} />
+          ) : null}
+          {details.length === 0 ? (
+            <Text style={[type.small, { color: theme.textSecondary }]}>
+              No additional details for this scan.
+            </Text>
+          ) : (
+            details.map((line) => (
+              <View key={line} style={styles.detailRow}>
+                <View style={[styles.detailDot, { backgroundColor: p.fg }]} />
+                <Text style={[type.small, styles.flex1, { color: theme.text }]}>{line}</Text>
+              </View>
+            ))
+          )}
+        </Animated.View>
+      )}
+    </Card>
+  );
+});
 
 // Chevron that springs between "down" and "up".
 function Chevron({ open, color }) {

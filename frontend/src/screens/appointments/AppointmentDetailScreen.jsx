@@ -11,6 +11,7 @@ import { formatDate, formatTime, relativeLabel, describeDate, isActive, hasStart
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { isIsoDate } from "../../utils/vaccineFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from "../../utils/screenHelpers";
+import { invalidateAppointmentQueries } from "../../utils/queryKeys";
 
 const addDaysLocal = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return toDateString(d); };
 const toForm = (a) => ({
@@ -162,6 +163,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
     setBusy(true);
     try {
       const res = await appointmentApi.update(appt.id, body);
+      invalidateAppointmentQueries();
       if (isOwner) refreshAppointmentReminders(user?.id);
       if (!mounted.current) return true;
       setAppt(res.data.appointment);

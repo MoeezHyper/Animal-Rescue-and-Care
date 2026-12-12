@@ -7,12 +7,14 @@
 //   <Mascot name="oops" />                      dizzy dog with a plaster (errors)
 // Idle animation: a gentle float that plays a few times and then rests
 // (no endless loops). Disabled when the OS "reduce motion" setting is on,
-// or with `animated={false}`.
+// or with `animated={false}`. Animations are cancelled on unmount.
+//   <Mascot name="dog" wiggle={n} />   a quick happy wiggle each time `wiggle` changes
 import React, { memo, useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -166,6 +168,7 @@ function Zzz({ size }) {
   const t = useSharedValue(0);
   useEffect(() => {
     t.value = withRepeat(withTiming(1, { duration: 1800, easing: Easing.out(Easing.quad) }), 4, false);
+    return () => cancelAnimation(t);
   }, [t]);
   const s = useAnimatedStyle(() => ({
     opacity: t.value < 0.15 ? t.value / 0.15 : 1 - (t.value - 0.15) / 0.85,
@@ -179,10 +182,23 @@ function Zzz({ size }) {
   );
 }
 
-export const Mascot = memo(function Mascot({ name = 'paw', size = 140, animated = true, style }) {
+export const Mascot = memo(function Mascot({ name = 'paw', size = 140, animated = true, wiggle, style }) {
   const reduceMotion = useReducedMotion();
   const play = animated && !reduceMotion;
   const float = useSharedValue(0);
+  const wig = useSharedValue(0);
+
+  useEffect(() => {
+    if (!wiggle || reduceMotion) return undefined;
+    const e = { duration: 90, easing: Easing.inOut(Easing.quad) };
+    wig.value = withSequence(
+      withTiming(1, e),
+      withTiming(-1, { ...e, duration: 140 }),
+      withTiming(0.6, { ...e, duration: 120 }),
+      withTiming(0, { ...e, duration: 110 }),
+    );
+    return () => cancelAnimation(wig);
+  }, [wiggle, reduceMotion, wig]);
 
   useEffect(() => {
     if (!play) return;
@@ -198,12 +214,13 @@ export const Mascot = memo(function Mascot({ name = 'paw', size = 140, animated 
         false,
       ),
     );
+    return () => cancelAnimation(float);
   }, [play, float]);
 
   const bob = useAnimatedStyle(() => ({
     transform: [
-      { translateY: -float.value * size * 0.035 },
-      { rotate: `${(name === 'oops' ? -6 : 0) + float.value * 1.5}deg` },
+      { translateY: -float.value * size * 0.035 - Math.abs(wig.value) * size * 0.03 },
+      { rotate: `${(name === 'oops' ? -6 : 0) + float.value * 1.5 + wig.value * 8}deg` },
     ],
   }));
 

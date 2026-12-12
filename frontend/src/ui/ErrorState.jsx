@@ -2,12 +2,16 @@
 //   <ErrorState message={error} onRetry={load} retrying={loading} />
 //   <ErrorState compact message="Couldn't refresh." onRetry={load} />
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { Mascot } from './Mascot';
 import { PawSpinner } from './PawLoader';
+import { AnimatedPressable, enteringFor, usePressScale } from './motion';
+
+const FADE_IN = enteringFor(0, { from: 'fade' });
+const RETRY_SLOP = { top: 6, bottom: 6, left: 4, right: 4 };
 
 export const ErrorState = ({
   message = "Couldn't load this right now.",
@@ -17,28 +21,32 @@ export const ErrorState = ({
   style,
 }) => {
   const { theme, type, radius } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.94, retrying, { opacityTo: 0.8, disabledOpacity: 0.6 });
 
   const retryButton = onRetry ? (
-    <Pressable
+    <AnimatedPressable
       onPress={onRetry}
       disabled={retrying}
+      {...handlers}
+      hitSlop={RETRY_SLOP}
       accessibilityRole="button"
       accessibilityState={{ disabled: retrying, busy: retrying }}
-      style={({ pressed }) => [
+      style={[
         styles.button,
         compact && styles.compactButton,
-        { borderColor: theme.primary, backgroundColor: theme.surface, opacity: retrying ? 0.6 : pressed ? 0.75 : 1 },
+        { borderColor: theme.primary, backgroundColor: theme.surface },
+        animatedStyle,
       ]}
     >
       {retrying ? <PawSpinner size={14} color={theme.primary} /> : <Ionicons name="refresh" size={15} color={theme.primary} />}
       <Text style={[type.smallStrong, { color: theme.primary }]}>{retrying ? 'Retrying…' : 'Retry'}</Text>
-    </Pressable>
+    </AnimatedPressable>
   ) : null;
 
   if (compact) {
     return (
       <Animated.View
-        entering={FadeIn.duration(220)}
+        entering={FADE_IN}
         style={[styles.compactBox, { backgroundColor: theme.errorSoft, borderRadius: radius.md }, style]}
       >
         <Ionicons name="cloud-offline-outline" size={18} color={theme.error} />
@@ -50,7 +58,7 @@ export const ErrorState = ({
 
   return (
     <Animated.View
-      entering={FadeIn.duration(260)}
+      entering={FADE_IN}
       style={[styles.box, { backgroundColor: theme.surface, borderColor: theme.border, borderRadius: radius.lg }, style]}
     >
       <View style={[styles.mascotBlob, { backgroundColor: theme.errorSoft }]}>

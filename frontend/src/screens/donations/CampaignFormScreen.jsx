@@ -17,6 +17,7 @@ import {
 import { toneForCategory } from "./donationUi";
 import { CATEGORIES, CATEGORY_META, isIsoDate, todayIso } from "../../utils/donationFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { invalidateDonationQueries } from "../../utils/queryKeys";
 
 const STATUSES = [
   { key: "active", label: "🟢 Active", tone: "mint" },
@@ -85,6 +86,7 @@ export default function CampaignFormScreen({ navigation, route }) {
       if (editing) fd.append("status", form.status);
       if (image) fd.append("image", image);
       const res = editing ? await donationApi.updateCampaign(editing.id, fd) : await donationApi.createCampaign(fd);
+      invalidateDonationQueries();
       Alert.alert("✅ Saved", editing ? "Campaign updated." : "Campaign is now live.");
       const saved = res.data?.campaign;
       if (!mounted.current) return undefined;

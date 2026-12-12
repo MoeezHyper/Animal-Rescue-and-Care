@@ -9,30 +9,31 @@
 // another one in its stack (not on a tab's first screen); force with
 // back={true|false}; customise with onBack / backLabel.
 import React, { useContext } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NavigationContext } from '@react-navigation/native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { Mascot } from './Mascot';
+import { AnimatedPressable, enteringFor, usePressScale } from './motion';
+
+const HEADER_ENTERING = enteringFor(0);
 
 export function BackButton({ onPress, label = 'Back', style }) {
   const { theme, type } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.94, false, { opacityTo: 0.75 });
   return (
-    <Pressable
+    <AnimatedPressable
       onPress={onPress}
+      {...handlers}
       hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel="Go back"
-      style={({ pressed }) => [
-        styles.back,
-        { backgroundColor: theme.surface, borderColor: theme.border, opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] },
-        style,
-      ]}
+      style={[styles.back, { backgroundColor: theme.surface, borderColor: theme.border }, animatedStyle, style]}
     >
       <Ionicons name="chevron-back" size={18} color={theme.primary} />
       {label ? <Text style={[type.smallStrong, { color: theme.primary }]}>{label}</Text> : null}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 
@@ -82,7 +83,7 @@ export function ScreenHeader({
           {right ? <View style={styles.right}>{right}</View> : null}
         </View>
       ) : null}
-      <Animated.View entering={FadeInDown.springify().damping(18)} style={styles.titleRow}>
+      <Animated.View entering={HEADER_ENTERING} style={styles.titleRow}>
         {emoji ? (
           <View style={[styles.emojiBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
             <Text style={styles.emoji}>{emoji}</Text>

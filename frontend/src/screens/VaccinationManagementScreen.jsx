@@ -146,10 +146,14 @@ export default function VaccinationManagementScreen({ navigation, route }) {
   const petSpecies = selectedPet?.species || schedule?.pet?.species || '';
 
   // ── Due list across all of the user's pets (+ resync local reminders) ──
-  const loadUpcoming = async () => {
+  const loadUpcoming = async ({ force = false } = {}) => {
     try {
       const cached = await getCachedVaccinations();
       if (mounted.current && Array.isArray(cached)) setUpcoming(cached);
+      // Fresh (< 3 min, dropped whenever a record is added / edited / deleted)
+      // → skip the request on a plain re-focus; reminders were synced when it
+      // was fetched. Pull-to-refresh always refetches.
+      if (Array.isArray(cached) && !force) return;
       const res = await vaccinationApi.getUpcoming();
       const fresh = res.data.vaccinations || [];
       setCachedVaccinations(fresh);
@@ -223,7 +227,7 @@ export default function VaccinationManagementScreen({ navigation, route }) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([loadUpcoming(), petIdRef.current ? loadPet(petIdRef.current) : loadPets()]);
+    await Promise.all([loadUpcoming({ force: true }), petIdRef.current ? loadPet(petIdRef.current) : loadPets()]);
     if (mounted.current) setRefreshing(false);
   };
 

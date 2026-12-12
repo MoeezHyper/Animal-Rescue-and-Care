@@ -15,6 +15,7 @@ import {
   HOME_TYPE_OPTIONS, LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatDate, callPhone, speciesEmoji,
 } from '../../utils/adoption';
 import { errorMessage, useMountedRef, useSingleFlight } from '../../utils/screenHelpers';
+import { invalidateAdoptionQueries } from '../../utils/queryKeys';
 
 // Request statuses the theme has no colour for get a neutral one.
 const REQUEST_BADGE_STATUS = { withdrawn: 'closed' };
@@ -115,6 +116,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
     setSaving(true);
     try {
       const res = await adoptionApi.updateRequest(request.id, status, note.trim() || undefined);
+      invalidateAdoptionQueries();
       if (!mounted.current) return;
       setDecision(null);
       if (status === 'approved') {
@@ -160,6 +162,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
     setToggling(true);
     try {
       await adoptionApi.updateListing(listing.id, { status: listing.status === 'available' ? 'pending' : 'available' });
+      invalidateAdoptionQueries();
       await load();
     } catch (err) {
       Alert.alert('Could not update', errorMessage(err));

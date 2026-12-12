@@ -2,6 +2,8 @@ const supabase = require('../config/supabase');
 const { uploadFile, removeStoredFile } = require('../utils/storageUpload');
 const { fail, handleError } = require('../utils/http');
 const { isUuid, cleanText, clampInt } = require('../utils/validation');
+const cache = require('../utils/cache');
+const { TTL, keys } = require('../utils/cacheKeys');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module 8 — Street Animal Reporting & Rescue Coordination
@@ -282,9 +284,14 @@ const getReportStats = async (req, res) => {
 const getReport = async (req, res) => {
   try {
     if (!isUuid(req.params.id)) return fail(res, 404, 'Report not found');
-    const report = await loadVisibleReport(req, 'id', req.params.id);
+    // The id is known up front, so the timeline is read alongside the report
+    // (and simply discarded if the caller may not see it).
+    const [report, timeline] = await Promise.all([
+      loadVisibleReport(req, 'id', req.params.id),
+      fetchTimeline(req.params.id),
+    ]);
     if (!report) return fail(res, 404, 'Report not found');
-    res.json({ success: true, report: await withTimeline(report) });
+    res.json({ success: true, report: { ...report, timeline } });
   } catch (err) {
     handleError(res, err, 'getReport');
   }
@@ -318,9 +325,12 @@ const loadForWrite = async (id) => {
 };
 
 const reloadDetail = async (id) => {
-  const { data, error } = await supabase.from('street_reports').select(REPORT_SELECT).eq('id', id).single();
+  const [{ data, error }, timeline] = await Promise.all([
+    supabase.from('street_reports').select(REPORT_SELECT).eq('id', id).single(),
+    fetchTimeline(id),
+  ]);
   if (error) throw error;
-  return withTimeline(data);
+  return { ...data, timeline };
 };
 
 // ── PATCH /api/reports/:id/status (ngo/admin) ────────────────────────────────
@@ -463,10 +473,14 @@ const addReportNote = async (req, res) => {
 // ── GET /api/reports/rescuers (admin) — NGO users a case can be assigned to ──
 const getRescuers = async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('users').select('id, name, email').eq('role', 'ngo').order('name', { ascending: true });
-    if (error) throw error;
-    res.json({ success: true, rescuers: data || [] });
+    // Admin-only, same for every admin; dropped when someone becomes an NGO user.
+    const rescuers = await cache.getOrLoad(keys.rescuers(), TTL.RESCUERS, async () => {
+      const { data, error } = await supabase
+        .from('users').select('id, name, email').eq('role', 'ngo').order('name', { ascending: true });
+      if (error) throw error;
+      return data || [];
+    });
+    res.json({ success: true, rescuers });
   } catch (err) {
     handleError(res, err, 'getRescuers');
   }

@@ -32,7 +32,7 @@ const { theme, type, font, space, radius, shadow, motion, pastel, pastelFor, isD
 | `space` | spacing scale |
 | `radius` | corner radii |
 | `shadow` | `{ none, sm, md, lg, glow(hex) }` style objects (`boxShadow`) |
-| `motion` | durations, springs, `pressScale`, `stagger`, `maxStagger` |
+| `motion` | durations (`fast 140 · base 220 · slow 360 · enter 300 · exit 180 · countUp 700`), springs (`spring`, `springSlide`, `springPop`, `springRelease`, `springGentle`; `springBouncy` legacy), `pressIn`, `pressScale`, `stagger`, `maxStagger`, `maxStaggerDelay` — see §3 |
 | `pastel` | `{ mint, peach, sky, lavender, butter, rose }` → `{ bg, fg, border }` |
 | `pastelFor(str)` | stable pastel *name* for any string (pet name, id) |
 | `isDark`, `toggleTheme` | unchanged |
@@ -213,12 +213,13 @@ Sliding-pill tab switcher for in-screen tabs. `options` (`[{ key, label, count? 
 
 ### StatCard
 `value, label, icon (Ionicons) | emoji, tone, countUp, onPress, index`. Put 2–3 in a row: `<View style={{ flexDirection: 'row', gap: 12 }}>`.
+`countUp` (numbers only) counts from 0 on mount **and from the previous number whenever `value` changes** — so `0 → 12` after data loads animates too. The tween runs on the UI thread; only a tiny inner `<Text>` re-renders (≤ 20 times), never the card. Reduce Motion → final number at once.
 
 ### SectionTitle
 `title, subtitle, emoji | icon, actionLabel, onAction`. Use above every group of cards.
 
 ### ListRow + Divider
-`ListRow`: `icon | emoji, tone, title, subtitle, right, onPress, chevron, danger, disabled`. Group in `<Card padding={4}>` and separate with `<Divider inset />`. Perfect for Profile/settings menus.
+`ListRow`: `icon | emoji, tone, title, subtitle, right, onPress, chevron, danger, disabled`. Pressable rows spring-scale (0.98) and dim slightly while pressed (Android ripple kept). Group in `<Card padding={4}>` and separate with `<Divider inset />`. Perfect for Profile/settings menus.
 
 ### Avatar
 `uri, name, emoji, species ('dog'|'cat'|…), size, tone, ring`. Photo → species emoji → initials → 🐾, on a stable pastel. Also `speciesEmoji(species)`.
@@ -228,6 +229,7 @@ Sliding-pill tab switcher for in-screen tabs. `options` (`[{ key, label, count? 
 
 ### EmptyState
 `mascot ('cat'|'dog'|'paw'|'bowl'|'heart'|'oops'), emoji, title, message, action ({ label, onPress, icon?, variant? } or element), actionLabel+onAction, compact, tone`.
+Motion: blob pops in → text rises → action fades up; the mascot bobs 3× then rests; tapping the mascot makes it wiggle. All static with Reduce Motion.
 ```jsx
 <EmptyState mascot="cat" title="No pets yet" message="Let's add your first furry friend!"
   action={{ label: 'Add Pet', icon: 'add', onPress: openAdd }} />
@@ -237,6 +239,7 @@ Sliding-pill tab switcher for in-screen tabs. `options` (`[{ key, label, count? 
 Unchanged API: `message, onRetry, retrying, compact, style`. Now shows the "oops" mascot (full) or a soft red banner (compact).
 
 ### Loaders
+- Loops (PawLoader, PawSpinner, Skeleton shimmer) run on the UI thread, **stop on unmount, pause while their screen is not focused** (covered by another stack screen / inactive tab), and show a static frame with Reduce Motion (PawLoader: a fading trail of resting paws; Skeleton: plain blocks). All Skeletons share **one** shimmer clock.
 - `PawLoader` (`size: 'sm'|'md'|'lg'|number`, `color`, `label`) — walking paws, for sections/lists.
 - `PawSpinner` (`size`, `color`) — tiny spinner (Button uses it).
 - `FullScreenLoader` (`message`, `pattern`) — whole-screen first load.
@@ -244,7 +247,7 @@ Unchanged API: `message, onRetry, retrying, compact, style`. Now shows the "oops
 Rule: **lists/cards loading → `SkeletonList`**; a single block → `PawLoader`; initial whole screen with nothing to show → `FullScreenLoader`. Replace `ActivityIndicator` with these.
 
 ### Mascot
-`<Mascot name="dog" size={120} animated />` — SVG art with a short idle bob (3 cycles, then rests; off with reduced motion).
+`<Mascot name="dog" size={120} animated wiggle={n} />` — SVG art with a short idle bob (3 cycles, then rests; off with reduced motion; cancelled on unmount). `wiggle`: optional number — each change plays a quick happy wiggle (~450 ms).
 
 ### PawIcon / PawPattern
 `<PawIcon size={16} color={theme.primary} heart />` — use as bullet, accent, decoration. `<PawPattern color={theme.pattern} opacity={0.05} />` absolute background (Screen `pattern` does this).
@@ -257,18 +260,32 @@ const [burst, setBurst] = useState(0);
 <View><Button title="Save" … /><SuccessBurst play={burst} /></View>
 ```
 
+### SuccessCheck
+Animated "done!" state for forms: green disc pops in, the tick springs in, a halo ripples once and a `SuccessBurst` goes off around it. Props: `size (72)`, `play` (default `true` = on mount; a number replays on change), `burst (true)`, `tone` (pastel), `accessibilityLabel ('Success')`. Static check with Reduce Motion.
+```jsx
+{saved ? (
+  <View style={{ alignItems: 'center', gap: 12 }}>
+    <SuccessCheck size={80} />
+    <Text style={[type.h2, { color: theme.text }]}>Appointment booked!</Text>
+  </View>
+) : <Form … />}
+```
+
 ### Toast
 `const toast = useToast(); toast.success('Pet saved!'); toast.error(msg); toast.info(msg); toast.show({ message, type, emoji, duration })`.
-Use for **non-blocking confirmations** ("Saved", "Reminder set"). Keep `Alert.alert` for confirmations that need a choice (delete?, sign out?) and for existing error alerts if the flow relies on them. Don't double up (no Alert + Toast for the same event).
+Drops in from the top with a soft overshoot (icon pops in after it), lifts away on hide; static with Reduce Motion. Use for **non-blocking confirmations** ("Saved", "Reminder set"). Keep `Alert.alert` for confirmations that need a choice (delete?, sign out?) and for existing error alerts if the flow relies on them. Don't double up (no Alert + Toast for the same event).
 
 ### Motion helpers
-- `enteringFor(index, { from: 'down'|'up'|'right'|'fade'|'zoom', delay })` → Reanimated entering preset; returns `undefined` for index ≥ 8.
+- `enteringFor(index, { from: 'down'|'up'|'right'|'fade'|'zoom', delay, spring })` → Reanimated entering preset; returns `undefined` for index ≥ 8; stagger part of the delay capped at `motion.maxStaggerDelay` (360 ms). `spring: true` (default) = well-damped spring, `false` = 300 ms ease-out. Skipped with Reduce Motion.
+- `popIn(delay)` → springy ZoomIn for badges / check marks / icons appearing. `exitFade(ms)` → short FadeOut for `exiting`.
+- `timingConfig(duration, easing)` / `springConfig(motion.springX)` → configs for `withTiming` / `withSpring` that include `reduceMotion: ReduceMotion.System`. Use them in custom animations.
+- `useLoopActive()` → `true` while the current screen is focused and Reduce Motion is off. Gate any custom loop with it.
 - `<FadeInView index={i} from="up" delay={80}>` — wraps any block.
 - `<AnimatedListItem index={index}>` — wrap FlatList `renderItem` output.
-- `usePressScale(scale)` + `AnimatedPressable` — for custom pressables: `const { animatedStyle, handlers } = usePressScale(); <AnimatedPressable {...handlers} style={[s, animatedStyle]} />`.
+- `usePressScale(scale, disabled, { opacityTo, disabledOpacity })` + `AnimatedPressable` — for custom pressables: `const { animatedStyle, handlers } = usePressScale(); <AnimatedPressable {...handlers} style={[s, animatedStyle]} />`. 90 ms ease into the pressed scale, `springRelease` back. `opacityTo` also dims while pressed (then pass `disabledOpacity` instead of a static disabled opacity — an animated opacity overrides a static one).
 
 ### Navigation
-Already wired by `MainNavigator`/`AppNavigator`: floating tab bar (`FloatingTabBar`), slide transitions for every stack, sheet (slide-up) transition for forms (`BookAppointment, VaccinationRecordForm, PostAdoption, ApplyForAdoption, Donate, CampaignForm, VetProfileEdit`), fade-up for `DonationReceipt` and `ResetPassword`. All screens are header-less → every screen must render a `ScreenHeader` (or its own hero).
+Already wired by `MainNavigator`/`AppNavigator` via `useTransitionOptions(theme)` → `{ stack, sheet, fade, tabs, reduceMotion }`: floating tab bar (`FloatingTabBar`: pill slides, active icon hops, paw accent pops in with a wiggle, icons squish on press), iOS-style slide for every stack (critically-damped spring, ~300 ms, native driver, swipe-back on iOS), sheet (slide-up) transition for forms (`BookAppointment, VaccinationRecordForm, PostAdoption, ApplyForAdoption, Donate, CampaignForm, VetProfileEdit`), fade + slight scale-up for `DonationReceipt` and `ResetPassword`, 150 ms cross-fade between tabs. With the OS Reduce Motion setting (live, via `useReduceMotionSetting()`) every transition becomes a 150 ms cross-fade and tabs switch instantly. Inactive tabs use `freezeOnBlur` (no re-renders while hidden). The static `buildStackScreenOptions / sheetScreenOptions / fadeScreenOptions` exports still exist. All screens are header-less → every screen must render a `ScreenHeader` (or its own hero).
 
 The tab bar is laid out below the screens (not floating over them), so screens do **not** need extra bottom padding for it.
 
@@ -276,13 +293,16 @@ The tab bar is laid out below the screens (not floating over them), so screens d
 
 ## 3. Animation rules
 
-- **Entrance once.** Screen header animates on mount (built in). Lists: first ≤ 8 items stagger in (`Card index` / `AnimatedListItem`), 45 ms apart. Never re-animate on every re-render; if a list re-keys on refresh, pass `animate={false}` / omit `index` after first load if it looks busy.
+- **Short and calm.** 150–350 ms; springs well damped (`spring`, `springSlide`, `springPop`, `springRelease` in `motion`). Don't use `springBouncy` for new work.
+- **UI thread, transform + opacity only.** Never animate `width/height/top/left/margin` (ProgressBar slides a full-width fill with `translateX`; SegmentedTabs/tab-bar pills use `translateX`). No `setInterval`/`requestAnimationFrame` + `setState` animations.
+- **Entrance once.** Screen header animates on mount (built in). Lists: first ≤ 8 items stagger in (`Card index` / `AnimatedListItem`), 45 ms apart (stagger capped at 360 ms); later items appear instantly so long lists never wait. Never re-animate on every re-render; if a list re-keys on refresh, pass `animate={false}` / omit `index` after first load if it looks busy.
 - **Press feedback everywhere:** Buttons, Cards with `onPress`, Chips, IconButtons already spring. Custom pressables use `usePressScale`.
 - **State changes:** colour/fill transitions via Chip/SegmentedTabs/Input. Use `LinearTransition` (from reanimated) only for lists where items are inserted/removed.
 - **Celebrate rarely:** SuccessBurst only for real milestones (create/book/donate/adopt), not for every save.
-- **No infinite loops** except loaders (PawLoader, PawSpinner, Skeleton). Mascots bob 3× then stop.
+- **No infinite loops** except loaders (PawLoader, PawSpinner, Skeleton) — and those pause off-screen (`useLoopActive`). Mascots bob 3× then stop. Cancel (`cancelAnimation`) anything long-running in an effect cleanup.
 - **Reanimated only** (UI thread). No RN `Animated`, no `setInterval` animations.
-- Respect reduced motion: built-in components already do.
+- **Reduce Motion everywhere:** built-in components already do. Custom code: pass `timingConfig()/springConfig()` (or `reduceMotion: ReduceMotion.System`) to `withTiming/withSpring`, add `.reduceMotion(ReduceMotion.System)` to layout animations / Keyframes (or use `enteringFor/popIn/exitFade`), and render a static frame for loops (`useLoopActive()`).
+- **Hit targets ≥ 44 pt:** Chip (`sm`/`md`), Button `sm`, SegmentedTabs, ErrorState Retry and BackButton add `hitSlop` to reach it; keep custom pressables ≥ 44 pt (or add `hitSlop`).
 
 ---
 

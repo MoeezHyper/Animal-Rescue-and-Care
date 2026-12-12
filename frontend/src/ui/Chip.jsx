@@ -8,7 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { AnimatedPressable, usePressScale } from './motion';
+import { AnimatedPressable, popIn, timing, usePressScale } from './motion';
 
 export const Chip = ({
   label,
@@ -26,7 +26,7 @@ export const Chip = ({
   const on = useSharedValue(selected ? 1 : 0);
 
   useEffect(() => {
-    on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
+    on.value = withTiming(selected ? 1 : 0, timing(motion.duration.base));
   }, [selected, on, motion.duration.base]);
 
   const p = tone && theme.pastel[tone];
@@ -45,7 +45,11 @@ export const Chip = ({
   const small = size === 'sm';
   const content = (
     <View style={styles.row}>
-      {selected && !icon ? <Ionicons name="checkmark" size={small ? 12 : 14} color={fg} /> : null}
+      {selected && !icon ? (
+        <Animated.View entering={popIn()}>
+          <Ionicons name="checkmark" size={small ? 12 : 14} color={fg} />
+        </Animated.View>
+      ) : null}
       {icon ? <Ionicons name={icon} size={small ? 12 : 15} color={fg} /> : null}
       <Text
         numberOfLines={1}
@@ -67,6 +71,8 @@ export const Chip = ({
     <AnimatedPressable
       onPress={onPress}
       disabled={disabled}
+      // visual height is 29–40 pt; the slop brings the touch target to ≥ 44 pt
+      hitSlop={small ? HIT_SM : HIT_MD}
       {...handlers}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || (typeof label === 'string' ? label : undefined)}
@@ -77,6 +83,9 @@ export const Chip = ({
     </AnimatedPressable>
   );
 };
+
+const HIT_MD = { top: 4, bottom: 4, left: 4, right: 4 };
+const HIT_SM = { top: 8, bottom: 8, left: 4, right: 4 };
 
 const styles = StyleSheet.create({
   chip: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1.5, alignSelf: 'flex-start' },

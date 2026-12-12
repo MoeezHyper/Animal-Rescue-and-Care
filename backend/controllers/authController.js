@@ -1,6 +1,7 @@
 const supabase = require("../config/supabase");
 const { SELF_ASSIGNABLE_ROLES } = require("../middleware/auth");
 const { handleError } = require("../utils/http");
+const { invalidateRoleLists } = require("../utils/cacheKeys");
 
 const normalizeEmail = (email) =>
   String(email || "")
@@ -80,13 +81,27 @@ const syncRole = async (req, res) => {
       return res.status(403).json({ success: false, message: "Role has already been set" });
     }
 
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
       .from("users")
       .update({ role })
       .eq("id", userId)
-      .eq("role", "user");
+      .eq("role", "user")
+      .select("role");
 
     if (error) throw error;
+    // The new role must apply to the very next request, and the vet directory /
+    // rescuer list must include (or drop) this user.
+    invalidateRoleLists(userId);
+
+    // Nothing updated: the role was changed concurrently; report the real one.
+    if (!updated?.length) {
+      const { data: current, error: readErr } = await supabase
+        .from("users").select("role").eq("id", userId).maybeSingle();
+      if (readErr) throw readErr;
+      if (current?.role !== role) {
+        return res.status(403).json({ success: false, message: "Role has already been set" });
+      }
+    }
 
     return res.json({ success: true, role });
   } catch (err) {

@@ -1,13 +1,15 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { appointmentApi } from "../../api/index";
 import { Screen, ScreenHeader, Card, Button, Badge, EmptyState, ErrorState, SkeletonList, PawIcon, AnimatedListItem } from "../../ui";
 import { formatDate, describeDate } from "../../utils/appointmentFormat";
-import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { errorMessage } from "../../utils/screenHelpers";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { useStaleErrorToast } from "../../hooks/useStaleErrorToast";
+import { qk, TTL } from "../../utils/queryKeys";
 
 // Chevron that rotates smoothly when its card opens/closes.
 function Chevron({ open }) {
@@ -39,28 +41,19 @@ const Field = ({ icon, label, value }) => {
 export default function ConsultationHistoryScreen({ navigation, route }) {
   const { theme, type, space } = useTheme();
   const { petId, petName } = route.params || {};
-  const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
   const [expanded, setExpanded] = useState(null);
-  const mounted = useMountedRef();
-
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const res = await appointmentApi.getHistory(petId);
-      if (mounted.current) setHistory(res.data.history || []);
-    } catch (e) {
-      if (mounted.current) setError(errorMessage(e, "Could not load consultation history."));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [petId, mounted]);
-
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
-  const retry = () => { setLoading(true); load(); };
+  // Cached per pet; refetched when stale on focus and after any appointment change.
+  const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
+    qk.appointmentHistory(petId),
+    () => appointmentApi.getHistory(petId).then((res) => res.data.history || []),
+    { ttl: TTL.appointments },
+  );
+  const history = data || [];
+  // A failed background refresh keeps the cached visits on screen.
+  const error = loadError && !data ? errorMessage(loadError, "Could not load consultation history.") : null;
+  useStaleErrorToast(loadError, !!data);
+  const onRefresh = refresh;
+  const retry = refresh;
 
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh}>

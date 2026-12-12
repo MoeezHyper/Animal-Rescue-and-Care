@@ -268,12 +268,24 @@ export function hexToRgba(hex, alpha = 1) {
 }
 
 // ─── Motion ─────────────────────────────────────────────────────────────
+// Every Reanimated animation in src/ui respects the OS "Reduce Motion" setting
+// (ReduceMotion.System): timing/spring jump to their end value, layout
+// animations are skipped, loops render a static frame instead.
 export const MOTION = {
-  duration: { fast: 140, base: 220, slow: 360 },
+  duration: { fast: 140, base: 220, slow: 360, enter: 300, exit: 180, countUp: 700 },
   spring: { damping: 16, stiffness: 190, mass: 0.8 },
+  // Kept for compatibility; prefer `spring` / `springRelease` (less wobble).
   springBouncy: { damping: 11, stiffness: 170, mass: 0.8 },
   springGentle: { damping: 20, stiffness: 120, mass: 1 },
+  // Press feedback: quick ease-in on touch, a lightly damped spring back.
+  pressIn: 90,
+  springRelease: { damping: 14, stiffness: 260, mass: 0.7 },
+  // Sliding indicators (SegmentedTabs pill, tab-bar pill): fast, no wobble.
+  springSlide: { damping: 22, stiffness: 260, mass: 0.8 },
+  // Small "pop" (tab paw, success check, toast icon): ~250 ms, one soft overshoot.
+  springPop: { damping: 12, stiffness: 260, mass: 0.7 },
   pressScale: 0.96,
   stagger: 45, // ms between list items
   maxStagger: 8, // items after this index appear without entrance animation
+  maxStaggerDelay: 360, // cap on the per-item stagger part of an entrance delay
 };

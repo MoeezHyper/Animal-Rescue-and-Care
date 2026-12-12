@@ -21,6 +21,7 @@ import {
   useToast,
 } from '../../ui';
 import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
+import { invalidateAppointmentQueries } from '../../utils/queryKeys';
 
 const QUICK = [
   { icon: 'time-outline', tone: 'sky', label: 'My Hours', caption: 'Weekly schedule', screen: 'VetAvailability' },
@@ -95,6 +96,7 @@ export default function VetDashboardScreen({ navigation }) {
     setBusyId(a.id);
     try {
       await appointmentApi.update(a.id, { status });
+      invalidateAppointmentQueries();
       await load();
       if (mountedRef.current) {
         if (status === 'confirmed') toast.success(`${a.pets?.name || 'Appointment'} confirmed`);

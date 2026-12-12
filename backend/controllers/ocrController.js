@@ -217,7 +217,8 @@ const getRecords = async (req, res) => {
     const { data, error } = await supabase.from('medical_records')
       .select(RECORD_SELECT).eq('pet_id', pet_id)
       .order('visit_date', { ascending: false, nullsFirst: false })
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(200); // same cap as listRecords
     if (error) throw error;
     res.json({ success: true, records: data || [] });
   } catch (err) {

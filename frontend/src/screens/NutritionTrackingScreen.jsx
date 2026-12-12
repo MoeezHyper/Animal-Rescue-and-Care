@@ -704,10 +704,12 @@ export default function NutritionTrackingScreen({ navigation }) {
         try {
           const res = await petApi.getAll();
           if (!mountedRef.current) return;
-          const petsList = (res?.data?.pets || []).filter(p => p.name !== 'Generic Tracker');
+          const allPets = res?.data?.pets || [];
+          const petsList = allPets.filter(p => p.name !== 'Generic Tracker');
           setUserPets([makeGenericPet(), ...petsList]);
           setPetsError(null);
-          await setCachedPets(petsList);
+          // The pets cache is shared with other screens: store the full list.
+          await setCachedPets(allPets);
           if (!mountedRef.current) return;
 
           // If a pet is currently selected, refresh its data from the new list
@@ -811,7 +813,7 @@ export default function NutritionTrackingScreen({ navigation }) {
       // Never delete pets from here — a real pet could share this name.
       realPets = petsList.filter(p => p.name !== 'Generic Tracker');
       try {
-        await setCachedPets(realPets);
+        await setCachedPets(petsList);
       } catch (cacheErr) {
         console.log('Error caching pets list:', cacheErr);
       }
@@ -835,8 +837,9 @@ export default function NutritionTrackingScreen({ navigation }) {
     setPetsRetrying(true);
     try {
       const res = await petApi.getAll();
-      const realPets = (res?.data?.pets || []).filter(p => p.name !== 'Generic Tracker');
-      await setCachedPets(realPets);
+      const allPets = res?.data?.pets || [];
+      const realPets = allPets.filter(p => p.name !== 'Generic Tracker');
+      await setCachedPets(allPets);
       if (!mountedRef.current) return;
       setUserPets([makeGenericPet(), ...realPets]);
       setPetsError(null);

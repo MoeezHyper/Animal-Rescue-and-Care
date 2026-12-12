@@ -1,6 +1,5 @@
-import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, FlatList, RefreshControl } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import React, { memo, useCallback } from "react";
+import { View, Text, StyleSheet, FlatList, RefreshControl, Platform } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { donationApi } from "../../api/index";
@@ -18,7 +17,9 @@ import {
   useScreenPadding,
 } from "../../ui";
 import { formatRs, formatDate, methodLabel } from "../../utils/donationFormat";
-import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { errorMessage } from "../../utils/screenHelpers";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { qk, TTL } from "../../utils/queryKeys";
 
 // Icon bubble per donation status.
 const STATUS_ICON = {
@@ -28,37 +29,73 @@ const STATUS_ICON = {
   refunded: { icon: "return-down-back", tone: "sky" },
 };
 
+// One history row; memoised so pull-to-refresh doesn't re-render every card.
+const DonationRow = memo(function DonationRow({ donation: d, index, onOpen }) {
+  const { theme, type } = useTheme();
+  const s = STATUS_ICON[d.status] || { icon: "ellipse-outline", tone: "sky" };
+  const p = theme.pastel[s.tone];
+  const forWhat = d.campaign?.title || d.purpose || "General fund";
+  return (
+    <Card
+      index={index}
+      onPress={() => onOpen(d)}
+      accessibilityLabel={`${forWhat}, ${formatRs(d.amount)}, ${d.status}`}
+      style={styles.item}
+    >
+      <View style={[styles.bubble, { backgroundColor: p.bg }]}>
+        <Ionicons name={s.icon} size={18} color={p.fg} />
+      </View>
+      <View style={styles.flex}>
+        <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{forWhat}</Text>
+        <Text style={[type.caption, { color: theme.textSecondary, marginTop: 2 }]}>
+          {formatDate(d.completed_at || d.created_at)} · {methodLabel(d.payment_method, d.card_last4)}
+        </Text>
+        {d.receipt_number ? (
+          <View style={styles.metaRow}>
+            <Text style={[type.caption, { color: theme.textMuted }]}>{d.receipt_number}</Text>
+            {d.is_anonymous ? (
+              <>
+                <Ionicons name="eye-off-outline" size={12} color={theme.textMuted} />
+                <Text style={[type.caption, { color: theme.textMuted }]}>anonymous</Text>
+              </>
+            ) : null}
+          </View>
+        ) : null}
+        {d.status === "failed" && d.failure_reason ? <Text style={[type.caption, { color: theme.error, marginTop: 2 }]}>{d.failure_reason}</Text> : null}
+      </View>
+      <View style={styles.right}>
+        <Text style={[type.bodyStrong, { color: d.status === "completed" ? theme.primary : theme.textSecondary }]}>{formatRs(d.amount)}</Text>
+        <Badge status={d.status} size="sm" />
+      </View>
+    </Card>
+  );
+});
+
+const keyExtractor = (d, i) => String(d.id ?? i);
+const EMPTY_LIST = [];
+
 export default function MyDonationsScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
   const pad = useScreenPadding();
-  const [donations, setDonations] = useState([]);
-  const [totals, setTotals] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
-  const mounted = useMountedRef();
+  // Cached; refetched when stale on focus and right after a new donation.
+  const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
+    qk.myDonations(),
+    () => donationApi.getMine().then((res) => ({
+      donations: res.data.donations || [],
+      totals: res.data.totals || null,
+    })),
+    { ttl: TTL.donations },
+  );
+  const donations = data?.donations || EMPTY_LIST;
+  const totals = data?.totals || null;
+  const error = loadError ? errorMessage(loadError, "Could not load your donations.") : null;
+  const onRefresh = refresh;
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const res = await donationApi.getMine();
-      if (!mounted.current) return;
-      setDonations(res.data.donations || []);
-      setTotals(res.data.totals || null);
-    } catch (e) {
-      if (mounted.current) setError(errorMessage(e, "Could not load your donations."));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [mounted]);
-
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await load();
-    if (mounted.current) setRefreshing(false);
-  };
+  const openReceipt = useCallback((d) => navigation.navigate("DonationReceipt", { donationId: d.id }), [navigation]);
+  const renderItem = useCallback(
+    ({ item, index }) => <DonationRow donation={item} index={index} onOpen={openReceipt} />,
+    [openReceipt],
+  );
 
   const title = (
     <ScreenHeader title="My donations" emoji="🧾" tone="peach" subtitle="Every gift here helped a tail wag a little harder." />
@@ -90,7 +127,7 @@ export default function MyDonationsScreen({ navigation }) {
           <StatCard index={2} value={asNumber(totals.causes_supported)} label="Causes" icon="paw" tone="sky" countUp />
         </View>
       )}
-      {error ? <ErrorState message={error} onRetry={() => { setLoading(true); load(); }} /> : null}
+      {error ? <ErrorState message={error} onRetry={refresh} /> : null}
       {!error && donations.length > 0 ? <SectionTitle title="History" icon="time-outline" /> : null}
     </View>
   );
@@ -101,7 +138,7 @@ export default function MyDonationsScreen({ navigation }) {
         style={styles.flex}
         contentContainerStyle={pad}
         data={donations}
-        keyExtractor={(d, i) => String(d.id ?? i)}
+        keyExtractor={keyExtractor}
         ListHeaderComponent={header}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -123,45 +160,11 @@ export default function MyDonationsScreen({ navigation }) {
             action={{ label: "Donate now", icon: "heart", onPress: () => navigation.navigate("Donation") }}
           />
         )}
-        renderItem={({ item: d, index }) => {
-          const s = STATUS_ICON[d.status] || { icon: "ellipse-outline", tone: "sky" };
-          const p = theme.pastel[s.tone];
-          const forWhat = d.campaign?.title || d.purpose || "General fund";
-          return (
-            <Card
-              index={index}
-              onPress={() => navigation.navigate("DonationReceipt", { donationId: d.id })}
-              accessibilityLabel={`${forWhat}, ${formatRs(d.amount)}, ${d.status}`}
-              style={styles.item}
-            >
-              <View style={[styles.bubble, { backgroundColor: p.bg }]}>
-                <Ionicons name={s.icon} size={18} color={p.fg} />
-              </View>
-              <View style={styles.flex}>
-                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{forWhat}</Text>
-                <Text style={[type.caption, { color: theme.textSecondary, marginTop: 2 }]}>
-                  {formatDate(d.completed_at || d.created_at)} · {methodLabel(d.payment_method, d.card_last4)}
-                </Text>
-                {d.receipt_number ? (
-                  <View style={styles.metaRow}>
-                    <Text style={[type.caption, { color: theme.textMuted }]}>{d.receipt_number}</Text>
-                    {d.is_anonymous ? (
-                      <>
-                        <Ionicons name="eye-off-outline" size={12} color={theme.textMuted} />
-                        <Text style={[type.caption, { color: theme.textMuted }]}>anonymous</Text>
-                      </>
-                    ) : null}
-                  </View>
-                ) : null}
-                {d.status === "failed" && d.failure_reason ? <Text style={[type.caption, { color: theme.error, marginTop: 2 }]}>{d.failure_reason}</Text> : null}
-              </View>
-              <View style={styles.right}>
-                <Text style={[type.bodyStrong, { color: d.status === "completed" ? theme.primary : theme.textSecondary }]}>{formatRs(d.amount)}</Text>
-                <Badge status={d.status} size="sm" />
-              </View>
-            </Card>
-          );
-        }}
+        renderItem={renderItem}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={11}
+        removeClippedSubviews={Platform.OS === "android"}
       />
     </Screen>
   );

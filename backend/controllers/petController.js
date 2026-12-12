@@ -1,7 +1,7 @@
 const supabase = require('../config/supabase');
 const { uploadFile, removeStoredFile } = require('../utils/storageUpload');
 const cache = require('../utils/cache');
-const { requirePetAccess, pick } = require('../utils/access');
+const { requirePetAccess, pick, invalidatePetOwner } = require('../utils/access');
 const { handleError } = require('../utils/http');
 
 const PET_FIELDS = ['name', 'species', 'breed', 'age_years', 'weight_kg', 'gender', 'color', 'notes'];
@@ -70,8 +70,10 @@ const getPet = async (req, res) => {
   try {
     if (!(await requirePetAccess(req.params.id, req.user, res))) return;
     const { data, error } = await supabase
-      .from('pets').select('*').eq('id', req.params.id).single();
-    if (error) return res.status(404).json({ success: false, message: 'Pet not found' });
+      .from('pets').select('*').eq('id', req.params.id).maybeSingle();
+    // A database failure is a 500 (logged), not a misleading "not found".
+    if (error) throw error;
+    if (!data) return res.status(404).json({ success: false, message: 'Pet not found' });
     res.json({ success: true, pet: data });
   } catch (err) {
     handleError(res, err, 'getPet');
@@ -161,11 +163,14 @@ const deletePet = async (req, res) => {
     // Invalidate the pets list AND the AI history caches: predictions go with
     // the pet (ON DELETE CASCADE), so cached lists would show ghost entries.
     // Key formats must match aiController (aiPetKey / aiAllKey / aiTypeKey).
+    // A vet's scans of this pet are cascaded too, so every user's "all" and
+    // per-type history lists are dropped, not just the owner's.
     cache.invalidate(petsKey(req.user.id));
     cache.invalidatePattern(`ai_predictions_pet_${req.params.id}_`);
-    cache.invalidate(`ai_predictions_all_${req.user.id}`);
+    cache.invalidatePattern('ai_predictions_all_');
     cache.invalidatePattern('ai_predictions_type_');
     invalidateVaccinations(req.user.id, req.params.id);
+    invalidatePetOwner(req.params.id);
 
     res.json({ success: true, message: 'Pet deleted' });
   } catch (err) {

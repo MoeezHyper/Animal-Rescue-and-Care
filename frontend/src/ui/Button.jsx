@@ -63,6 +63,8 @@ export const Button = ({
       onPress={onPress}
       onLongPress={onLongPress}
       disabled={inactive}
+      // size "sm" is 36 pt tall; the slop keeps the touch target ≥ 44 pt
+      hitSlop={size === 'sm' ? SM_SLOP : undefined}
       {...handlers}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || title}
@@ -107,6 +109,8 @@ export const Button = ({
     </AnimatedPressable>
   );
 };
+
+const SM_SLOP = { top: 4, bottom: 4 };
 
 const styles = StyleSheet.create({
   btn: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },

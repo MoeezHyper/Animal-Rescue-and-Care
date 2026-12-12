@@ -5,7 +5,9 @@
 //   …after a successful save: setBurst((n) => n + 1);
 //   <View><SuccessIcon /><SuccessBurst play={burst} /></View>
 // `play`: a number that increments (each change replays) or a boolean
-// (plays when it turns true). Plays once per trigger, ~0.8 s.
+// (plays when it turns true). Plays once per trigger, ~0.8 s. With OS Reduce
+// Motion nothing is drawn and `onDone` fires right away.
+// For a whole "saved!" moment use <SuccessCheck /> (check disc + this burst).
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { PawIcon } from './Paw';
+import { timing } from './motion';
 
 const COUNT = 10;
 
@@ -79,8 +82,8 @@ export function SuccessBurst({ play, size = 140, onDone, style }) {
     if (!active) return undefined;
     progress.value = 0;
     ring.value = 0;
-    progress.value = withTiming(1, { duration: 760, easing: Easing.out(Easing.cubic) });
-    ring.value = withTiming(1, { duration: 520, easing: Easing.out(Easing.quad) });
+    progress.value = withTiming(1, timing(760, Easing.out(Easing.cubic)));
+    ring.value = withTiming(1, timing(520, Easing.out(Easing.quad)));
     const t = setTimeout(() => {
       setActive(0);
       if (doneRef.current) doneRef.current();

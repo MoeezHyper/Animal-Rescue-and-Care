@@ -16,6 +16,7 @@ import {
   STATUS_STEPS, STATUS_LABELS, hasCoords, openInMaps, formatDateTime,
 } from '../utils/streetReports';
 import { errorMessage, useMountedRef, useSingleFlight } from '../utils/screenHelpers';
+import { invalidateReportQueries } from '../utils/queryKeys';
 
 const STEP_ICON = {
   pending: 'time',
@@ -192,6 +193,7 @@ export default function ReportDetailScreen({ route, navigation }) {
     setAccepting(true);
     try {
       const res = await reportApi.assign(report.id);
+      invalidateReportQueries();
       if (mounted.current && res.data?.report) {
         setReport(res.data.report);
         toast.success('Case accepted — thank you for helping!', { emoji: '🐾' });

@@ -10,6 +10,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
+import { spring } from './motion';
 
 export function SegmentedTabs({ options = [], value, onChange, style }) {
   const { theme, type, radius, shadow, motion, font } = useTheme();
@@ -20,18 +21,22 @@ export function SegmentedTabs({ options = [], value, onChange, style }) {
   const segW = items.length && w > 8 ? (w - 8) / items.length : 0;
 
   const placed = useRef(false);
+  const lastW = useRef(0);
 
   useEffect(() => {
     if (segW <= 0) return;
-    // First placement jumps; later changes spring.
-    if (!placed.current) {
+    // First placement (and re-layouts, e.g. rotation) jump; tab changes slide.
+    const target = idx * segW;
+    if (!placed.current || lastW.current !== segW) {
       placed.current = true;
-      x.value = idx * segW;
+      x.value = target;
     } else {
-      x.value = withSpring(idx * segW, motion.spring);
+      x.value = withSpring(target, spring(motion.springSlide));
     }
-  }, [idx, segW, x, motion.spring]);
+    lastW.current = segW;
+  }, [idx, segW, x, motion.springSlide]);
 
+  // transform only (no width/left animation) so it stays on the UI thread
   const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
 
   return (
@@ -59,7 +64,8 @@ export function SegmentedTabs({ options = [], value, onChange, style }) {
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
             accessibilityLabel={typeof o.label === 'string' ? o.label : undefined}
-            style={styles.seg}
+            hitSlop={SEG_SLOP}
+            style={({ pressed }) => [styles.seg, pressed && !active && styles.segPressed]}
           >
             <Text
               numberOfLines={1}
@@ -83,10 +89,14 @@ export function SegmentedTabs({ options = [], value, onChange, style }) {
   );
 }
 
+// segments are ~36 pt tall; the slop takes the touch target to 44 pt
+const SEG_SLOP = { top: 4, bottom: 4 };
+
 const styles = StyleSheet.create({
   track: { flexDirection: 'row', padding: 4, borderWidth: 1, marginVertical: 8 },
   pill: { position: 'absolute', top: 4, bottom: 4, left: 4 },
   seg: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 9, gap: 6 },
+  segPressed: { opacity: 0.6 },
   count: { minWidth: 20, paddingHorizontal: 6, borderRadius: 10, alignItems: 'center' },
 });
 

@@ -5,6 +5,8 @@ const {
 } = require('../utils/slots');
 const { fail, handleError } = require('../utils/http');
 const { isUuid } = require('../utils/validation');
+const cache = require('../utils/cache');
+const { TTL, keys, invalidateVets } = require('../utils/cacheKeys');
 
 const PROFILE_FIELDS = ['specialization', 'clinic_name', 'clinic_address', 'phone', 'bio', 'experience_years', 'consultation_fee'];
 const MAX_DAYS = 31;
@@ -28,7 +30,7 @@ const fetchActiveAppointments = async (vetId, fromMs, toMs) => {
   return data || [];
 };
 
-const fetchAvailability = async (vetId) => {
+const loadAvailability = async (vetId) => {
   const { data, error } = await supabase.from('vet_availability')
     .select('id, day_of_week, start_time, end_time, slot_minutes')
     .eq('vet_id', vetId);
@@ -36,12 +38,24 @@ const fetchAvailability = async (vetId) => {
   return sortAvailability(data || []);
 };
 
+/**
+ * A vet's weekly schedule. Cached (it changes only through
+ * updateMyAvailability, which invalidates it); appointments are never cached,
+ * so a slot that was just booked disappears immediately.
+ * `fresh: true` bypasses the cache (used when replacing the schedule).
+ * The returned array is shared — callers must not modify it.
+ */
+const fetchAvailability = (vetId, { fresh = false } = {}) =>
+  fresh ? loadAvailability(vetId) : cache.getOrLoad(keys.vetAvailability(vetId), TTL.VETS, () => loadAvailability(vetId));
+
 const fetchVetUser = async (id) => {
   if (!isUuid(id)) return null;
-  const { data, error } = await supabase.from('users')
-    .select('id, name, email, avatar_url').eq('id', id).eq('role', 'vet').maybeSingle();
-  if (error) throw error;
-  return data;
+  return cache.getOrLoad(keys.vetUser(id), TTL.VETS, async () => {
+    const { data, error } = await supabase.from('users')
+      .select('id, name, email, avatar_url').eq('id', id).eq('role', 'vet').maybeSingle();
+    if (error) throw error;
+    return data; // null (not a vet) is not cached
+  });
 };
 
 const shapeVet = (u, profile, hasAvailability) => ({
@@ -54,32 +68,37 @@ const shapeVet = (u, profile, hasAvailability) => ({
   has_availability: Boolean(hasAvailability),
 });
 
+/** The whole vet directory, shaped and sorted (bookable vets first, then by name). */
+const loadVetDirectory = async () => {
+  // vet_availability is small (a few rows per vet): read the vet ids that have a
+  // schedule in parallel with the users query instead of after it.
+  const [{ data: users, error }, { data: avail, error: aErr }] = await Promise.all([
+    supabase.from('users')
+      .select('id, name, email, avatar_url, vet_profiles(*)')
+      .eq('role', 'vet')
+      .order('name'),
+    supabase.from('vet_availability').select('vet_id'),
+  ]);
+  if (error) throw error;
+  if (aErr) throw aErr;
+  const withAvailability = new Set((avail || []).map((a) => a.vet_id));
+
+  const vets = (users || []).map((u) => shapeVet(u, one(u.vet_profiles), withAvailability.has(u.id)));
+  vets.sort((a, b) => Number(b.has_availability) - Number(a.has_availability) || String(a.name).localeCompare(String(b.name)));
+  return vets;
+};
+
 // GET /api/vets?q=
 const listVets = async (req, res) => {
   try {
-    const { data: users, error } = await supabase.from('users')
-      .select('id, name, email, avatar_url, vet_profiles(*)')
-      .eq('role', 'vet')
-      .order('name');
-    if (error) throw error;
-
-    const ids = (users || []).map((u) => u.id);
-    let withAvailability = new Set();
-    if (ids.length) {
-      const { data: avail, error: aErr } = await supabase.from('vet_availability').select('vet_id').in('vet_id', ids);
-      if (aErr) throw aErr;
-      withAvailability = new Set((avail || []).map((a) => a.vet_id));
-    }
-
-    let vets = (users || []).map((u) => shapeVet(u, one(u.vet_profiles), withAvailability.has(u.id)));
+    // Same for every signed-in user → one shared cached copy; filtered per request.
+    let vets = await cache.getOrLoad(keys.vetList(), TTL.VETS, loadVetDirectory);
 
     const q = String(req.query.q || '').trim().toLowerCase();
     if (q) {
       vets = vets.filter((v) => [v.name, v.specialization, v.clinic_name, v.clinic_address]
         .some((f) => String(f || '').toLowerCase().includes(q)));
     }
-    // Bookable vets first, then alphabetical.
-    vets.sort((a, b) => Number(b.has_availability) - Number(a.has_availability) || String(a.name).localeCompare(String(b.name)));
     res.json({ success: true, vets });
   } catch (err) {
     handleError(res, err, 'listVets');
@@ -89,18 +108,20 @@ const listVets = async (req, res) => {
 // GET /api/vets/:id
 const getVet = async (req, res) => {
   try {
-    const user = await fetchVetUser(req.params.id);
-    if (!user) return fail(res, 404, 'Vet not found');
-    const [{ data: profile, error: pErr }, availability] = await Promise.all([
-      supabase.from('vet_profiles').select('*').eq('user_id', user.id).maybeSingle(),
-      fetchAvailability(user.id),
-    ]);
-    if (pErr) throw pErr;
-    res.json({
-      success: true,
-      vet: { ...shapeVet(user, profile, availability.length > 0), availability },
-      timezone: CLINIC_TZ,
+    const id = req.params.id;
+    if (!isUuid(id)) return fail(res, 404, 'Vet not found');
+    const vet = await cache.getOrLoad(keys.vetDetail(id), TTL.VETS, async () => {
+      const [user, { data: profile, error: pErr }, availability] = await Promise.all([
+        fetchVetUser(id),
+        supabase.from('vet_profiles').select('*').eq('user_id', id).maybeSingle(),
+        fetchAvailability(id),
+      ]);
+      if (pErr) throw pErr;
+      if (!user) return null;
+      return { ...shapeVet(user, profile, availability.length > 0), availability };
     });
+    if (!vet) return fail(res, 404, 'Vet not found');
+    res.json({ success: true, vet, timezone: CLINIC_TZ });
   } catch (err) {
     handleError(res, err, 'getVet');
   }
@@ -109,7 +130,11 @@ const getVet = async (req, res) => {
 // GET /api/vets/:id/slots?date=YYYY-MM-DD   or   ?days=7 (optionally with &from=YYYY-MM-DD)
 const getSlots = async (req, res) => {
   try {
-    const user = await fetchVetUser(req.params.id);
+    // The schedule read doesn't depend on the role check: run both at once.
+    const [user, availability] = await Promise.all([
+      fetchVetUser(req.params.id),
+      isUuid(req.params.id) ? fetchAvailability(req.params.id) : [],
+    ]);
     if (!user) return fail(res, 404, 'Vet not found');
 
     const now = Date.now();
@@ -125,7 +150,6 @@ const getSlots = async (req, res) => {
     }
 
     const dates = Array.from({ length: days }, (_, i) => addDays(startDate, i));
-    const availability = await fetchAvailability(user.id);
     // Nothing to compute for past dates or vets without a schedule.
     const relevant = dates.filter((d) => d >= today);
     const appointments = availability.length && relevant.length
@@ -200,6 +224,7 @@ const updateMyProfile = async (req, res) => {
       .upsert({ ...updates, user_id: req.user.id, updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
       .select('*').single();
     if (error) throw error;
+    invalidateVets(req.user.id);
     res.json({ success: true, profile: data });
   } catch (err) {
     handleError(res, err, 'updateMyProfile');
@@ -223,7 +248,7 @@ const updateMyAvailability = async (req, res) => {
     const { rows, error: vErr } = validateSchedule(input);
     if (vErr) return fail(res, 400, vErr);
 
-    const previous = await fetchAvailability(req.user.id);
+    const previous = await fetchAvailability(req.user.id, { fresh: true });
     const { error: delErr } = await supabase.from('vet_availability').delete().eq('vet_id', req.user.id);
     if (delErr) throw delErr;
 
@@ -240,8 +265,11 @@ const updateMyAvailability = async (req, res) => {
         throw insErr;
       }
     }
-    res.json({ success: true, timezone: CLINIC_TZ, availability: await fetchAvailability(req.user.id) });
+    invalidateVets(req.user.id);
+    res.json({ success: true, timezone: CLINIC_TZ, availability: await fetchAvailability(req.user.id, { fresh: true }) });
   } catch (err) {
+    // The delete may have gone through even if the insert failed.
+    invalidateVets(req.user.id);
     handleError(res, err, 'updateMyAvailability');
   }
 };

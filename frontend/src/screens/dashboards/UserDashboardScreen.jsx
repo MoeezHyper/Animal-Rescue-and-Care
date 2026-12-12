@@ -1,7 +1,6 @@
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { petApi, vaccinationApi, appointmentApi } from "../../api/index";
@@ -22,6 +21,9 @@ import {
   FadeInView,
 } from "../../ui";
 import { DashboardHero, QuickActionTile, VaccineBadge, greetingFor } from "./DashboardKit";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { qk, TTL } from "../../utils/queryKeys";
+const EMPTY_LIST = [];
 
 // Icons + pastel per feature (tone follows the meaning table in UI_GUIDE §1.2).
 const QUICK_ACTIONS = [
@@ -42,14 +44,7 @@ export default function UserDashboardScreen({ navigation }) {
   const { theme, type, radius } = useTheme();
   const { user } = useAuth();
   const userId = user?.id;
-  const [pets, setPets] = useState([]);
-  const [upcoming, setUpcoming] = useState([]);
-  const [soonAppts, setSoonAppts] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState(null);
-  // UI only: stat tiles mount after the first load so their count-up runs
-  // on real numbers.
-  const [loaded, setLoaded] = useState(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -59,62 +54,57 @@ export default function UserDashboardScreen({ navigation }) {
     };
   }, []);
 
-  // Upcoming vet appointments in the next 48h (+ resync local reminders)
-  const loadAppointments = useCallback(async () => {
-    try {
+  // Home is visited constantly: all three sections come from the shared
+  // cache (same entries as Pet Health, Vaccinations and Appointments) and
+  // are refetched only when stale or after a change, not on every focus.
+  const petsQ = useCachedQuery(
+    qk.pets(),
+    () => petApi.getAll().then((res) => res?.data?.pets || []),
+    { ttl: TTL.pets },
+  );
+  // Overdue + due within 30 days + core vaccines never started, all pets.
+  const vaccQ = useCachedQuery(
+    qk.vaccinationsUpcoming(),
+    async () => {
+      const res = await vaccinationApi.getUpcoming();
+      const due = res?.data?.vaccinations || [];
+      syncVaccineReminders(due, userId);
+      return due;
+    },
+    { ttl: TTL.vaccinations },
+  );
+  // Upcoming vet appointments (+ resync local reminders)
+  const apptQ = useCachedQuery(
+    qk.appointments("upcoming"),
+    async () => {
       const res = await appointmentApi.getAll({ scope: "upcoming" });
       const list = res?.data?.appointments || [];
       syncAppointmentReminders(list, userId);
-      if (!mountedRef.current) return;
-      const now = Date.now();
-      setSoonAppts(list.filter((a) => {
-        const t = new Date(a.appointment_date).getTime();
-        return t > now && t - now <= 48 * 3600 * 1000;
-      }));
-    } catch (e) {
-      // Optional banner — the rest of the dashboard still works without it.
-    }
-  }, [userId]);
-
-  const loadData = useCallback(async () => {
-    const apptsDone = loadAppointments();
-    try {
-      const [petsRes, vaccRes] = await Promise.allSettled([
-        petApi.getAll(),
-        vaccinationApi.getUpcoming(),
-      ]);
-      if (!mountedRef.current) return;
-      if (petsRes.status === "fulfilled") {
-        setPets(petsRes.value?.data?.pets || []);
-        setLoadError(null);
-      } else {
-        setLoadError(getErrorMessage(petsRes.reason, "Couldn't load your dashboard."));
-      }
-      if (vaccRes.status === "fulfilled") {
-        // Overdue + due within 30 days + core vaccines never started, all pets.
-        const due = vaccRes.value?.data?.vaccinations || [];
-        setUpcoming(due);
-        syncVaccineReminders(due, userId);
-      }
-    } catch (e) {
-      if (mountedRef.current) setLoadError(getErrorMessage(e, "Couldn't load your dashboard."));
-    }
-    await apptsDone;
-  }, [loadAppointments, userId]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData().finally(() => {
-        if (mountedRef.current) setLoaded(true);
-      });
-    }, [loadData])
+      return list;
+    },
+    { ttl: TTL.appointments },
   );
+
+  const pets = petsQ.data || EMPTY_LIST;
+  const upcoming = vaccQ.data || EMPTY_LIST;
+  // Next 48 h only (recomputed each render, so it never shows a past visit).
+  const now = Date.now();
+  const soonAppts = (apptQ.data || EMPTY_LIST).filter((a) => {
+    const t = new Date(a.appointment_date).getTime();
+    return t > now && t - now <= 48 * 3600 * 1000;
+  });
+  // Only the pets request decides the error banner (the others are optional).
+  const loadError = petsQ.error ? getErrorMessage(petsQ.error, "Couldn't load your dashboard.") : null;
+  // UI only: stat tiles mount after the first load so their count-up runs
+  // on real numbers.
+  const settled = (q) => q.hasData || !!q.error;
+  const loaded = settled(petsQ) && settled(vaccQ) && settled(apptQ);
 
   const onRefresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await loadData();
+      await Promise.all([petsQ.refetch(), vaccQ.refetch(), apptQ.refetch()]);
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }

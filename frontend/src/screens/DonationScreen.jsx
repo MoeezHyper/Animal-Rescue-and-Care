@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -26,42 +25,32 @@ import {
 import ProgressBar from "./donations/ProgressBar";
 import { CoverArt, CategoryPill, CampaignSkeleton } from "./donations/donationUi";
 import { formatRs } from "../utils/donationFormat";
-import { errorMessage, useMountedRef } from "../utils/screenHelpers";
+import { errorMessage } from "../utils/screenHelpers";
+import { useCachedQuery } from "../hooks/useCachedQuery";
+import { qk, TTL } from "../utils/queryKeys";
+
+const EMPTY_LIST = [];
 
 // Module 12 — campaign list (entry point of the Donate tab / Donate tile).
 export default function DonationScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
   const { role } = useAuth();
   const isStaff = role === "ngo" || role === "admin";
-  const [campaigns, setCampaigns] = useState([]);
-  const [generalFund, setGeneralFund] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
   const [showPast, setShowPast] = useState(false);
-  const mounted = useMountedRef();
-
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const res = await donationApi.getCampaigns({ status: "all" });
-      if (!mounted.current) return;
-      setCampaigns(res.data.campaigns || []);
-      setGeneralFund(res.data.general_fund || null);
-    } catch (e) {
-      if (mounted.current) setError(errorMessage(e, "Could not load campaigns."));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [mounted]);
-
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await load();
-    if (mounted.current) setRefreshing(false);
-  };
+  // Cached campaign list; refetched when stale on focus and after donating /
+  // editing a campaign (invalidateDonationQueries).
+  const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
+    qk.campaigns("all"),
+    () => donationApi.getCampaigns({ status: "all" }).then((res) => ({
+      campaigns: res.data.campaigns || [],
+      generalFund: res.data.general_fund || null,
+    })),
+    { ttl: TTL.campaigns },
+  );
+  const campaigns = data?.campaigns || EMPTY_LIST;
+  const generalFund = data?.generalFund || null;
+  const error = loadError ? errorMessage(loadError, "Could not load campaigns.") : null;
+  const onRefresh = refresh;
 
   const open = campaigns.filter((c) => c.accepting_donations);
   const past = campaigns.filter((c) => !c.accepting_donations);
@@ -149,11 +138,11 @@ export default function DonationScreen({ navigation }) {
           <CampaignSkeleton />
         </View>
       ) : error && campaigns.length === 0 && !generalFund ? (
-        <ErrorState message={error} onRetry={() => { setLoading(true); load(); }} />
+        <ErrorState message={error} onRetry={refresh} />
       ) : (
         <>
           {/* A failed refresh keeps the loaded campaigns on screen. */}
-          {error ? <ErrorState compact message={error} onRetry={load} style={{ marginBottom: space.md }} /> : null}
+          {error ? <ErrorState compact message={error} onRetry={refresh} style={{ marginBottom: space.md }} /> : null}
           <GeneralFundHero generalFund={generalFund} onPress={() => navigation.navigate("Donate", { campaign: null })} />
 
           <SectionTitle

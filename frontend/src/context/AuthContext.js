@@ -7,6 +7,7 @@ import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import { clearAppointmentReminders } from "../utils/appointmentReminders";
 import { clearVaccineReminders } from "../utils/vaccineReminders";
+import { clearQueryCache, setQueryCacheScope } from "../utils/queryCache";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -259,6 +260,15 @@ export const AuthProvider = ({ children }) => {
 
     const userObj = session?.user || null;
     setNeedsRoleSelection(Boolean(userObj) && !hasChosenRole(userObj));
+    // Cached screen data is per user: namespace it before any screen of this
+    // user can read it, and wipe it whenever nobody is signed in (logout,
+    // expired refresh token, account switch).
+    if (userObj?.id) {
+      setQueryCacheScope(userObj.id);
+    } else {
+      setQueryCacheScope(null);
+      clearQueryCache();
+    }
 
     if (session?.access_token) {
       axiosClient.defaults.headers.common["Authorization"] =
@@ -490,6 +500,9 @@ export const AuthProvider = ({ children }) => {
     } catch (_err) {
       // Same: best-effort.
     }
+    // Drop this account's cached lists (memory + storage) before signing out,
+    // so requests still in flight can't write them back.
+    await clearQueryCache();
     await signOutSafely();
   };
 

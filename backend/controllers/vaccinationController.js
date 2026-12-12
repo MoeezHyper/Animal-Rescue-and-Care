@@ -132,11 +132,10 @@ const addVaccination = async (req, res) => {
 
     const fields = cleanFields(req.body);
     checkCertificate(req.file);
-    const pet = await loadPet(petId);
+    // Fill next due date / dose number from the standard schedule when not given.
+    const [pet, existing] = await Promise.all([loadPet(petId), loadPetRecords(petId)]);
     if (!pet) return fail(res, 404, 'Pet not found');
 
-    // Fill next due date / dose number from the standard schedule when not given.
-    const existing = await loadPetRecords(petId);
     const suggestion = suggestNextDue(pet, existing, fields.vaccine_name, fields.administered_date, { dose_number: fields.dose_number });
     let nextDueSource = fields.next_due_date ? 'manual' : null;
     if (!fields.next_due_date && suggestion.next_due_date) {
@@ -268,9 +267,8 @@ const getSchedule = async (req, res) => {
   try {
     const { pet_id } = req.params;
     if (!(await requirePetAccess(pet_id, req.user, res))) return;
-    const pet = await loadPet(pet_id);
+    const [pet, records] = await Promise.all([loadPet(pet_id), loadPetRecords(pet_id)]);
     if (!pet) return fail(res, 404, 'Pet not found');
-    const records = await loadPetRecords(pet_id);
     const schedule = computeSchedule(pet, records);
     res.json({
       success: true,
@@ -291,9 +289,8 @@ const getSuggestion = async (req, res) => {
     if (!vaccine_name || typeof vaccine_name !== 'string' || vaccine_name.length > 255 || !isValidDate(administered_date)) {
       return fail(res, 400, 'vaccine_name and administered_date (YYYY-MM-DD) are required');
     }
-    const pet = await loadPet(pet_id);
+    const [pet, records] = await Promise.all([loadPet(pet_id), loadPetRecords(pet_id)]);
     if (!pet) return fail(res, 404, 'Pet not found');
-    const records = await loadPetRecords(pet_id);
     res.json({ success: true, ...suggestNextDue(pet, records, vaccine_name, administered_date, { excludeId: typeof exclude_id === 'string' ? exclude_id : undefined }) });
   } catch (err) {
     handleError(res, err);
@@ -311,7 +308,11 @@ const getUpcomingVaccinations = async (req, res) => {
     const { data: pets, error: petsError } = await supabase.from('pets').select(PET_SELECT).eq('owner_id', req.user.id);
     if (petsError) throw petsError;
     const empty = { vaccinations: [], summary: { overdue: 0, due_soon: 0, upcoming: 0, not_started: 0 } };
-    if (!pets?.length) return res.json({ success: true, ...empty });
+    if (!pets?.length) {
+      // Cached too (createPet invalidates it), so pet-less users don't query on every visit.
+      cache.set(cacheKey, empty, VACC_TTL);
+      return res.json({ success: true, ...empty });
+    }
 
     const { data: records, error } = await supabase.from('vaccinations')
       .select('*').in('pet_id', pets.map((p) => p.id));

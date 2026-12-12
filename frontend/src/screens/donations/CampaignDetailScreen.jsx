@@ -1,6 +1,5 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, Image, Linking, KeyboardAvoidingView, Pressable } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
 import * as ImagePicker from "expo-image-picker";
@@ -29,17 +28,14 @@ import ProgressBar from "./ProgressBar";
 import { CoverArt, CategoryPill, ProgressRing } from "./donationUi";
 import { formatRs, formatDate, todayIso, isIsoDate } from "../../utils/donationFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { invalidateDonationQueries, qk, TTL } from "../../utils/queryKeys";
+const EMPTY_LIST = [];
 
 // Params: { campaignId, campaign? (for instant render) }
 export default function CampaignDetailScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
   const { campaignId } = route.params || {};
-  const [campaign, setCampaign] = useState(route.params?.campaign || null);
-  const [donors, setDonors] = useState([]);
-  const [utilizations, setUtilizations] = useState([]);
-  const [loading, setLoading] = useState(!route.params?.campaign);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
   const [showSpend, setShowSpend] = useState(false);
   const [spend, setSpend] = useState({ amount: "", description: "", spent_on: todayIso() });
   const [receiptFile, setReceiptFile] = useState(null);
@@ -47,30 +43,26 @@ export default function CampaignDetailScreen({ navigation, route }) {
   const inFlight = useRef(false);
   const mounted = useMountedRef();
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      if (!campaignId) throw Object.assign(new Error("Campaign not found."), { status: 404 });
-      const res = await donationApi.getCampaign(campaignId);
-      if (!mounted.current) return;
-      setCampaign(res.data.campaign);
-      setDonors(res.data.recent_donors || []);
-      setUtilizations(res.data.utilizations || []);
-    } catch (e) {
-      if (mounted.current) setError(e.status === 404 ? "This campaign no longer exists." : errorMessage(e, "Could not load this campaign."));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [campaignId, mounted]);
-
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await load();
-    if (mounted.current) setRefreshing(false);
-  };
-  const retry = () => { setLoading(true); load(); };
+  // Cached per campaign (the list's copy renders instantly until it arrives).
+  const { data, error: loadError, loading, refreshing, refresh, refetch } = useCachedQuery(
+    campaignId ? qk.campaign(campaignId) : null,
+    () => donationApi.getCampaign(campaignId).then((res) => ({
+      campaign: res.data.campaign,
+      donors: res.data.recent_donors || [],
+      utilizations: res.data.utilizations || [],
+    })),
+    { ttl: TTL.campaigns },
+  );
+  const campaign = data?.campaign || route.params?.campaign || null;
+  const donors = data?.donors || EMPTY_LIST;
+  const utilizations = data?.utilizations || EMPTY_LIST;
+  const error = !campaignId
+    ? "This campaign no longer exists."
+    : loadError
+      ? (loadError.status === 404 ? "This campaign no longer exists." : errorMessage(loadError, "Could not load this campaign."))
+      : null;
+  const onRefresh = refresh;
+  const retry = refresh;
 
   const pickReceipt = async () => {
     try {
@@ -111,12 +103,13 @@ export default function CampaignDetailScreen({ navigation, route }) {
       if (spend.spent_on) fd.append("spent_on", spend.spent_on);
       if (receiptFile) fd.append("receipt", receiptFile);
       await donationApi.addUtilization(campaign.id, fd);
+      invalidateDonationQueries();
       Alert.alert("✅ Recorded", "The spending entry is now visible to donors.");
       if (!mounted.current) return undefined;
       setSpend({ amount: "", description: "", spent_on: todayIso() });
       setReceiptFile(null);
       setShowSpend(false);
-      load();
+      refetch();
     } catch (e) {
       Alert.alert("Could not save", errorMessage(e));
     } finally {
@@ -170,7 +163,7 @@ export default function CampaignDetailScreen({ navigation, route }) {
           <Badge status={ended ? "closed" : campaign.status} label={ended ? "ENDED" : undefined} dot />
         </View>
 
-        {!!error && <ErrorState compact message={error} onRetry={load} />}
+        {!!error && <ErrorState compact message={error} onRetry={refresh} />}
 
         <FadeInView from="fade">
           <CoverArt

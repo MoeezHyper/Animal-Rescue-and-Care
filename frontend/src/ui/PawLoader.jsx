@@ -1,4 +1,6 @@
 // Loading indicators (the only components allowed to loop forever).
+// Loops run on the UI thread, stop on unmount, pause while their screen is not
+// focused, and are replaced by a static frame with OS Reduce Motion.
 //   <PawLoader />                         walking paw prints (section / list loading)
 //   <PawLoader size="sm" label="Fetching pets…" />
 //   <PawSpinner size={16} color="#fff" />  tiny spinning paw (buttons)
@@ -17,26 +19,38 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useThemeSafe } from '../context/ThemeContext';
 import { PawIcon, PawPattern } from './Paw';
+import { useLoopActive } from './motion';
 
 const STEPS = 4;
 const SIZES = { sm: 14, md: 20, lg: 28 };
 
-function useLoop(duration) {
-  const p = useSharedValue(0);
+// Shared value looping 0 → 1 while `active`; parked at `rest` otherwise.
+function useLoop(duration, active, rest = 0) {
+  const p = useSharedValue(active ? 0 : rest);
   useEffect(() => {
+    if (!active) {
+      cancelAnimation(p);
+      p.value = rest;
+      return undefined;
+    }
+    p.value = 0;
     p.value = withRepeat(withTiming(1, { duration, easing: Easing.linear }), -1, false);
     return () => cancelAnimation(p);
-  }, [p, duration]);
+  }, [p, duration, active, rest]);
   return p;
 }
 
-function TrailPaw({ progress, index, size, color }) {
+function TrailPaw({ progress, index, size, color, still }) {
   const style = useAnimatedStyle(() => {
+    const offsetY = index % 2 ? size * 0.3 : -size * 0.1;
+    const rotate = index % 2 ? '14deg' : '-14deg';
+    // static frame (reduce motion / unfocused): a fading trail of resting paws
+    if (still) return { opacity: 0.4 + (0.6 * index) / (STEPS - 1), transform: [{ translateY: offsetY }, { rotate }, { scale: 1 }] };
     const t = progress.value * (STEPS + 1.5) - index;
     const opacity = interpolate(t, [-0.2, 0, 0.6, 2.2, 3], [0.15, 0.25, 1, 1, 0.15], Extrapolation.CLAMP);
     const lift = interpolate(t, [0, 0.35, 0.7], [0, -size * 0.35, 0], Extrapolation.CLAMP);
     const scale = interpolate(t, [0, 0.35, 0.7], [0.7, 1.12, 1], Extrapolation.CLAMP);
-    return { opacity, transform: [{ translateY: lift + (index % 2 ? size * 0.3 : -size * 0.1) }, { rotate: index % 2 ? '14deg' : '-14deg' }, { scale }] };
+    return { opacity, transform: [{ translateY: lift + offsetY }, { rotate }, { scale }] };
   });
   return (
     <Animated.View style={[{ marginHorizontal: size * 0.12 }, style]}>
@@ -48,13 +62,14 @@ function TrailPaw({ progress, index, size, color }) {
 export function PawLoader({ size = 'md', color, label, style }) {
   const { theme, type } = useThemeSafe();
   const px = typeof size === 'number' ? size : SIZES[size] || SIZES.md;
-  const progress = useLoop(1700);
+  const active = useLoopActive();
+  const progress = useLoop(1700, active);
   return (
     <View style={[styles.wrap, style]} accessibilityRole="progressbar" accessibilityLabel={label || 'Loading'}>
       <View style={[styles.row, { height: px * 2 }]}>
         {Array.from({ length: STEPS }).map((_, i) => (
           // eslint-disable-next-line react/no-array-index-key
-          <TrailPaw key={i} progress={progress} index={i} size={px} color={color || theme.primary} />
+          <TrailPaw key={i} progress={progress} index={i} size={px} color={color || theme.primary} still={!active} />
         ))}
       </View>
       {label ? <Text style={[type.small, { color: theme.textSecondary, marginTop: 8 }]}>{label}</Text> : null}
@@ -63,7 +78,7 @@ export function PawLoader({ size = 'md', color, label, style }) {
 }
 
 export function PawSpinner({ size = 16, color = '#FFFFFF', style }) {
-  const progress = useLoop(1100);
+  const progress = useLoop(1100, useLoopActive());
   const s = useAnimatedStyle(() => ({
     transform: [
       { rotate: `${progress.value * 360}deg` },

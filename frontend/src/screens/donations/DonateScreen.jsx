@@ -32,6 +32,7 @@ import {
 } from "../../utils/donationFormat";
 import { notifyDonationReceived } from "../../utils/donationNotifications";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { invalidateDonationQueries } from "../../utils/queryKeys";
 
 // Params: { campaign: { id, title } | null }  (null → General fund)
 export default function DonateScreen({ navigation, route }) {
@@ -105,6 +106,8 @@ export default function DonateScreen({ navigation, route }) {
         idempotency_key: idemKey.current,
       });
       idemKey.current = newIdempotencyKey();
+      // Campaign totals and "My donations" changed.
+      invalidateDonationQueries();
       const { donation, receipt } = res.data;
       notifyDonationReceived(receipt); // fire-and-forget; never throws
       if (!mounted.current) return;

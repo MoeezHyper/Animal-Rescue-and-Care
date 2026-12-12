@@ -1,7 +1,6 @@
-import React, { useCallback, useState } from "react";
+import React from "react";
 import { View, Text, StyleSheet, Linking, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { vetApi } from "../../api/index";
@@ -10,7 +9,9 @@ import {
   FullScreenLoader, FadeInView, PawIcon,
 } from "../../ui";
 import { DAY_NAMES, formatClockTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
-import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { errorMessage } from "../../utils/screenHelpers";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { qk, TTL } from "../../utils/queryKeys";
 
 const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
 // Day of week at the clinic (Pakistan time, UTC+05:00).
@@ -32,29 +33,23 @@ export default function VetProfileScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const { role, user } = useAuth();
   const vetId = route.params?.vetId;
-  const [vet, setVet] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const mounted = useMountedRef();
+  // Cached per vet; refetched on focus once older than the TTL, and after the
+  // vet edits their own profile / hours (invalidateVetQueries).
+  const { data, error: loadError, loading: firstLoad, refreshing, refresh } = useCachedQuery(
+    vetId ? qk.vet(vetId) : null,
+    () => vetApi.getOne(vetId).then((res) => res.data.vet || null),
+    { ttl: TTL.vet },
+  );
+  const vet = data || null;
+  const loading = !!vetId && firstLoad;
+  const error = !vetId
+    ? "This vet profile is not available."
+    : loadError
+      ? (loadError.status === 404 ? "This vet profile is not available." : errorMessage(loadError, "Could not load this vet."))
+      : null;
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      if (!vetId) throw Object.assign(new Error("Vet not found"), { status: 404 });
-      const res = await vetApi.getOne(vetId);
-      if (mounted.current) setVet(res.data.vet);
-    } catch (e) {
-      if (mounted.current) setError(e.status === 404 ? "This vet profile is not available." : errorMessage(e, "Could not load this vet."));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [vetId, mounted]);
-
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
-  const retry = () => { setLoading(true); load(); };
-
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  const onRefresh = refresh;
+  const retry = refresh;
 
   const openMap = async () => {
     const q = [vet.clinic_name, vet.clinic_address].filter(Boolean).join(", ");

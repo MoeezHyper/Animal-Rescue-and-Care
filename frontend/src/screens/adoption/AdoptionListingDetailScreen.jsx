@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable, RefreshControl, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { adoptionApi } from '../../api/index';
 import {
@@ -16,6 +15,8 @@ import {
   LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatAge, formatDate, speciesEmoji, capitalize, roleLabel, callPhone,
 } from '../../utils/adoption';
 import { errorMessage, useMountedRef, useSingleFlight } from '../../utils/screenHelpers';
+import { useCachedQuery } from '../../hooks/useCachedQuery';
+import { invalidateAdoptionQueries, qk, TTL } from '../../utils/queryKeys';
 
 const HERO_HEIGHT = 300;
 // Request statuses the theme has no colour for get a neutral one.
@@ -112,40 +113,30 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const id = route.params?.id;
-  const [listing, setListing] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [photo, setPhoto] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [notFound, setNotFound] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const carousel = useRef(null);
   const mounted = useMountedRef();
   const guard = useSingleFlight();
   const photoWidth = width;
 
-  const load = useCallback(async () => {
-    try {
-      if (!id) throw Object.assign(new Error('Listing not found'), { status: 404 });
-      const res = await adoptionApi.getListing(id);
-      if (!mounted.current) return;
-      setListing(res.data.listing);
-      setError('');
-      setNotFound(false);
-    } catch (e) {
-      if (!mounted.current) return;
-      setNotFound(e.status === 404);
-      if (e.status === 404) setListing(null);
-      setError(e.status === 404 ? 'This listing is no longer available.' : errorMessage(e, 'Could not load this listing.'));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [id, mounted]);
+  // Cached per listing; refetched when stale on focus and after any adoption
+  // change (apply, withdraw, status update, edit).
+  const { data, error: loadError, loading: firstLoad, refreshing, refresh, refetch } = useCachedQuery(
+    id ? qk.adoptionListing(id) : null,
+    () => adoptionApi.getListing(id).then((res) => res.data.listing || null),
+    { ttl: TTL.adoptions },
+  );
+  const notFound = !id || loadError?.status === 404;
+  const listing = notFound ? null : data || null;
+  const loading = !!id && firstLoad;
+  const error = notFound
+    ? 'This listing is no longer available.'
+    : loadError ? errorMessage(loadError, 'Could not load this listing.') : '';
+  const load = refetch;
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
-  const retry = () => { setLoading(true); load(); };
+  const onRefresh = refresh;
+  const retry = refresh;
 
   const goToPhoto = (i) => {
     setPhoto(i);
@@ -158,7 +149,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
       {
         text: 'Withdraw', style: 'destructive', onPress: () => guard(async () => {
           setBusy(true);
-          try { await adoptionApi.withdrawRequest(listing.my_request.id); await load(); }
+          try { await adoptionApi.withdrawRequest(listing.my_request.id); invalidateAdoptionQueries(); await load(); }
           catch (err) { Alert.alert('Could not withdraw', errorMessage(err)); }
           finally { if (mounted.current) setBusy(false); }
         }),
@@ -168,7 +159,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
 
   const setStatus = (status) => guard(async () => {
     setBusy(true);
-    try { await adoptionApi.updateListing(listing.id, { status }); await load(); }
+    try { await adoptionApi.updateListing(listing.id, { status }); invalidateAdoptionQueries(); await load(); }
     catch (err) { Alert.alert('Could not update', errorMessage(err)); }
     finally { if (mounted.current) setBusy(false); }
   });
@@ -181,6 +172,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
           setBusy(true);
           try {
             await adoptionApi.deleteListing(listing.id);
+            invalidateAdoptionQueries();
             if (mounted.current) navigation.goBack();
           } catch (err) {
             Alert.alert('Could not remove', errorMessage(err));

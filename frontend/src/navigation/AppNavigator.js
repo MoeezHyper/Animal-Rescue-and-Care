@@ -8,11 +8,7 @@ import * as Linking from "expo-linking";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { FullScreenLoader } from "../ui/PawLoader";
-import {
-  buildNavigationTheme,
-  buildStackScreenOptions,
-  fadeScreenOptions,
-} from "../ui/navigation";
+import { buildNavigationTheme, useTransitionOptions } from "../ui/navigation";
 
 // Auth screens
 import WelcomeScreen from "../screens/auth/WelcomeScreen";
@@ -82,7 +78,8 @@ export default function AppNavigator() {
   const inRecoveryFlow = isRecoverySession || passwordResetCompleted;
   const { theme, isDark } = useTheme();
   const navTheme = useMemo(() => buildNavigationTheme(theme, isDark), [theme, isDark]);
-  const stackScreenOptions = useMemo(() => buildStackScreenOptions(theme), [theme]);
+  // Slide / fade presets; collapse to a cross-fade with OS Reduce Motion.
+  const transitions = useTransitionOptions(theme);
   const pendingResetUrlRef = useRef(null);
 
   useEffect(() => {
@@ -142,7 +139,7 @@ export default function AppNavigator() {
     >
       <Stack.Navigator
         key={inRecoveryFlow ? "recovery-flow" : needsRoleSelection ? "role-flow" : "default-flow"}
-        screenOptions={stackScreenOptions}
+        screenOptions={transitions.stack}
         initialRouteName={initialRouteName}
       >
         {user && needsRoleSelection && !inRecoveryFlow ? (
@@ -164,7 +161,7 @@ export default function AppNavigator() {
         <Stack.Screen
           name="ResetPassword"
           component={ResetPasswordScreen}
-          options={fadeScreenOptions}
+          options={transitions.fade}
         />
       </Stack.Navigator>
     </NavigationContainer>

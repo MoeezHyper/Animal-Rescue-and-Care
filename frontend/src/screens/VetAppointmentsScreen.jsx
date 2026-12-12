@@ -1,7 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { appointmentApi } from '../api/index';
@@ -12,6 +11,9 @@ import {
 import { DAY_SHORT, formatDate, formatTime, relativeLabel, isActive, hasStarted, statusFor } from '../utils/appointmentFormat';
 import { syncAppointmentReminders } from '../utils/appointmentReminders';
 import { errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { useCachedQuery } from '../hooks/useCachedQuery';
+import { useStaleErrorToast } from '../hooks/useStaleErrorToast';
+import { invalidateAppointmentQueries, qk, TTL } from '../utils/queryKeys';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -51,39 +53,38 @@ export default function VetAppointmentsScreen({ navigation, route }) {
   const isVet = role === 'vet';
   const inTab = route?.name === 'AppointmentsTab';
   const [tab, setTab] = useState('upcoming');
-  const [lists, setLists] = useState({ upcoming: [], past: [] });
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
   const mounted = useMountedRef();
 
   // Screens live in HomeStack; from the vet tab we navigate into it.
   const go = (screen, params) => (inTab ? navigation.navigate('HomeTab', { screen, params }) : navigation.navigate(screen, params));
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const [up, past] = await Promise.all([
-        appointmentApi.getAll({ scope: 'upcoming' }),
-        appointmentApi.getAll({ scope: 'past' }),
-      ]);
-      const upcoming = up.data.appointments || [];
-      // Any role can book (vets excepted); the sync keeps only the caller's own bookings.
-      if (role !== 'vet') syncAppointmentReminders(upcoming, user?.id);
-      if (!mounted.current) return;
-      setLists({ upcoming, past: past.data.appointments || [] });
-    } catch (e) {
-      if (mounted.current) setError(errorMessage(e, 'Could not load appointments.'));
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [role, user?.id, mounted]);
+  // Both lists are cached (short TTL — the other side can change a booking)
+  // and refetched after every booking change via invalidateAppointmentQueries.
+  const upcomingQ = useCachedQuery(qk.appointments('upcoming'), async () => {
+    const res = await appointmentApi.getAll({ scope: 'upcoming' });
+    const upcoming = res.data.appointments || [];
+    // Any role can book (vets excepted); the sync keeps only the caller's own bookings.
+    if (role !== 'vet') syncAppointmentReminders(upcoming, user?.id);
+    return upcoming;
+  }, { ttl: TTL.appointments });
+  const pastQ = useCachedQuery(
+    qk.appointments('past'),
+    () => appointmentApi.getAll({ scope: 'past' }).then((res) => res.data.appointments || []),
+    { ttl: TTL.appointments },
+  );
+  const lists = { upcoming: upcomingQ.data || [], past: pastQ.data || [] };
+  const hasLists = upcomingQ.hasData && pastQ.hasData;
+  const loadError = upcomingQ.error || pastQ.error;
+  const loading = !hasLists && !loadError;
+  // Cached lists stay on screen if a background refresh fails.
+  const error = loadError && !hasLists ? errorMessage(loadError, 'Could not load appointments.') : null;
+  useStaleErrorToast(loadError, hasLists);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
-  const retry = () => { setLoading(true); load(); };
+  const reload = () => Promise.all([upcomingQ.refetch(), pastQ.refetch()]);
+  const onRefresh = async () => { setRefreshing(true); await reload(); if (mounted.current) setRefreshing(false); };
+  const retry = () => { reload(); };
 
   const changeStatus = (a, status) => {
     if (busyId) return;
@@ -97,7 +98,8 @@ export default function VetAppointmentsScreen({ navigation, route }) {
           setBusyId(a.id);
           try {
             await appointmentApi.update(a.id, { status });
-            await load();
+            invalidateAppointmentQueries();
+            await reload();
           } catch (e) {
             Alert.alert('Could not update appointment', errorMessage(e));
           } finally {

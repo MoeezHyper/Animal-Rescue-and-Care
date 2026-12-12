@@ -4,9 +4,10 @@
 //   <ListRow icon="log-out-outline" title="Sign out" danger onPress={…} />
 // Put several inside a <Card padding={4}> and separate with <Divider inset />.
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { AnimatedPressable, usePressScale } from './motion';
 
 export const ListRow = ({
   icon,
@@ -23,6 +24,7 @@ export const ListRow = ({
   accessibilityLabel,
 }) => {
   const { theme, type } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.98, disabled, { opacityTo: 0.8, disabledOpacity: 0.5 });
   const p = theme.pastel[tone] || theme.pastel.mint;
   const fg = danger ? theme.error : p.fg;
   const bubbleBg = danger ? theme.errorSoft : p.bg;
@@ -51,16 +53,18 @@ export const ListRow = ({
 
   if (!onPress) return <View style={[styles.row, style]}>{body}</View>;
   return (
-    <Pressable
+    <AnimatedPressable
       onPress={onPress}
       disabled={disabled}
+      {...handlers}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel || title}
+      accessibilityState={{ disabled }}
       android_ripple={{ color: theme.primaryLight }}
-      style={({ pressed }) => [styles.row, { opacity: disabled ? 0.5 : pressed ? 0.7 : 1 }, style]}
+      style={[styles.row, animatedStyle, style]}
     >
       {body}
-    </Pressable>
+    </AnimatedPressable>
   );
 };
 

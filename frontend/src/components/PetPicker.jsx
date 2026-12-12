@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
@@ -7,6 +7,8 @@ import { getErrorMessage } from '../api/axiosClient';
 import { Chip } from '../ui/Chip';
 import { Skeleton } from '../ui/Skeleton';
 import { PawIcon } from '../ui/Paw';
+import { useCachedQuery } from '../hooks/useCachedQuery';
+import { qk, TTL } from '../utils/queryKeys';
 
 // Lets the user choose one of their own pets instead of typing a pet ID.
 // Pass `optional` to show a "None" choice (value becomes '').
@@ -21,25 +23,16 @@ export const PetPicker = ({
   emptyText = 'No pets yet — add a pet first',
 }) => {
   const { theme, type } = useTheme();
-  const [pets, setPets] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError(null);
-    petApi.getAll()
-      .then(res => { if (active) setPets(res?.data?.pets || []); })
-      .catch((err) => {
-        if (!active) return;
-        setPets([]);
-        setError(getErrorMessage(err, "Couldn't load your pets."));
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [reloadKey]);
+  // Shared, cached pet list (same entry as the Pet Health dashboard), so the
+  // picker renders instantly and refetches only when stale or after a pet change.
+  const { data, error: loadError, loading: firstLoad, fetching, refetch } = useCachedQuery(
+    qk.pets(),
+    () => petApi.getAll().then((res) => res?.data?.pets || []),
+    { ttl: TTL.pets },
+  );
+  const pets = data || [];
+  const error = loadError && !data ? getErrorMessage(loadError, "Couldn't load your pets.") : null;
+  const loading = firstLoad || (fetching && !data);
 
   const wanted = species ? String(species).toLowerCase() : null;
   const visiblePets = wanted
@@ -61,7 +54,7 @@ export const PetPicker = ({
           <Ionicons name="cloud-offline-outline" size={16} color={theme.error} />
           <Text style={[type.small, { color: theme.error, flex: 1 }]}>{error}</Text>
           <Pressable
-            onPress={() => setReloadKey(k => k + 1)}
+            onPress={refetch}
             accessibilityRole="button"
             style={({ pressed }) => [styles.retry, { borderColor: theme.primary, backgroundColor: theme.surface, opacity: pressed ? 0.7 : 1 }]}
           >

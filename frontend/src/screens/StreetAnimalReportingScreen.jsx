@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Alert, Image, Share, KeyboardAvoidingView } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,6 +13,10 @@ import {
   SPECIES_OPTIONS, URGENCY_OPTIONS, getDeviceLocation, reverseGeocode, showPermissionAlert, timeAgo,
 } from '../utils/streetReports';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { useCachedQuery } from '../hooks/useCachedQuery';
+import { invalidateReportQueries, qk, TTL } from '../utils/queryKeys';
+const MY_REPORTS_PARAMS = { mine: 1, sort: 'newest', limit: 50 };
+const EMPTY_LIST = [];
 
 const EMPTY_FORM = { species: '', otherSpecies: '', urgency: 'medium', animal_condition: '', description: '', address: '' };
 
@@ -66,10 +69,6 @@ function MetaLine({ icon, children }) {
 export default function StreetAnimalReportingScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
   const [mode, setMode] = useState('list'); // 'list' | 'form' | 'success'
-  const [reports, setReports] = useState([]);
-  const [fetching, setFetching] = useState(true);
-  const [listError, setListError] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
   const [trackId, setTrackId] = useState('');
   const [tracking, setTracking] = useState(false);
 
@@ -87,24 +86,23 @@ export default function StreetAnimalReportingScreen({ navigation }) {
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const loadReports = useCallback(async () => {
-    try {
-      const res = await reportApi.getAll({ mine: 1, sort: 'newest', limit: 50 });
-      if (!mounted.current) return;
-      setReports(res.data.reports || []);
-      setListError('');
-    } catch (e) {
-      // keep the previous list; show the error with a retry
-      if (mounted.current) setListError(errorMessage(e, 'Could not load your reports.'));
-    } finally {
-      if (mounted.current) setFetching(false);
-    }
-  }, [mounted]);
-
-  useFocusEffect(useCallback(() => { loadReports(); }, [loadReports]));
-
-  const onRefresh = async () => { setRefreshing(true); await loadReports(); if (mounted.current) setRefreshing(false); };
-  const retryList = () => { setFetching(true); loadReports(); };
+  // Cached (short TTL: rescuers update statuses); refetched when stale on
+  // focus and after filing a report. A failed refresh keeps the previous list.
+  const {
+    data: reportsData,
+    error: reportsError,
+    loading: fetching,
+    refreshing,
+    refresh: onRefresh,
+    refetch: loadReports,
+  } = useCachedQuery(
+    qk.reports(MY_REPORTS_PARAMS),
+    () => reportApi.getAll(MY_REPORTS_PARAMS).then((res) => res.data.reports || []),
+    { ttl: TTL.reports },
+  );
+  const reports = reportsData || EMPTY_LIST;
+  const listError = reportsError ? errorMessage(reportsError, 'Could not load your reports.') : '';
+  const retryList = loadReports;
 
   // Entrance once: the list view unmounts while the form or success view is
   // open, so only its first appearance plays the card stagger. The flag stays
@@ -201,6 +199,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
         if (v !== undefined && v !== null && v !== '') fd.append(k, String(v));
       });
       const res = await reportApi.create(fd);
+      invalidateReportQueries();
       if (!mounted.current) return;
       setCreated(res.data.report);
       setMode('success');

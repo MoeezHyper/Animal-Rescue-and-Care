@@ -2,6 +2,7 @@ const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const compression = require('compression');
 const morgan = require('morgan');
 const multer = require('multer');
 
@@ -44,6 +45,11 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
+// ─── Response compression ───────────────────────────────────────────────────
+// JSON lists (reports, listings, campaigns, AI history) shrink 70–90 % with
+// gzip; tiny bodies (< 1 KB) are sent as-is.
+app.use(compression({ threshold: 1024 }));
+
 // ─── Logging ─────────────────────────────────────────────────────────────────
 // Before the body parsers so rejected (malformed / oversized) bodies are logged too.
 if (process.env.NODE_ENV !== 'test') {
@@ -54,6 +60,19 @@ if (process.env.NODE_ENV !== 'test') {
 // Files go through multer (multipart); JSON bodies are small form data.
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// ─── HTTP caching ────────────────────────────────────────────────────────────
+// API data is per-user and changes often, so clients and proxies must not reuse
+// it without asking. GETs carry Express's (default, weak) ETag: with
+// `private, no-cache` a client revalidates with If-None-Match and gets a cheap
+// 304 when nothing changed. Writes are never stored.
+app.set('etag', 'weak');
+app.use((req, res, next) => {
+  const isRead = req.method === 'GET' || req.method === 'HEAD';
+  res.set('Cache-Control', isRead && req.path !== '/health' ? 'private, no-cache' : 'no-store');
+  res.vary('Authorization');
+  next();
+});
 
 // ─── Health check ────────────────────────────────────────────────────────────
 app.get('/health', health);

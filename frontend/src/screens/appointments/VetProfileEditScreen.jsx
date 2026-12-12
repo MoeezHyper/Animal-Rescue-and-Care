@@ -7,6 +7,7 @@ import { vetApi } from "../../api/index";
 import { Screen, ScreenHeader, Card, Button, Input, Avatar, SectionTitle, EmptyState, FullScreenLoader, FadeInView, useToast } from "../../ui";
 import { formatFee } from "../../utils/appointmentFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { invalidateVetQueries } from "../../utils/queryKeys";
 
 const EMPTY = { specialization: "", clinic_name: "", clinic_address: "", phone: "", bio: "", experience_years: "", consultation_fee: "" };
 
@@ -64,6 +65,7 @@ export default function VetProfileEditScreen({ navigation }) {
         experience_years: form.experience_years.trim() === "" ? null : Number(form.experience_years),
         consultation_fee: form.consultation_fee.trim() === "" ? null : Number(form.consultation_fee),
       });
+      invalidateVetQueries();
       if (mounted.current) {
         toast.success("Your public profile has been updated.");
         navigation.goBack();

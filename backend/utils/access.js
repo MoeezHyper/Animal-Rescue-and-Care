@@ -1,5 +1,7 @@
 const supabase = require('../config/supabase');
 const { isUuid } = require('./validation');
+const cache = require('./cache');
+const { TTL, keys } = require('./cacheKeys');
 
 // The backend talks to Supabase with the service key, which bypasses RLS,
 // so every ownership check has to happen here.
@@ -15,11 +17,16 @@ const canAccessPet = async (petId, user) => {
   if (!isUuid(petId)) return false;
 
   // Lookup failures are thrown (→ 500), never silently reported as "not found".
-  const { data: pet, error } = await supabase
-    .from('pets').select('owner_id').eq('id', petId).maybeSingle();
-  if (error) throw error;
-  if (!pet) return false;
-  if (pet.owner_id === user.id || user.role === 'admin') return true;
+  // A pet's owner never changes, so the owner id is cached briefly (dropped
+  // when the pet is deleted — see invalidatePetOwner).
+  const ownerId = await cache.getOrLoad(keys.petOwner(petId), TTL.PET_OWNER, async () => {
+    const { data: pet, error } = await supabase
+      .from('pets').select('owner_id').eq('id', petId).maybeSingle();
+    if (error) throw error;
+    return pet ? pet.owner_id : null;
+  });
+  if (!ownerId) return false;
+  if (ownerId === user.id || user.role === 'admin') return true;
 
   if (user.role === 'vet') {
     // A cancelled booking grants nothing — only live or completed appointments count.
@@ -49,4 +56,7 @@ const requirePetAccess = async (petId, user, res) => {
 const pick = (source, keys) =>
   Object.fromEntries(keys.filter((k) => source[k] !== undefined).map((k) => [k, source[k]]));
 
-module.exports = { canAccessPet, requirePetAccess, pick };
+/** Forget a pet's cached owner (call when the pet is deleted). */
+const invalidatePetOwner = (petId) => cache.invalidate(keys.petOwner(petId));
+
+module.exports = { canAccessPet, requirePetAccess, pick, invalidatePetOwner };

@@ -15,6 +15,7 @@ import { PetPicker } from "../../components/PetPicker";
 import { DAY_SHORT, describeDate, formatTime, formatDateTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { invalidateAppointmentQueries } from "../../utils/queryKeys";
 
 const DAYS_AHEAD = 14;
 
@@ -157,6 +158,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
         ? await appointmentApi.reschedule(rescheduleId, selectedSlot.start)
         : await appointmentApi.create({ pet_id: petId, vet_id: vetId, appointment_date: selectedSlot.start, reason: reason.trim() });
       const appt = res.data.appointment || { appointment_date: selectedSlot.start };
+      invalidateAppointmentQueries();
       refreshAppointmentReminders(user?.id);
       if (!mounted.current) return undefined;
       setDone({

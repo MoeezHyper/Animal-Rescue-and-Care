@@ -3,6 +3,8 @@ const { uploadFile, deleteFile } = require('../utils/storageUpload');
 const { storagePathFromUrl } = require('../utils/storagePath');
 const { badRequest: bad, fail, handleError } = require('../utils/http');
 const { isUuid, clampInt } = require('../utils/validation');
+const cache = require('../utils/cache');
+const { TTL, keys, invalidateAdoptionListings } = require('../utils/cacheKeys');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module 11 — Pet Adoption Platform
@@ -25,6 +27,7 @@ const MAX_AGE = 40;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const MAX_OFFSET = 10000;
+const MAX_OWN_ROWS = 500; // cap for "my listings / my applications / applications for a listing"
 
 const LIMITS = {
   pet_name: 100, species: 100, breed: 100, color: 100, location: 255, contact_phone: 50,
@@ -282,6 +285,7 @@ const createListing = async (req, res) => {
       .insert({ ...fields, images, posted_by: req.user.id, status: 'available' })
       .select(LISTING_SELECT).single();
     if (error) throw error;
+    invalidateAdoptionListings();
 
     res.status(201).json({ success: true, listing: shapeListing(data, { showContact: true }) });
   } catch (err) {
@@ -298,43 +302,50 @@ const getListings = async (req, res) => {
     const limit = clampInt(qs.limit, { min: 1, max: MAX_LIMIT, fallback: DEFAULT_LIMIT });
     const offset = clampInt(qs.offset, { min: 0, max: MAX_OFFSET, fallback: 0 });
 
-    let query = supabase
-      .from('adoption_listings')
-      .select(LISTING_SELECT, { count: 'exact' })
-      .eq('status', 'available');
-
+    // Normalised filters: validated here, and used as the cache key.
+    const filters = { limit, offset, sort: qs.sort === 'oldest' ? 'oldest' : 'newest' };
     if (qs.species && String(qs.species).toLowerCase() !== 'all') {
       const species = sanitizeSearch(qs.species);
-      if (species) query = query.ilike('species', species);
+      if (species) filters.species = species.toLowerCase();
     }
     if (qs.size && qs.size !== 'all') {
       const size = String(qs.size).toLowerCase();
       if (!SIZES.includes(size)) return fail(res, 400, `size must be one of: ${SIZES.join(', ')}`);
-      query = query.eq('size', size);
+      filters.size = size;
     }
     if (qs.gender && qs.gender !== 'all') {
       const gender = String(qs.gender).toLowerCase();
       if (!GENDERS.includes(gender)) return fail(res, 400, `gender must be one of: ${GENDERS.join(', ')}`);
-      query = query.eq('gender', gender);
+      filters.gender = gender;
     }
     const q = sanitizeSearch(qs.q);
-    if (q) {
-      const p = `%${q}%`;
-      query = query.or(`pet_name.ilike.${p},breed.ilike.${p},species.ilike.${p},location.ilike.${p},description.ilike.${p}`);
-    }
+    if (q) filters.q = q.toLowerCase();
 
-    const ascending = qs.sort === 'oldest';
-    const { data, error, count } = await query
-      .order('created_at', { ascending })
-      .range(offset, offset + limit - 1);
-    // Offset past the last row: an empty page, not an error.
-    if (error?.code === 'PGRST103') {
-      return res.json({ success: true, listings: [], total: count ?? 0, limit, offset, has_more: false });
-    }
-    if (error) throw error;
+    // The raw page is the same for everyone (cached briefly, dropped on every
+    // listing write); contact details are then hidden per viewer below.
+    const page = await cache.getOrLoad(keys.adoptionList(filters), TTL.ADOPTION_LIST, async () => {
+      let query = supabase
+        .from('adoption_listings')
+        .select(LISTING_SELECT, { count: 'exact' })
+        .eq('status', 'available');
+      if (filters.species) query = query.ilike('species', filters.species);
+      if (filters.size) query = query.eq('size', filters.size);
+      if (filters.gender) query = query.eq('gender', filters.gender);
+      if (filters.q) {
+        const p = `%${filters.q}%`;
+        query = query.or(`pet_name.ilike.${p},breed.ilike.${p},species.ilike.${p},location.ilike.${p},description.ilike.${p}`);
+      }
+      const { data, error, count } = await query
+        .order('created_at', { ascending: filters.sort === 'oldest' })
+        .range(offset, offset + limit - 1);
+      // Offset past the last row: an empty page, not an error.
+      if (error?.code === 'PGRST103') return { rows: [], count: count ?? 0 };
+      if (error) throw error;
+      return { rows: data || [], count: count ?? (data || []).length };
+    });
 
-    const listings = (data || []).map((l) => shapeListing(l, { showContact: isPoster(l, req.user) || isAdmin(req.user) }));
-    const total = count ?? listings.length;
+    const listings = page.rows.map((l) => shapeListing(l, { showContact: isPoster(l, req.user) || isAdmin(req.user) }));
+    const total = page.count;
     res.json({ success: true, listings, total, limit, offset, has_more: offset + listings.length < total });
   } catch (err) {
     handle(res, err);
@@ -347,7 +358,8 @@ const getMyListings = async (req, res) => {
     const { data, error } = await supabase
       .from('adoption_listings').select('*')
       .eq('posted_by', req.user.id)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(MAX_OWN_ROWS);
     if (error) throw error;
 
     const counts = await countRequests((data || []).map((l) => l.id));
@@ -365,20 +377,22 @@ const getMyListings = async (req, res) => {
 // ── GET /api/adoptions/:id ───────────────────────────────────────────────────
 const getListing = async (req, res) => {
   try {
-    const listing = await loadListing(req.params.id, LISTING_SELECT);
+    if (!isUuid(req.params.id)) return fail(res, 404, 'Listing not found');
+    // The listing and the caller's latest application for it are independent reads.
+    const [listing, { data: mine, error: mineErr }] = await Promise.all([
+      loadListing(req.params.id, LISTING_SELECT),
+      supabase
+        .from('adoption_requests')
+        .select('id, status, message, decision_note, created_at, updated_at')
+        .eq('listing_id', req.params.id)
+        .eq('requester_id', req.user.id)
+        .order('created_at', { ascending: false })
+        .limit(1),
+    ]);
     if (!listing) return fail(res, 404, 'Listing not found');
+    if (mineErr) throw mineErr;
 
     const manage = isPoster(listing, req.user) || isAdmin(req.user);
-
-    // Caller's latest application for this pet.
-    const { data: mine, error: mineErr } = await supabase
-      .from('adoption_requests')
-      .select('id, status, message, decision_note, created_at, updated_at')
-      .eq('listing_id', listing.id)
-      .eq('requester_id', req.user.id)
-      .order('created_at', { ascending: false })
-      .limit(1);
-    if (mineErr) throw mineErr;
     const myRequest = mine?.[0] || null;
 
     // Adopted/pending listings stay visible to the people involved only.
@@ -452,6 +466,7 @@ const updateListing = async (req, res) => {
       removeStoredImages(uploaded);
       return fail(res, 409, 'This pet has already been adopted; the listing can no longer be edited');
     }
+    invalidateAdoptionListings();
 
     removeStoredImages(toRemove);
     res.json({ success: true, listing: shapeListing(data, { showContact: true }) });
@@ -473,6 +488,7 @@ const deleteListing = async (req, res) => {
 
     const { error } = await supabase.from('adoption_listings').delete().eq('id', listing.id);
     if (error) throw error;
+    invalidateAdoptionListings();
     removeStoredImages(listing.images);
     res.json({ success: true, message: 'Listing removed' });
   } catch (err) {
@@ -508,6 +524,21 @@ const createApplication = async (req, res, listingId) => {
       if (error.code === '23505') return fail(res, 409, 'You already applied to adopt this pet');
       throw error;
     }
+
+    // Race: another application was approved between the status check above and
+    // this insert. Approval auto-rejects only the requests pending at that
+    // moment, so this one would otherwise stay "pending" on an adopted pet.
+    const { data: current, error: reErr } = await supabase
+      .from('adoption_listings').select('status').eq('id', listing.id).maybeSingle();
+    if (reErr) throw reErr;
+    if (!current || current.status === 'adopted') {
+      const { error: rejErr } = await supabase
+        .from('adoption_requests')
+        .update({ status: 'rejected', decision_note: AUTO_REJECT_NOTE, updated_at: nowIso() })
+        .eq('id', data.id).eq('status', 'pending');
+      if (rejErr) console.error('adoption: rejecting late application failed:', rejErr.message);
+      return fail(res, 409, 'This pet is no longer accepting applications');
+    }
     res.status(201).json({ success: true, request: data });
   } catch (err) {
     handle(res, err);
@@ -526,7 +557,8 @@ const getMyRequests = async (req, res) => {
     const { data, error } = await supabase
       .from('adoption_requests').select(MY_REQUEST_SELECT)
       .eq('requester_id', req.user.id)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(MAX_OWN_ROWS);
     if (error) throw error;
     const requests = (data || []).map((r) => ({
       ...r,
@@ -570,7 +602,7 @@ const getRequests = async (req, res) => {
       if (!REQUEST_STATUSES.includes(status)) return fail(res, 400, `status must be one of: all, ${REQUEST_STATUSES.join(', ')}`);
       query = query.eq('status', status);
     }
-    const { data, error } = await query.order('created_at', { ascending: false });
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(MAX_OWN_ROWS);
     if (error) throw error;
     res.json({ success: true, listing: shapeListing(listing, { showContact: true }), requests: data || [] });
   } catch (err) {
@@ -614,6 +646,8 @@ const updateRequestStatus = async (req, res) => {
       .select('*').maybeSingle();
     if (lErr) throw lErr;
     if (!adoptedListing) return fail(res, 409, 'This pet has already been adopted');
+    // No longer 'available': drop it from the public pages (also on revert below).
+    invalidateAdoptionListings();
 
     const { data: approved, error: aErr } = await supabase
       .from('adoption_requests')
@@ -626,6 +660,7 @@ const updateRequestStatus = async (req, res) => {
         .update({ status: listing.status, adopted_by: null, updated_at: nowIso() })
         .eq('id', listing.id);
       if (revertErr) console.error('adoption: reverting listing after failed approval failed:', revertErr.message);
+      invalidateAdoptionListings();
       if (aErr) throw aErr;
       return fail(res, 409, 'This application was withdrawn before it could be approved');
     }

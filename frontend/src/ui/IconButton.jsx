@@ -6,10 +6,11 @@
 // size: sm (34) | md (42) | lg (52) or a number. `family="mci"` uses
 // MaterialCommunityIcons instead of Ionicons.
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
-import { AnimatedPressable, usePressScale } from './motion';
+import { AnimatedPressable, popIn, usePressScale } from './motion';
 
 const SIZES = { sm: 34, md: 42, lg: 52 };
 
@@ -60,11 +61,12 @@ export const IconButton = ({
     >
       <Icon name={name} size={Math.round(px * 0.48)} color={color || v.fg} />
       {badge ? (
-        <View style={[styles.badge, { backgroundColor: theme.error, borderColor: theme.surface }]}>
+        // keyed by the count so a new number pops in
+        <Animated.View key={String(badge)} entering={popIn()} style={[styles.badge, { backgroundColor: theme.error, borderColor: theme.surface }]}>
           <Text style={[styles.badgeText, font.extrabold ? { fontFamily: font.extrabold } : { fontWeight: '800' }]}>
             {badge > 99 ? '99+' : String(badge)}
           </Text>
-        </View>
+        </Animated.View>
       ) : null}
     </AnimatedPressable>
   );

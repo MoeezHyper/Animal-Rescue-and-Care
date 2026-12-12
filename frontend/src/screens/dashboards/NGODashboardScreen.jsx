@@ -31,6 +31,7 @@ import {
   useToast,
 } from '../../ui';
 import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
+import { invalidateReportQueries } from '../../utils/queryKeys';
 
 const STATUS_FILTERS = [
   { value: 'open', label: '🚨 Open' },
@@ -132,6 +133,7 @@ export default function NGODashboardScreen({ navigation, route }) {
     setBusyId(r.id);
     try {
       await reportApi.assign(r.id);
+      invalidateReportQueries();
       await load();
       if (mountedRef.current) toast.success(`Case ${r.report_number || ''} accepted — thank you for helping!`, { emoji: '🐾' });
     } catch (err) {
@@ -165,6 +167,7 @@ export default function NGODashboardScreen({ navigation, route }) {
     setBusyId(r.id);
     try {
       await reportApi.assign(r.id, { user_id: rescuer.id });
+      invalidateReportQueries();
       await load();
       if (mountedRef.current) toast.success(`Assigned to ${rescuer.name}`);
     } catch (err) {

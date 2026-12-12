@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
@@ -57,13 +58,21 @@ export default function AdminDashboardScreen({ navigation }) {
 
   useEffect(() => {
     mountedRef.current = true;
-    load().finally(() => {
-      if (mountedRef.current) setLoaded(true);
-    });
     return () => {
       mountedRef.current = false;
     };
-  }, [load]);
+  }, []);
+
+  // Home tab stays mounted: reload whenever it's shown again, so cases
+  // accepted / resolved and donations made elsewhere are reflected here
+  // (it used to load only once per session).
+  useFocusEffect(
+    useCallback(() => {
+      load().finally(() => {
+        if (mountedRef.current) setLoaded(true);
+      });
+    }, [load]),
+  );
 
   const onRefresh = async () => {
     if (refreshing) return;

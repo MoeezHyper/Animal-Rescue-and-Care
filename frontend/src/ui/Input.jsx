@@ -9,14 +9,16 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
-  FadeIn,
-  FadeOut,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
+import { enteringFor, exitFade, timing } from './motion';
+
+const MSG_IN = enteringFor(0, { from: 'fade' });
+const MSG_OUT = exitFade(120);
 
 export const Input = ({
   label,
@@ -45,7 +47,7 @@ export const Input = ({
   const hasError = !!error;
 
   useEffect(() => {
-    focus.value = withTiming(focused ? 1 : 0, { duration: motion.duration.base });
+    focus.value = withTiming(focused ? 1 : 0, timing(motion.duration.base));
   }, [focused, focus, motion.duration.base]);
 
   const idle = hasError ? theme.error : theme.border;
@@ -133,7 +135,7 @@ export const Input = ({
         </Animated.View>
       </View>
       {hasError ? (
-        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={styles.msgRow}>
+        <Animated.View entering={MSG_IN} exiting={MSG_OUT} style={styles.msgRow}>
           <Ionicons name="alert-circle" size={14} color={theme.error} />
           <Text style={[type.caption, styles.msgFlex, { color: theme.error }]}>{error}</Text>
         </Animated.View>

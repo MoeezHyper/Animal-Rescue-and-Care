@@ -1,114 +1,86 @@
 /**
  * petHealthCache.js
  *
- * AsyncStorage-backed TTL cache for the Pet Health section.
+ * TTL cache for the Pet Health section. Kept as a thin wrapper over the
+ * generic utils/queryCache.js so the pet list, AI history and upcoming
+ * vaccinations are shared with every other screen (same keys), are scoped
+ * to the signed-in user, are invalidated together after mutations and are
+ * wiped on logout.
  *
- * Cached data:
- *   pet_health_pets            → all pets for the user  (TTL: 120 s)
- *   pet_health_ai_all          → all AI predictions     (TTL: 60 s)
- *   pet_health_ai_<petId>      → AI predictions by pet  (TTL: 60 s)
- *   pet_health_vaccinations    → upcoming vaccinations  (TTL: 180 s)
+ * Cached data (key → TTL, see utils/queryKeys.js):
+ *   ['pets']                     all pets for the user  (120 s)
+ *   ['predictions', 'all']       all AI predictions     (60 s)
+ *   ['predictions', 'pet', id]   AI predictions by pet  (60 s)
+ *   ['vaccinations', 'upcoming'] upcoming vaccinations  (180 s)
+ *
+ * Getters resolve to the cached value when younger than its TTL, else null.
  */
+import {
+  getQueryEntry,
+  hydrateQuery,
+  invalidateQueries,
+  isFresh,
+  setQueryData,
+} from './queryCache';
+import { invalidatePetQueries, qk, TTL } from './queryKeys';
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const PETS_TTL_MS    = 120_000;  // 2 minutes — pets change infrequently
-const AI_TTL_MS      =  60_000;  // 1 minute  — new scans can happen any time
-const VACC_TTL_MS    = 180_000;  // 3 minutes — vaccination schedule is stable
-
-// AsyncStorage is shared by every account that signs in on this device, so
-// keys are namespaced by the signed-in user's id (set from MainNavigator).
-// Without this, a second account would briefly see the first one's pets.
-let scope = 'anon';
-
-/** @param {string|null|undefined} userId */
-export const setPetHealthCacheScope = (userId) => {
-  scope = userId ? String(userId) : 'anon';
+const readFresh = async (key, ttl) => {
+  await hydrateQuery(key);
+  const entry = getQueryEntry(key);
+  return isFresh(entry, ttl) ? entry.data : null;
 };
 
-const KEYS = {
-  get pets()         { return `pet_health_${scope}_pets`; },
-  get aiAll()        { return `pet_health_${scope}_ai_all`; },
-  aiPet:             (petId) => `pet_health_${scope}_ai_${petId}`,
-  get vaccinations() { return `pet_health_${scope}_vaccinations`; },
-};
-
-// ── Internal helpers ──────────────────────────────────────────────────────────
-
-const _read = async (key, ttlMs) => {
-  try {
-    const raw = await AsyncStorage.getItem(key);
-    if (!raw) return null;
-    const { data, timestamp } = JSON.parse(raw);
-    if (Date.now() - timestamp > ttlMs) {
-      await AsyncStorage.removeItem(key);
-      return null;
-    }
-    return data;
-  } catch {
-    return null;
-  }
-};
-
-const _write = async (key, data) => {
-  try {
-    await AsyncStorage.setItem(key, JSON.stringify({ data, timestamp: Date.now() }));
-  } catch {
-    // Non-fatal
-  }
-};
-
-const _remove = async (...keys) => {
-  try {
-    await AsyncStorage.multiRemove(keys);
-  } catch {
-    // Non-fatal
-  }
-};
+/**
+ * Kept for MainNavigator's existing call. The cache scope is now owned by
+ * AuthContext (set on every session change, cleared on sign-out); setting it
+ * from a render here could re-point it at a user who is signing out.
+ * @param {string|null|undefined} _userId
+ */
+export const setPetHealthCacheScope = (_userId) => {};
 
 // ── Pets list ─────────────────────────────────────────────────────────────────
 
 /** @returns {Promise<Array|null>} */
-export const getCachedPets = () => _read(KEYS.pets, PETS_TTL_MS);
+export const getCachedPets = () => readFresh(qk.pets(), TTL.pets);
 
 /** @param {Array} data */
-export const setCachedPets = (data) => _write(KEYS.pets, data);
+export const setCachedPets = (data) => setQueryData(qk.pets(), data);
 
-/** Invalidate pets list (call after create/update/delete pet). */
-export const invalidatePetsCache = () => _remove(KEYS.pets);
+/**
+ * Invalidate the pets list and every list that shows pet names / photos
+ * (appointments, vaccinations, predictions, nutrition). Call after
+ * create / update / delete pet.
+ */
+export const invalidatePetsCache = () => invalidatePetQueries();
 
 // ── AI Predictions ────────────────────────────────────────────────────────────
 
 /** All predictions (dashboard view). @returns {Promise<Array|null>} */
-export const getCachedAIAll = () => _read(KEYS.aiAll, AI_TTL_MS);
+export const getCachedAIAll = () => readFresh(qk.predictions(), TTL.predictions);
 
 /** @param {Array} data */
-export const setCachedAIAll = (data) => _write(KEYS.aiAll, data);
+export const setCachedAIAll = (data) => setQueryData(qk.predictions(), data);
 
 /** Per-pet predictions (PetDetailScreen). @returns {Promise<Array|null>} */
-export const getCachedAIPet = (petId) => _read(KEYS.aiPet(petId), AI_TTL_MS);
+export const getCachedAIPet = (petId) => readFresh(qk.predictions(petId), TTL.predictions);
 
 /** @param {string} petId @param {Array} data */
-export const setCachedAIPet = (petId, data) => _write(KEYS.aiPet(petId), data);
+export const setCachedAIPet = (petId, data) => setQueryData(qk.predictions(petId), data);
 
 /**
- * Invalidate all AI prediction caches for a specific pet AND the global list.
- * Call after a new AI scan is saved (i.e. after savePrediction on backend).
- * @param {string} [petId]
+ * Invalidate the AI prediction caches (global list and every pet's list).
+ * Call after a new AI scan is saved.
+ * @param {string} [_petId] kept for API compatibility
  */
-export const invalidateAICache = (petId) => {
-  const keys = [KEYS.aiAll];
-  if (petId) keys.push(KEYS.aiPet(petId));
-  return _remove(...keys);
-};
+export const invalidateAICache = (_petId) => invalidateQueries(['predictions']);
 
 // ── Vaccinations ──────────────────────────────────────────────────────────────
 
 /** @returns {Promise<Array|null>} */
-export const getCachedVaccinations = () => _read(KEYS.vaccinations, VACC_TTL_MS);
+export const getCachedVaccinations = () => readFresh(qk.vaccinationsUpcoming(), TTL.vaccinations);
 
 /** @param {Array} data */
-export const setCachedVaccinations = (data) => _write(KEYS.vaccinations, data);
+export const setCachedVaccinations = (data) => setQueryData(qk.vaccinationsUpcoming(), data);
 
-/** Invalidate vaccination cache (call after adding a new record). */
-export const invalidateVaccinationsCache = () => _remove(KEYS.vaccinations);
+/** Invalidate vaccination caches (call after adding / editing / removing a record). */
+export const invalidateVaccinationsCache = () => invalidateQueries(['vaccinations']);

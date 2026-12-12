@@ -4,6 +4,8 @@ const { ACTIVE_STATUSES, MIN, clinicDayRange, epochToClinic, clinicToday, findFr
 const { fetchAvailability, fetchActiveAppointments } = require('./vetController');
 const { fail, handleError } = require('../utils/http');
 const { isUuid } = require('../utils/validation');
+const cache = require('../utils/cache');
+const { TTL, keys } = require('../utils/cacheKeys');
 
 const SELECT = '*, pets(name, species), owner:users!owner_id(name, email), vet:users!vet_id(name, email)';
 const MAX_BOOKING_DAYS_AHEAD = 90;
@@ -256,10 +258,13 @@ const getHistory = async (req, res) => {
 // GET /api/appointments/vets — kept for older clients; /api/vets has the full profile.
 const getVets = async (req, res) => {
   try {
-    const { data, error } = await supabase.from('users')
-      .select('id, name, email, avatar_url').eq('role', 'vet');
-    if (error) throw error;
-    res.json({ success: true, vets: data });
+    const vets = await cache.getOrLoad(keys.vetBasicList(), TTL.VETS, async () => {
+      const { data, error } = await supabase.from('users')
+        .select('id, name, email, avatar_url').eq('role', 'vet');
+      if (error) throw error;
+      return data || [];
+    });
+    res.json({ success: true, vets });
   } catch (err) {
     handleError(res, err, 'getVets');
   }

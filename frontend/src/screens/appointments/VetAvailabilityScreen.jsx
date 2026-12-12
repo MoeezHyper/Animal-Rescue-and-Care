@@ -7,6 +7,7 @@ import { vetApi } from "../../api/index";
 import { Screen, ScreenHeader, Card, Button, Badge, Chip, IconButton, EmptyState, FullScreenLoader, FadeInView, PawIcon, useToast } from "../../ui";
 import { DAY_NAMES } from "../../utils/appointmentFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { invalidateVetQueries } from "../../utils/queryKeys";
 
 const SLOT_OPTIONS = [15, 20, 30, 45, 60];
 const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
@@ -158,6 +159,7 @@ export default function VetAvailabilityScreen({ navigation }) {
       setSaving(true);
       try {
         await vetApi.updateMyAvailability(availability);
+        invalidateVetQueries();
         toast.success(availability.length ? "Your weekly hours are live. Owners can now book these slots." : "All hours cleared — you won't receive new bookings.");
       } catch (e) {
         Alert.alert("Could not save", errorMessage(e));

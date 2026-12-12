@@ -12,6 +12,7 @@ import { reportApi } from '../api/index';
 import { Button, Badge, Input, AnimatedPressable, usePressScale } from '../ui';
 import { TRANSITIONS, noteRequired, transitionLabel } from '../utils/streetReports';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { invalidateReportQueries } from '../utils/queryKeys';
 
 /**
  * Bottom-sheet overlay rendered inside the screen instead of an RN <Modal>.
@@ -164,9 +165,11 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
     try {
       if (mode === 'status') {
         const res = await reportApi.updateStatus(report.id, { status: target, note: text || undefined });
+        invalidateReportQueries();
         onDone?.(res.data?.report || null);
       } else {
         await reportApi.addNote(report.id, text);
+        invalidateReportQueries();
         onDone?.(null);
       }
       onClose?.();

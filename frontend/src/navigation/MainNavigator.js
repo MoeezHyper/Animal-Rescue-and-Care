@@ -6,7 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { setPetHealthCacheScope } from "../utils/petHealthCache";
 import { FloatingTabBar } from "../ui/FloatingTabBar";
-import { buildStackScreenOptions, sheetScreenOptions, fadeScreenOptions } from "../ui/navigation";
+import { useTransitionOptions } from "../ui/navigation";
 
 // Screens
 import UserDashboardScreen from "../screens/dashboards/UserDashboardScreen";
@@ -63,10 +63,11 @@ import ProfileScreen from "../screens/ProfileScreen";
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
 
-// Stack styling shared by every nested stack (slide transitions, themed card).
-function useStackOptions() {
+// Transition presets shared by every nested stack (slide / sheet / fade,
+// themed card; a plain cross-fade with OS Reduce Motion).
+function useTransitions() {
   const { theme } = useTheme();
-  return React.useMemo(() => buildStackScreenOptions(theme), [theme]);
+  return useTransitionOptions(theme);
 }
 
 // Ionicons pair per tab: [focused, unfocused].
@@ -81,9 +82,9 @@ const renderTabBar = (props) => <FloatingTabBar {...props} />;
 
 // Street report tab: reporter screen + report detail
 function ReportStack() {
-  const screenOptions = useStackOptions();
+  const t = useTransitions();
   return (
-    <Stack.Navigator screenOptions={screenOptions}>
+    <Stack.Navigator screenOptions={t.stack}>
       <Stack.Screen name="StreetReportHome" component={StreetAnimalReportingScreen} />
       <Stack.Screen name="ReportDetail" component={ReportDetailScreen} />
     </Stack.Navigator>
@@ -91,17 +92,17 @@ function ReportStack() {
 }
 
 // Donation screens shared by the Donate tab and the Home stack.
-const donationScreens = (role) => (
+const donationScreens = (role, t) => (
   <>
     <Stack.Screen name="Donation" component={DonationScreen} />
     <Stack.Screen name="CampaignDetail" component={CampaignDetailScreen} />
-    <Stack.Screen name="Donate" component={DonateScreen} options={sheetScreenOptions} />
-    <Stack.Screen name="DonationReceipt" component={DonationReceiptScreen} options={fadeScreenOptions} />
+    <Stack.Screen name="Donate" component={DonateScreen} options={t.sheet} />
+    <Stack.Screen name="DonationReceipt" component={DonationReceiptScreen} options={t.fade} />
     <Stack.Screen name="MyDonations" component={MyDonationsScreen} />
     {(role === "ngo" || role === "admin") && (
       <>
         <Stack.Screen name="DonationManage" component={DonationManageScreen} />
-        <Stack.Screen name="CampaignForm" component={CampaignFormScreen} options={sheetScreenOptions} />
+        <Stack.Screen name="CampaignForm" component={CampaignFormScreen} options={t.sheet} />
       </>
     )}
   </>
@@ -109,31 +110,31 @@ const donationScreens = (role) => (
 
 function DonateStack() {
   const { role } = useAuth();
-  const screenOptions = useStackOptions();
+  const t = useTransitions();
   return (
-    <Stack.Navigator screenOptions={screenOptions}>
-      {donationScreens(role)}
+    <Stack.Navigator screenOptions={t.stack}>
+      {donationScreens(role, t)}
     </Stack.Navigator>
   );
 }
 
 // Adoption screens shared by the Adopt tab and the Home stack.
-const adoptionScreens = () => (
+const adoptionScreens = (t) => (
   <>
     <Stack.Screen name="AdoptionDetail" component={AdoptionListingDetailScreen} />
-    <Stack.Screen name="PostAdoption" component={PostAdoptionScreen} options={sheetScreenOptions} />
-    <Stack.Screen name="ApplyForAdoption" component={ApplyForAdoptionScreen} options={sheetScreenOptions} />
+    <Stack.Screen name="PostAdoption" component={PostAdoptionScreen} options={t.sheet} />
+    <Stack.Screen name="ApplyForAdoption" component={ApplyForAdoptionScreen} options={t.sheet} />
     <Stack.Screen name="ManageAdoptionRequests" component={ManageAdoptionRequestsScreen} />
   </>
 );
 
 // Adopt tab: browse / my listings / applications + detail and forms
 function AdoptionStack() {
-  const screenOptions = useStackOptions();
+  const t = useTransitions();
   return (
-    <Stack.Navigator screenOptions={screenOptions}>
+    <Stack.Navigator screenOptions={t.stack}>
       <Stack.Screen name="AdoptionHome" component={PetAdoptionScreen} />
-      {adoptionScreens()}
+      {adoptionScreens(t)}
     </Stack.Navigator>
   );
 }
@@ -151,10 +152,10 @@ function HomeStack() {
   };
 
   const DashboardComponent = getDashboard();
-  const screenOptions = useStackOptions();
+  const t = useTransitions();
 
   return (
-    <Stack.Navigator screenOptions={screenOptions}>
+    <Stack.Navigator screenOptions={t.stack}>
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
       <Stack.Screen name="PetDetail" component={PetDetailScreen} />
@@ -252,12 +253,12 @@ function HomeStack() {
       <Stack.Screen name="Appointments" component={VetAppointmentsScreen} />
       <Stack.Screen name="VetList" component={VetListScreen} />
       <Stack.Screen name="VetProfile" component={VetProfileScreen} />
-      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} options={sheetScreenOptions} />
+      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} options={t.sheet} />
       <Stack.Screen name="AppointmentDetail" component={AppointmentDetailScreen} />
       <Stack.Screen name="ConsultationHistory" component={ConsultationHistoryScreen} />
       {role === "vet" && (
         <>
-          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} options={sheetScreenOptions} />
+          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} options={t.sheet} />
           <Stack.Screen name="VetAvailability" component={VetAvailabilityScreen} />
         </>
       )}
@@ -265,11 +266,11 @@ function HomeStack() {
         name="Vaccination"
         component={VaccinationManagementScreen}
       />
-      <Stack.Screen name="VaccinationRecordForm" component={VaccinationRecordFormScreen} options={sheetScreenOptions} />
+      <Stack.Screen name="VaccinationRecordForm" component={VaccinationRecordFormScreen} options={t.sheet} />
       <Stack.Screen name="VaccinationRecordDetail" component={VaccinationRecordDetailScreen} />
       <Stack.Screen name="Adoption" component={PetAdoptionScreen} />
-      {adoptionScreens()}
-      {donationScreens(role)}
+      {adoptionScreens(t)}
+      {donationScreens(role, t)}
     </Stack.Navigator>
   );
 }
@@ -290,10 +291,18 @@ export default function MainNavigator() {
     }
   }, [user?.id, role]);
 
+  // Tabs cross-fade (none with Reduce Motion); inactive tabs are frozen so
+  // they don't re-render while hidden (perf on slow / CPU-rendered devices).
+  const t = useTransitions();
+  const tabScreenOptions = React.useMemo(
+    () => ({ headerShown: false, freezeOnBlur: true, ...t.tabs }),
+    [t.tabs],
+  );
+
   return (
     <Tab.Navigator
       tabBar={renderTabBar}
-      screenOptions={{ headerShown: false }}
+      screenOptions={tabScreenOptions}
     >
       <Tab.Screen
         name="HomeTab"

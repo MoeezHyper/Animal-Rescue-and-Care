@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useDeferredValue, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { nutritionApi } from '../api/index';
-import { invalidateCache } from '../utils/nutritionCache';
+import { getCachedLogs, invalidateCache, setCachedLogs } from '../utils/nutritionCache';
 import { getErrorMessage } from '../api/axiosClient';
 import {
   Screen,
@@ -131,6 +131,12 @@ export default function NutritionLogsScreen({ navigation, route }) {
   const hasRealPet = !!petId && petId !== 'generic';
   const mountedRef = useRef(true);
   const deletingRef = useRef(false);
+  // Set once logs for this pet are on screen: later focus reloads refresh
+  // in place instead of blanking the list behind a spinner.
+  const hasLoadedRef = useRef(false);
+  // Typing in the search box stays responsive; the (possibly long) filtered
+  // list re-renders at lower priority.
+  const deferredQuery = useDeferredValue(searchQuery);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -139,7 +145,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
   useFocusEffect(
     useCallback(() => {
       if (hasRealPet) {
-        loadLogs();
+        loadLogs({ showSpinner: !hasLoadedRef.current });
       } else {
         setLoading(false);
       }
@@ -149,11 +155,26 @@ export default function NutritionLogsScreen({ navigation, route }) {
   const loadLogs = async ({ showSpinner = true } = {}) => {
     if (!hasRealPet) return;
     try {
-      if (showSpinner) setLoading(true);
+      if (showSpinner) {
+        // Same data the tracker screen caches: show it instantly if fresh.
+        const cached = await getCachedLogs(petId);
+        if (!mountedRef.current) return;
+        if (Array.isArray(cached)) {
+          setLogs(cached);
+          setError(null);
+          setLoading(false);
+          hasLoadedRef.current = true;
+        } else {
+          setLoading(true);
+        }
+      }
       const res = await nutritionApi.getLogs(petId);
+      const fresh = res.data.logs || [];
+      setCachedLogs(petId, fresh);
       if (!mountedRef.current) return;
-      setLogs(res.data.logs || []);
+      setLogs(fresh);
       setError(null);
+      hasLoadedRef.current = true;
     } catch (e) {
       console.log('Error loading logs:', e);
       if (mountedRef.current) {
@@ -211,8 +232,8 @@ export default function NutritionLogsScreen({ navigation, route }) {
     let result = [...logs];
 
     // 1. Text Search Filter
-    if (searchQuery.trim().length > 0) {
-      const q = searchQuery.trim().toLowerCase();
+    if (deferredQuery.trim().length > 0) {
+      const q = deferredQuery.trim().toLowerCase();
       result = result.filter(
         (log) =>
           log.food_item?.toLowerCase().includes(q) ||
@@ -268,7 +289,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
     });
 
     return result;
-  }, [logs, searchQuery, dateFilter, sortBy]);
+  }, [logs, deferredQuery, dateFilter, sortBy]);
 
   const totalCaloriesFiltered = useMemo(() => {
     return Math.round(getFilteredAndSortedLogs.reduce((sum, item) => sum + toNum(item.calories), 0));

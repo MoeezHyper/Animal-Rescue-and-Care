@@ -10,6 +10,7 @@ import {
 } from '../../ui';
 import { HOME_TYPE_OPTIONS, formatAge, speciesEmoji } from '../../utils/adoption';
 import { errorMessage, useMountedRef } from '../../utils/screenHelpers';
+import { invalidateAdoptionQueries } from '../../utils/queryKeys';
 
 // ── Local primitives ─────────────────────────────────────────────────────────
 
@@ -94,6 +95,7 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
         has_children: form.has_children,
         experience: form.experience.trim() || undefined,
       });
+      invalidateAdoptionQueries();
       toast.success(`Application sent! The poster will review it for ${petName}. Track it under "Applied".`, { emoji: '💌', duration: 4000 });
       if (mounted.current) navigation.goBack();
     } catch (err) {
