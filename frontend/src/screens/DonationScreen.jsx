@@ -86,7 +86,7 @@ export default function DonationScreen({ navigation }) {
           <View style={styles.metaRow}>
             <Ionicons name="people-outline" size={14} color={theme.textSecondary} />
             <Text style={[type.small, { color: theme.textSecondary }]}>
-              {c.donor_count || 0} donor{c.donor_count === 1 ? "" : "s"}
+              {c.donor_count || 0} donor{c.donor_count === 1 ? "" : "s"}{' '}
             </Text>
             {daysLeft ? (
               <>
@@ -223,7 +223,7 @@ function GeneralFundHero({ generalFund, onPress }) {
               <View style={styles.flex} />
             )}
             <View style={[styles.heroCta, { backgroundColor: theme.surface }]}>
-              <Text style={[type.button, { color: theme.primary }]}>Donate</Text>
+              <Text style={[type.button, { color: theme.primary }]}>Donate{' '}</Text>
               <Ionicons name="arrow-forward" size={16} color={theme.primary} />
             </View>
           </View>

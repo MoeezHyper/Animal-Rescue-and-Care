@@ -175,7 +175,7 @@ export function ImageDropZone({
           {scanning ? <ScanSweep height={HEIGHT} /> : null}
           <View style={[styles.previewPill, { backgroundColor: theme.surface }]}>
             <Ionicons name={scanning ? "sparkles" : "images-outline"} size={13} color={theme.primary} />
-            <Text style={[type.caption, { color: theme.text }]}>{scanning ? "Analyzing…" : "Tap to change"}</Text>
+            <Text style={[type.caption, { color: theme.text }]}>{scanning ? "Analyzing…" : "Tap to change"}{' '}</Text>
           </View>
         </Animated.View>
       </AnimatedPressable>
@@ -207,7 +207,7 @@ export function ImageDropZone({
           <Ionicons name="add" size={14} color={theme.onPrimary} />
         </View>
       </Animated.View>
-      <Text style={[type.title, { color: p.fg, marginTop: 14 }]}>{label}</Text>
+      <Text style={[type.title, { color: p.fg, marginTop: 14 }]}>{label}{' '}</Text>
       <Text style={[type.small, { color: theme.textSecondary, marginTop: 2, textAlign: "center" }]}>
         {hint}
       </Text>
@@ -316,7 +316,7 @@ export function AnalyzingCard({ label, hint = "Hang tight — this usually takes
     <Animated.View entering={FadeIn.duration(220)}>
       <Card style={styles.centerCard}>
         <PawLoader size="lg" />
-        <Text style={[type.bodyStrong, { color: theme.text, marginTop: 6, textAlign: "center" }]}>{label}</Text>
+        <Text style={[type.bodyStrong, { color: theme.text, marginTop: 6, textAlign: "center" }]}>{label}{' '}</Text>
         <Text style={[type.small, { color: theme.textSecondary, marginTop: 2, textAlign: "center" }]}>{hint}</Text>
       </Card>
     </Animated.View>
@@ -373,7 +373,7 @@ export function ResultHero({ emoji, icon, tone = "lavender", title, titleColor, 
         </Animated.View>
         <SuccessBurst play={burst} size={150} />
       </View>
-      {kicker ? <Text style={[type.caption, { color: theme.textSecondary, marginTop: 10 }]}>{kicker}</Text> : null}
+      {kicker ? <Text style={[type.caption, { color: theme.textSecondary, marginTop: 10 }]}>{kicker}{' '}</Text> : null}
       <Animated.Text
         entering={FadeInDown.delay(200).springify().damping(18)}
         style={[type.h1, { color: titleColor || p.fg, textAlign: "center", marginTop: kicker ? 2 : 10 }]}
@@ -457,7 +457,7 @@ export function OrDivider() {
   return (
     <View style={styles.orRow}>
       <View style={[styles.orLine, { backgroundColor: theme.border }]} />
-      <Text style={[type.caption, { color: theme.textMuted }]}>or</Text>
+      <Text style={[type.caption, { color: theme.textMuted }]}>or{' '}</Text>
       <View style={[styles.orLine, { backgroundColor: theme.border }]} />
     </View>
   );

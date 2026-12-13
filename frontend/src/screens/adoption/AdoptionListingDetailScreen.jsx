@@ -71,7 +71,7 @@ function HealthRow({ ok, label, icon }) {
         <Ionicons name={ok ? icon : 'remove'} size={16} color={ok ? theme.success : theme.textMuted} />
       </View>
       <Text style={[type.bodyStrong, styles.flex1, { color: theme.text }]}>{label}</Text>
-      <Text style={[type.smallStrong, { color: ok ? theme.success : theme.textSecondary }]}>{ok ? 'Yes' : 'No / unknown'}</Text>
+      <Text style={[type.smallStrong, { color: ok ? theme.success : theme.textSecondary }]}>{ok ? 'Yes' : 'No / unknown'}{' '}</Text>
     </View>
   );
 }
@@ -285,7 +285,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
           {images.length > 1 && (
             <View style={[styles.photoCount, { backgroundColor: theme.surface, borderRadius: radius.pill }, shadow.sm]}>
               <Ionicons name="images-outline" size={13} color={theme.text} />
-              <Text style={[type.caption, { color: theme.text }]}>{photo + 1}/{images.length}</Text>
+              <Text style={[type.caption, { color: theme.text }]}>{photo + 1}/{images.length}{' '}</Text>
             </View>
           )}
         </View>

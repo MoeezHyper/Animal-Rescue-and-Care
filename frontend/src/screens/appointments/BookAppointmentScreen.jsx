@@ -301,13 +301,13 @@ export default function BookAppointmentScreen({ navigation, route }) {
               </View>
               {!!feeText && (
                 <View style={[styles.feePill, { backgroundColor: theme.surface }]}>
-                  <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]}>{feeText}</Text>
+                  <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]}>{feeText}{' '}</Text>
                 </View>
               )}
             </View>
             {!!rescheduleId && (
               <View style={[styles.petLine, { borderTopColor: theme.pastel.sky.border }]}>
-                <Text style={[type.small, { color: theme.textSecondary }]}>Pet:</Text>
+                <Text style={[type.small, { color: theme.textSecondary }]}>Pet:{' '}</Text>
                 <Text style={[type.smallStrong, styles.flex, { color: theme.text }]}>🐾 {petName || "—"}</Text>
               </View>
             )}
@@ -353,7 +353,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
             n={step(3)}
             title={rescheduleId ? "Choose a new time" : "Choose a time"}
             done={!!selectedSlot}
-            right={day ? <Text style={[type.caption, { color: theme.textMuted }]}>{describeDate(day.date).label}</Text> : null}
+            right={day ? <Text style={[type.caption, { color: theme.textMuted }]}>{describeDate(day.date).label}{' '}</Text> : null}
           />
           {loadingSlots && days.length > 0 ? (
             <PawLoader size="sm" label="Checking the vet's diary…" />
@@ -367,7 +367,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
                 <View key={g.key} style={styles.group}>
                   <View style={styles.groupHead}>
                     <Ionicons name={g.icon} size={14} color={theme.textSecondary} />
-                    <Text style={[type.caption, { color: theme.textSecondary }]}>{g.label}</Text>
+                    <Text style={[type.caption, { color: theme.textSecondary }]}>{g.label}{' '}</Text>
                   </View>
                   <View style={styles.slotWrap}>
                     {g.slots.map((s) => (
@@ -428,7 +428,7 @@ const styles = StyleSheet.create({
   vetRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   feePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   petLine: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
-  dateScroller: { marginHorizontal: -16 },
+  dateScroller: { flexGrow: 0, marginHorizontal: -16 },
   dateStrip: { gap: 8, paddingVertical: 4, paddingHorizontal: 16 },
   skeletonStrip: { flexDirection: "row", gap: 8, overflow: "hidden" },
   dateChip: { width: 64, paddingVertical: 10, borderWidth: 1.5, alignItems: "center" },

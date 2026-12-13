@@ -112,14 +112,14 @@ export default function VetProfileScreen({ navigation, route }) {
             <PawIcon size={64} color={theme.pastel.sky.fg} style={{ opacity: 0.08 }} />
           </View>
           <Avatar name={`Dr. ${vet.name}`} size={88} ring />
-          <Text style={[type.h2, styles.center, { color: theme.text, marginTop: space.md }]}>Dr. {vet.name}</Text>
+          <Text style={[type.h2, styles.center, { color: theme.text, marginTop: space.md }]}>Dr. {vet.name}{' '}</Text>
           <Text style={[type.bodyStrong, styles.center, { color: theme.pastel.sky.fg }]}>
-            {vet.specialization || "General veterinarian"}
+            {vet.specialization || "General veterinarian"}{' '}
           </Text>
           {!!vet.clinic_name && (
             <View style={styles.heroClinic}>
               <Ionicons name="business-outline" size={14} color={theme.textSecondary} />
-              <Text style={[type.small, { color: theme.textSecondary, flexShrink: 1 }]} numberOfLines={1}>{vet.clinic_name}</Text>
+              <Text style={[type.small, { color: theme.textSecondary, flexShrink: 1 }]} numberOfLines={1}>{vet.clinic_name}{' '}</Text>
             </View>
           )}
           <View style={{ marginTop: space.md }}>
@@ -200,7 +200,7 @@ export default function VetProfileScreen({ navigation, route }) {
                   ))
                 ) : (
                   <View style={[styles.closedPill, { backgroundColor: theme.surfaceAlt }]}>
-                    <Text style={[type.caption, { color: theme.textMuted }]}>Closed</Text>
+                    <Text style={[type.caption, { color: theme.textMuted }]}>Closed{' '}</Text>
                   </View>
                 )}
               </View>

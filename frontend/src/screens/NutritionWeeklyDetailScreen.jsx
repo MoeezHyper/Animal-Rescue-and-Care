@@ -142,10 +142,10 @@ function WeekChart({ days, target, height = 120 }) {
         {days.map(d => (
           <View key={d.date} style={styles.barLabelCol}>
             <Text style={[type.caption, { color: d.isToday ? theme.primary : theme.textSecondary }, d.isToday && strong]}>
-              {weekdayShort(d.date)}
+              {weekdayShort(d.date)}{' '}
             </Text>
             <Text style={[type.caption, { color: theme.textMuted, fontSize: 10, lineHeight: 13 }]} numberOfLines={1}>
-              {d.cal != null ? Math.round(d.cal) : '–'}
+              {d.cal != null ? Math.round(d.cal) : '–'}{' '}
             </Text>
           </View>
         ))}
@@ -153,19 +153,19 @@ function WeekChart({ days, target, height = 120 }) {
       <View style={styles.legendRow}>
         <View style={styles.legendItem}>
           <View style={[styles.legendDash, { backgroundColor: theme.borderStrong }]} />
-          <Text style={[type.caption, { color: theme.textSecondary }]}>Daily goal</Text>
+          <Text style={[type.caption, { color: theme.textSecondary }]}>Daily goal{' '}</Text>
         </View>
         <View style={styles.legendItem}>
           <View style={[styles.legendDot, { backgroundColor: theme.primary }]} />
-          <Text style={[type.caption, { color: theme.textSecondary }]}>Good</Text>
+          <Text style={[type.caption, { color: theme.textSecondary }]}>Good{' '}</Text>
         </View>
         <View style={styles.legendItem}>
           <View style={[styles.legendDot, { backgroundColor: theme.warning }]} />
-          <Text style={[type.caption, { color: theme.textSecondary }]}>Low</Text>
+          <Text style={[type.caption, { color: theme.textSecondary }]}>Low{' '}</Text>
         </View>
         <View style={styles.legendItem}>
           <View style={[styles.legendDot, { backgroundColor: theme.error }]} />
-          <Text style={[type.caption, { color: theme.textSecondary }]}>Over</Text>
+          <Text style={[type.caption, { color: theme.textSecondary }]}>Over{' '}</Text>
         </View>
       </View>
     </View>
@@ -179,7 +179,7 @@ function MiniStat({ value, label, tone }) {
   return (
     <View style={[styles.miniStat, { backgroundColor: p ? p.bg : theme.surfaceAlt }]}>
       <Text style={[type.h3, { color: p ? p.fg : theme.textSecondary }]}>{value}</Text>
-      <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary }]} numberOfLines={1}>{label}</Text>
+      <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary }]} numberOfLines={1}>{label}{' '}</Text>
     </View>
   );
 }
@@ -231,8 +231,8 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
               color={weekColor}
               trackColor={theme.surfaceAlt}
             >
-              <Text style={[type.h2, { color: theme.text }]}>{Math.round(rawPct)}%</Text>
-              <Text style={[type.caption, { color: theme.textMuted }]}>of goal</Text>
+              <Text style={[type.h2, { color: theme.text }]}>{Math.round(rawPct)}%{' '}</Text>
+              <Text style={[type.caption, { color: theme.textMuted }]}>of goal{' '}</Text>
             </ProgressRing>
 
             <View style={styles.flex1}>
@@ -372,9 +372,9 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             <View style={styles.dayTopRow}>
               <View style={[styles.dateBubble, { backgroundColor: p ? p.bg : theme.surfaceAlt, borderRadius: radius.md }]}>
                 <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary, fontSize: 10, lineHeight: 12 }]}>
-                  {weekdayShort(entry.date)}
+                  {weekdayShort(entry.date)}{' '}
                 </Text>
-                <Text style={[type.title, { color: p ? p.fg : theme.textSecondary }]}>{date ? date.getDate() : '–'}</Text>
+                <Text style={[type.title, { color: p ? p.fg : theme.textSecondary }]}>{date ? date.getDate() : '–'}{' '}</Text>
               </View>
               <View style={styles.flex1}>
                 <Text style={[type.title, { color: theme.text }]}>

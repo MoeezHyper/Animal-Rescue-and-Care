@@ -183,7 +183,7 @@ export default function NGODashboardScreen({ navigation, route }) {
   const greeting = greetingFor();
   const lav = theme.pastel.lavender;
   // Horizontal chip rows bleed to the screen edges.
-  const bleed = { marginHorizontal: -space.screen };
+  const bleed = { flexGrow: 0, marginHorizontal: -space.screen };
   const bleedPad = { paddingHorizontal: space.screen, gap: 8, paddingBottom: 10 };
 
   return (
@@ -267,13 +267,13 @@ export default function NGODashboardScreen({ navigation, route }) {
           {locState === 'locating' && (
             <View style={styles.locRow}>
               <PawSpinner size={13} color={theme.textSecondary} />
-              <Text style={[type.caption, { color: theme.textSecondary }]}>Finding your location…</Text>
+              <Text style={[type.caption, { color: theme.textSecondary }]}>Finding your location…{' '}</Text>
             </View>
           )}
           {locState === 'ok' && (
             <View style={styles.locRow}>
               <Ionicons name="navigate" size={13} color={theme.primary} />
-              <Text style={[type.caption, { color: theme.textSecondary }]}>Sorted by nearest to you</Text>
+              <Text style={[type.caption, { color: theme.textSecondary }]}>Sorted by nearest to you{' '}</Text>
             </View>
           )}
           {locState === 'off' && (
@@ -284,7 +284,7 @@ export default function NGODashboardScreen({ navigation, route }) {
               style={({ pressed }) => [styles.locRow, styles.locOff, { backgroundColor: theme.warningSoft, borderRadius: radius.pill, opacity: pressed ? 0.7 : 1 }]}
             >
               <Ionicons name="location-outline" size={13} color={theme.warning} />
-              <Text style={[type.caption, styles.shrink, { color: theme.warning }]}>Location off — sorted by urgency. Tap to retry.</Text>
+              <Text style={[type.caption, styles.shrink, { color: theme.warning }]}>Location off — sorted by urgency. Tap to retry.{' '}</Text>
             </Pressable>
           )}
         </View>
@@ -316,7 +316,7 @@ export default function NGODashboardScreen({ navigation, route }) {
                       {r.distance_km != null && (
                         <View style={[styles.distance, { backgroundColor: theme.primaryLight, borderRadius: radius.pill }]}>
                           <Ionicons name="navigate-outline" size={11} color={theme.primary} />
-                          <Text style={[type.caption, { color: theme.primary }]}>{formatDistance(r.distance_km)}</Text>
+                          <Text style={[type.caption, { color: theme.primary }]}>{formatDistance(r.distance_km)}{' '}</Text>
                         </View>
                       )}
                     </View>

@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, StyleSheet, Pressable } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { View, Text, StyleSheet, Pressable, ScrollView } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { petApi, vaccinationApi, appointmentApi } from "../../api/index";
-import { formatDateTime, relativeLabel } from "../../utils/appointmentFormat";
+import { DAY_NAMES, formatDateTime, relativeLabel } from "../../utils/appointmentFormat";
 import { syncAppointmentReminders } from "../../utils/appointmentReminders";
 import { syncVaccineReminders } from "../../utils/vaccineReminders";
 import { formatYmd, dueLabel } from "../../utils/vaccineFormat";
@@ -13,35 +14,121 @@ import {
   Screen,
   Card,
   Badge,
-  StatCard,
+  Avatar,
+  ListRow,
+  Divider,
   SectionTitle,
   ErrorState,
   Skeleton,
   PawIcon,
   FadeInView,
+  AnimatedPressable,
+  usePressScale,
+  enteringFor,
 } from "../../ui";
-import { DashboardHero, QuickActionTile, VaccineBadge, greetingFor } from "./DashboardKit";
+import { DashboardHero, VaccineBadge, greetingFor } from "./DashboardKit";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
 const EMPTY_LIST = [];
 
-// Icons + pastel per feature (tone follows the meaning table in UI_GUIDE §1.2).
-const QUICK_ACTIONS = [
-  { icon: "heart-circle-outline", tone: "mint", label: "Pet Health", screen: "PetHealth" },
-  { icon: "happy-outline", tone: "lavender", label: "Emotion Detection", screen: "EmotionDetection" },
-  { icon: "eye-outline", tone: "lavender", label: "Eye Disease Detection", screen: "EyeDisease" },
-  { icon: "dog", family: "mci", tone: "lavender", label: "Breed Detection", screen: "BreedDetection" },
-  { icon: "nutrition-outline", tone: "peach", label: "Nutrition", screen: "Nutrition" },
-  { icon: "document-text-outline", tone: "sky", label: "Records", screen: "MedicalRecords" },
-  { icon: "megaphone-outline", tone: "rose", label: "Report", screen: "StreetReport" },
-  { icon: "stethoscope", family: "mci", tone: "sky", label: "Book Vet", screen: "Appointments" },
-  { icon: "needle", family: "mci", tone: "butter", label: "Vaccines", screen: "Vaccination" },
-  { icon: "home-outline", tone: "rose", label: "Adoption", screen: "Adoption" },
-  { icon: "gift-outline", tone: "peach", label: "Donate", screen: "Donation" },
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+// "Sunday, 13 December" for the hero.
+const todayLabel = (d = new Date()) => `${DAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
+
+// The three AI checks in the featured card (same screens the old tiles opened).
+const AI_CHECKS = [
+  { label: "Mood", icon: "mic-outline", screen: "EmotionDetection", a11y: "Mood, emotion detection from a sound clip" },
+  { label: "Eyes", icon: "eye-outline", screen: "EyeDisease", a11y: "Eyes, eye disease detection from a photo" },
+  { label: "Breed", icon: "dog", family: "mci", screen: "BreedDetection", a11y: "Breed detection from a photo" },
 ];
 
-export default function UserDashboardScreen({ navigation }) {
+// Per-pet vaccine status → small badge on the pet card.
+const PET_HEALTH = {
+  overdue: { label: "Overdue", tone: "rose", icon: "alert-circle" },
+  due: { label: "Vaccine due", tone: "butter", icon: "medkit" },
+  ok: { label: "Up to date", tone: "mint", icon: "checkmark-circle" },
+};
+
+const PET_CARD_WIDTH = 132;
+
+// One pet in the horizontal "Your pets" strip.
+function PetCard({ pet, health, index, onPress }) {
+  const { theme, type } = useTheme();
+  return (
+    <Card
+      index={index}
+      padding={12}
+      onPress={onPress}
+      accessibilityLabel={`Open ${pet.name}${health ? `, ${health.label}` : ""}`}
+      style={styles.petCard}
+    >
+      <Avatar uri={pet.avatar_url} name={pet.name} species={pet.species} size={48} />
+      <Text style={[type.title, styles.petName, { color: theme.text }]} numberOfLines={1}>
+        {pet.name}
+      </Text>
+      <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>
+        {pet.breed || pet.species || "Pet"}
+      </Text>
+      {health ? (
+        <Badge label={health.label} tone={health.tone} icon={health.icon} size="sm" style={styles.petBadge} />
+      ) : null}
+    </Card>
+  );
+}
+
+// Dashed "Add pet" card at the end of the strip.
+function AddPetCard({ index, onPress }) {
   const { theme, type, radius } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.96);
+  return (
+    <Animated.View entering={enteringFor(index)} style={styles.addWrap}>
+      <AnimatedPressable
+        onPress={onPress}
+        {...handlers}
+        accessibilityRole="button"
+        accessibilityLabel="Add a pet"
+        style={[
+          styles.addCard,
+          { borderColor: theme.primarySoft, backgroundColor: theme.primaryLight, borderRadius: radius.lg },
+          animatedStyle,
+        ]}
+      >
+        <View style={[styles.addIcon, { backgroundColor: theme.surface }]}>
+          <Ionicons name="add" size={24} color={theme.primary} />
+        </View>
+        <Text style={[type.smallStrong, { color: theme.primary }]}>Add pet{' '}</Text>
+      </AnimatedPressable>
+    </Animated.View>
+  );
+}
+
+// One of the three equal options inside the featured AI card.
+function CheckOption({ check, onPress }) {
+  const { theme, type, radius } = useTheme();
+  const { animatedStyle, handlers } = usePressScale(0.95);
+  const fg = theme.pastel.lavender.fg;
+  const Icon = check.family === "mci" ? MaterialCommunityIcons : Ionicons;
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      {...handlers}
+      accessibilityRole="button"
+      accessibilityLabel={check.a11y}
+      style={[styles.checkOption, { backgroundColor: theme.surface, borderRadius: radius.md }, animatedStyle]}
+    >
+      <Icon name={check.icon} size={24} color={fg} />
+      <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={1}>
+        {check.label}{' '}
+      </Text>
+    </AnimatedPressable>
+  );
+}
+
+export default function UserDashboardScreen({ navigation }) {
+  const { theme, type, radius, space } = useTheme();
   const { user } = useAuth();
   const userId = user?.id;
   const [refreshing, setRefreshing] = useState(false);
@@ -87,18 +174,19 @@ export default function UserDashboardScreen({ navigation }) {
 
   const pets = petsQ.data || EMPTY_LIST;
   const upcoming = vaccQ.data || EMPTY_LIST;
-  // Next 48 h only (recomputed each render, so it never shows a past visit).
+  // Recomputed each render, so a past visit is never shown as upcoming.
   const now = Date.now();
-  const soonAppts = (apptQ.data || EMPTY_LIST).filter((a) => {
-    const t = new Date(a.appointment_date).getTime();
-    return t > now && t - now <= 48 * 3600 * 1000;
-  });
+  const futureAppts = (apptQ.data || EMPTY_LIST)
+    .filter((a) => new Date(a.appointment_date).getTime() > now)
+    .sort((a, b) => new Date(a.appointment_date).getTime() - new Date(b.appointment_date).getTime());
+  // Reminders: next 48 h only.
+  const soonAppts = futureAppts.filter((a) => new Date(a.appointment_date).getTime() - now <= 48 * 3600 * 1000);
+  const nextAppt = futureAppts[0] || null;
   // Only the pets request decides the error banner (the others are optional).
   const loadError = petsQ.error ? getErrorMessage(petsQ.error, "Couldn't load your dashboard.") : null;
-  // UI only: stat tiles mount after the first load so their count-up runs
-  // on real numbers.
   const settled = (q) => q.hasData || !!q.error;
-  const loaded = settled(petsQ) && settled(vaccQ) && settled(apptQ);
+  const petsSettled = settled(petsQ);
+  const loaded = petsSettled && settled(vaccQ) && settled(apptQ);
 
   const onRefresh = async () => {
     if (refreshing) return;
@@ -116,17 +204,53 @@ export default function UserDashboardScreen({ navigation }) {
     user?.name ||
     "Friend";
   const greeting = greetingFor();
-  const hasOverdue = upcoming.some((v) => v.status === "overdue");
+  const overdueCount = upcoming.filter((v) => v.status === "overdue").length;
+  const hasOverdue = overdueCount > 0;
   const vaccTone = hasOverdue ? "rose" : "butter";
   const vp = theme.pastel[vaccTone];
   const sky = theme.pastel.sky;
+  const lavender = theme.pastel.lavender;
+
+  // Worst vaccine state per pet (only once the vaccines list has loaded).
+  const vaccByPet = {};
+  upcoming.forEach((v) => {
+    if (v.pet_id == null) return;
+    vaccByPet[v.pet_id] = vaccByPet[v.pet_id] === "overdue" || v.status === "overdue" ? "overdue" : "due";
+  });
+  const healthFor = (pet) => (vaccQ.hasData ? PET_HEALTH[vaccByPet[pet.id] || "ok"] : null);
+
+  const openPet = (pet) =>
+    navigation.navigate("PetDetail", {
+      petId: pet.id,
+      petName: pet.name,
+      petSpecies: pet.species,
+      petBreed: pet.breed,
+      petAvatar: pet.avatar_url || null,
+    });
+  const openPets = () => navigation.navigate("PetHealth");
+  const addPet = () => navigation.navigate("PetHealth", { openAdd: true });
+
+  const firstPet = pets[0];
+
+  // Live subtitles for the Care rows.
+  const vetSubtitle = nextAppt ? `Next: ${formatDateTime(nextAppt.appointment_date)}` : "Book a check-up";
+  let vaccSubtitle = "Shots and boosters";
+  if (vaccQ.hasData && pets.length > 0) {
+    if (upcoming.length === 0) vaccSubtitle = "All up to date";
+    else if (hasOverdue && overdueCount < upcoming.length)
+      vaccSubtitle = `${overdueCount} overdue · ${upcoming.length - overdueCount} due`;
+    else if (hasOverdue) vaccSubtitle = `${overdueCount} overdue`;
+    else vaccSubtitle = `${upcoming.length} due`;
+  }
+
+  const showPetsSection = !loadError || pets.length > 0;
 
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
       <DashboardHero
         kicker={`${greeting.text} ${greeting.emoji}`}
-        title={`${displayName} 👋`}
-        subtitle="Let's keep every tail wagging today."
+        title={displayName}
+        subtitle={todayLabel()}
         mascot="dog"
       />
 
@@ -134,41 +258,101 @@ export default function UserDashboardScreen({ navigation }) {
         <ErrorState compact message={loadError} onRetry={onRefresh} retrying={refreshing} />
       ) : null}
 
-      {/* Stats Row */}
-      {loaded ? (
-        <View style={styles.statsRow}>
-          <StatCard
-            value={pets.length}
-            label="My Pets"
-            icon="paw"
-            tone="mint"
-            countUp
-            index={0}
-            onPress={() => navigation.navigate("PetHealth")}
+      {/* Your pets: horizontal strip + Add pet */}
+      {showPetsSection ? (
+        <>
+          <SectionTitle
+            title="Your pets"
+            actionLabel={pets.length > 0 ? "Manage" : undefined}
+            onAction={openPets}
+            style={styles.firstSection}
           />
-          <StatCard
-            value={upcoming.length}
-            label="Due Vaccines"
-            icon={hasOverdue ? "alert-circle" : "medkit"}
-            tone={vaccTone}
-            countUp
-            index={1}
-            onPress={() => navigation.navigate("Vaccination")}
-          />
-          <StatCard value="Active" label="Adoptions" icon="heart" tone="lavender" index={2} />
+          {!petsSettled ? (
+            <View
+              style={styles.petSkeletonRow}
+              accessibilityRole="progressbar"
+              accessibilityLabel="Loading your pets"
+            >
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} width={PET_CARD_WIDTH} height={148} radius={radius.lg} />
+              ))}
+            </View>
+          ) : pets.length === 0 ? (
+            <Card index={0} onPress={addPet} accessibilityLabel="Add your first pet">
+              <View style={styles.row}>
+                <View style={[styles.iconBubble, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}>
+                  <PawIcon size={22} color={theme.primary} />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={[type.title, { color: theme.text }]}>Add your first pet</Text>
+                  <Text style={[type.small, { color: theme.textSecondary }]}>
+                    Their vaccines, vet visits and health checks will show up here.
+                  </Text>
+                </View>
+                <Ionicons name="add-circle" size={26} color={theme.primary} />
+              </View>
+            </Card>
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -space.screen }}
+              contentContainerStyle={[styles.petStrip, { paddingHorizontal: space.screen }]}
+            >
+              {pets.map((pet, i) => (
+                <PetCard key={pet.id} pet={pet} health={healthFor(pet)} index={i} onPress={() => openPet(pet)} />
+              ))}
+              <AddPetCard index={pets.length} onPress={addPet} />
+            </ScrollView>
+          )}
+        </>
+      ) : null}
+
+      {/* Featured: AI health check */}
+      <Card tint="lavender" index={1} style={styles.featured} padding={18}>
+        {/* Kicker + link on their own line so the headline gets the full width on small phones. */}
+        <View style={styles.featuredTop}>
+          <Text style={[type.overline, styles.flex, { color: lavender.fg }]} numberOfLines={1}>
+            AI health check
+          </Text>
+          <Pressable
+            onPress={openPets}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Open pet health dashboard"
+            style={({ pressed }) => [
+              styles.pill,
+              { backgroundColor: theme.surface, opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={[type.caption, { color: lavender.fg }]}>Dashboard{' '}</Text>
+            <Ionicons name="chevron-forward" size={13} color={lavender.fg} />
+          </Pressable>
         </View>
-      ) : (
-        <View style={styles.statsRow}>
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} height={112} radius={radius.lg} style={styles.statSkeleton} />
+        <View style={styles.row}>
+          {firstPet ? (
+            <Avatar uri={firstPet.avatar_url} name={firstPet.name} species={firstPet.species} size={44} />
+          ) : (
+            <View style={[styles.iconBubble, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
+              <Ionicons name="pulse" size={22} color={lavender.fg} />
+            </View>
+          )}
+          <Text style={[type.h2, styles.flex, { color: theme.text }]} numberOfLines={2} accessibilityRole="header">
+            {firstPet ? `Check on ${firstPet.name}` : "Run a health check"}
+          </Text>
+        </View>
+        <Text style={[type.small, styles.featuredCopy, { color: theme.textSecondary }]}>
+          Mood listens to a short sound clip; Eyes and Breed work from a photo.
+        </Text>
+        <View style={styles.checkRow}>
+          {AI_CHECKS.map((check) => (
+            <CheckOption key={check.screen} check={check} onPress={() => navigation.navigate(check.screen)} />
           ))}
         </View>
-      )}
+      </Card>
 
       {/* Reminders: appointments in the next 48h + vaccines due */}
-      {(soonAppts.length > 0 || upcoming.length > 0) && (
-        <SectionTitle title="Reminders" subtitle="Don't miss these" icon="notifications-outline" />
-      )}
+      {(soonAppts.length > 0 || upcoming.length > 0) && <SectionTitle title="Reminders" />}
 
       {soonAppts.map((a, i) => (
         <Card
@@ -178,13 +362,13 @@ export default function UserDashboardScreen({ navigation }) {
           onPress={() => navigation.navigate("AppointmentDetail", { appointmentId: a.id, appointment: a })}
           accessibilityLabel={`Upcoming appointment for ${a.pets?.name || "your pet"}, ${relativeLabel(a.appointment_date)}`}
         >
-          <View style={styles.reminderRow}>
-            <View style={[styles.reminderIcon, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
+          <View style={styles.row}>
+            <View style={[styles.iconBubble, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
               <Ionicons name="calendar" size={22} color={sky.fg} />
             </View>
             <View style={styles.flex}>
               <Text style={[type.caption, { color: sky.fg }]} numberOfLines={1}>
-                Upcoming appointment · {relativeLabel(a.appointment_date)}
+                Vet visit · {relativeLabel(a.appointment_date)}
               </Text>
               <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>
                 {a.pets?.name || "Your pet"} with Dr. {a.vet?.name || "—"}
@@ -203,21 +387,23 @@ export default function UserDashboardScreen({ navigation }) {
         <FadeInView index={soonAppts.length}>
           <Card tint={vaccTone}>
             <View style={styles.vaccHeader}>
-              <View style={[styles.reminderIconSm, { backgroundColor: theme.surface, borderRadius: radius.sm }]}>
+              <View style={[styles.iconBubbleSm, { backgroundColor: theme.surface, borderRadius: radius.sm }]}>
                 <Ionicons name={hasOverdue ? "alert-circle" : "medkit"} size={18} color={vp.fg} />
               </View>
-              <Text style={[type.title, styles.flex, { color: theme.text }]}>Vaccines due</Text>
+              <Text style={[type.title, styles.flex, { color: theme.text }]}>
+                {upcoming.length === 1 ? "1 vaccine due" : `${upcoming.length} vaccines due`}
+              </Text>
               <Pressable
                 onPress={() => navigation.navigate("Vaccination")}
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="View all vaccines"
                 style={({ pressed }) => [
-                  styles.viewAll,
+                  styles.pill,
                   { backgroundColor: theme.surface, opacity: pressed ? 0.7 : 1 },
                 ]}
               >
-                <Text style={[type.caption, { color: vp.fg }]}>View all</Text>
+                <Text style={[type.caption, { color: vp.fg }]}>View all{' '}</Text>
                 <Ionicons name="chevron-forward" size={13} color={vp.fg} />
               </Pressable>
             </View>
@@ -256,52 +442,91 @@ export default function UserDashboardScreen({ navigation }) {
       )}
 
       {loaded && !loadError && pets.length > 0 && upcoming.length === 0 && soonAppts.length === 0 ? (
-        <FadeInView>
-          <Card tint="mint" elevated={false} style={styles.caughtUp}>
+        <FadeInView index={2}>
+          <Card tint="mint" elevated={false} padding={14} style={styles.caughtUp}>
             <Text style={styles.caughtEmoji}>🎉</Text>
             <View style={styles.flex}>
-              <Text style={[type.title, { color: theme.pastel.mint.fg }]}>All caught up!</Text>
+              <Text style={[type.title, { color: theme.pastel.mint.fg }]}>All caught up</Text>
               <Text style={[type.small, { color: theme.textSecondary }]}>
-                No vaccines due and no visits in the next two days.
+                No vaccines due and no vet visits in the next two days.
               </Text>
             </View>
           </Card>
         </FadeInView>
       ) : null}
 
-      {/* Quick Actions */}
-      <SectionTitle
-        title="Quick Actions"
-        subtitle="Everything your pet needs, one tap away"
-        icon="sparkles-outline"
-      />
-      <View style={styles.grid}>
-        {QUICK_ACTIONS.map((action, i) => (
-          <QuickActionTile
-            key={action.screen}
-            icon={action.icon}
-            family={action.family}
-            tone={action.tone}
-            label={action.label}
-            index={i}
-            onPress={() => navigation.navigate(action.screen)}
-            style={styles.gridItem}
-          />
-        ))}
-      </View>
+      {/* Care: one grouped card of rows */}
+      <SectionTitle title="Care" />
+      <Card padding={4} index={3}>
+        <ListRow
+          icon="medkit-outline"
+          tone="sky"
+          title="Vet visits"
+          subtitle={vetSubtitle}
+          onPress={() => navigation.navigate("Appointments")}
+          accessibilityLabel={`Vet visits, ${vetSubtitle}`}
+        />
+        <Divider inset />
+        <ListRow
+          icon={hasOverdue ? "alert-circle-outline" : "shield-checkmark-outline"}
+          tone={hasOverdue ? "rose" : "butter"}
+          title="Vaccinations"
+          subtitle={vaccSubtitle}
+          onPress={() => navigation.navigate("Vaccination")}
+          accessibilityLabel={`Vaccinations, ${vaccSubtitle}`}
+        />
+        <Divider inset />
+        <ListRow
+          icon="nutrition-outline"
+          tone="peach"
+          title="Nutrition"
+          subtitle="Meals & calories"
+          onPress={() => navigation.navigate("Nutrition")}
+          accessibilityLabel="Nutrition, meals and calories"
+        />
+        <Divider inset />
+        <ListRow
+          icon="document-text-outline"
+          tone="sky"
+          title="Medical records"
+          subtitle="Scan & store vet reports"
+          onPress={() => navigation.navigate("MedicalRecords")}
+          accessibilityLabel="Medical records, scan and store vet reports"
+        />
+      </Card>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  statsRow: { flexDirection: "row", gap: 10, marginBottom: 4 },
-  statSkeleton: { flex: 1, marginVertical: 6 },
-  reminderRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  reminderIcon: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
-  reminderIconSm: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+  firstSection: { marginTop: 2 },
+  petSkeletonRow: { flexDirection: "row", gap: 10, marginVertical: 6, overflow: "hidden" },
+  petStrip: { gap: 10 },
+  petCard: { width: PET_CARD_WIDTH },
+  petName: { marginTop: 10 },
+  petBadge: { marginTop: 8 },
+  addWrap: { width: 104, marginVertical: 6 },
+  addCard: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    padding: 12,
+  },
+  addIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  featured: { marginTop: 16 },
+  featuredTop: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 10 },
+  featuredCopy: { marginTop: 10 },
+  checkRow: { flexDirection: "row", gap: 8, marginTop: 14 },
+  checkOption: { flex: 1, alignItems: "center", gap: 6, paddingVertical: 14, paddingHorizontal: 6 },
+  iconBubble: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  iconBubbleSm: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   vaccHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
-  viewAll: {
+  pill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
@@ -319,11 +544,5 @@ const styles = StyleSheet.create({
   },
   more: { marginTop: 8, textAlign: "center" },
   caughtUp: { flexDirection: "row", alignItems: "center", gap: 12 },
-  caughtEmoji: { fontSize: 28 },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginHorizontal: -5,
-  },
-  gridItem: { width: "33.333%", padding: 5 },
+  caughtEmoji: { fontSize: 26 },
 });

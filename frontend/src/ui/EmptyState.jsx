@@ -56,7 +56,7 @@ export const EmptyState = ({
       </Animated.View>
       <Animated.View entering={TEXT_IN} style={styles.texts}>
         {title ? (
-          <Text style={[compact ? type.title : type.h3, { color: theme.text, textAlign: 'center' }]}>{title}</Text>
+          <Text style={[compact ? type.title : type.h3, { color: theme.text, textAlign: 'center' }]}>{title}{' '}</Text>
         ) : null}
         {message ? (
           <Text style={[type.body, { color: theme.textSecondary, textAlign: 'center', marginTop: 6 }]}>{message}</Text>

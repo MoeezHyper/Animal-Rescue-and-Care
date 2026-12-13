@@ -14,7 +14,7 @@ function OrDivider() {
     <View style={styles.divider} accessible={false}>
       <View style={[styles.line, { backgroundColor: theme.border }]} />
       <PawIcon size={12} color={theme.textMuted} />
-      <Text style={[type.caption, { color: theme.textMuted }]}>or</Text>
+      <Text style={[type.caption, { color: theme.textMuted }]}>or{' '}</Text>
       <PawIcon size={12} color={theme.textMuted} />
       <View style={[styles.line, { backgroundColor: theme.border }]} />
     </View>
@@ -152,7 +152,7 @@ export default function LoginScreen({ navigation }) {
             accessibilityRole="button"
             style={({ pressed }) => [styles.forgotBtn, { opacity: pressed ? 0.6 : 1 }]}
           >
-            <Text style={[type.smallStrong, { color: theme.primary }]}>Forgot Password?</Text>
+            <Text style={[type.smallStrong, { color: theme.primary }]}>Forgot Password?{' '}</Text>
           </Pressable>
 
           <Button title="Sign In" icon="log-in-outline" onPress={handleLogin} loading={loading} size="lg" fullWidth />
@@ -185,7 +185,7 @@ export default function LoginScreen({ navigation }) {
       >
         <Text style={[type.body, { color: theme.textSecondary }]}>
           Don't have an account?{' '}
-          <Text style={{ color: theme.primary, fontWeight: '700' }}>Register</Text>
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Register</Text>{' '}
         </Text>
       </Pressable>
     </Screen>

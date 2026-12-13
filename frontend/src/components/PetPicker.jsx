@@ -58,7 +58,7 @@ export const PetPicker = ({
             accessibilityRole="button"
             style={({ pressed }) => [styles.retry, { borderColor: theme.primary, backgroundColor: theme.surface, opacity: pressed ? 0.7 : 1 }]}
           >
-            <Text style={[type.caption, { color: theme.primary }]}>Retry</Text>
+            <Text style={[type.caption, { color: theme.primary }]}>Retry{' '}</Text>
           </Pressable>
         </View>
       ) : visiblePets.length === 0 && !optional ? (

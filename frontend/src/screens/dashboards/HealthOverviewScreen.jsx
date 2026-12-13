@@ -101,7 +101,7 @@ const ConditionBar = ({ rank, condition, count, maxCount, tone }) => {
         <Text style={[type.smallStrong, styles.flex, { color: theme.text }]} numberOfLines={1}>
           {condition}
         </Text>
-        <Text style={[type.smallStrong, { color: theme.textSecondary }]}>{count}</Text>
+        <Text style={[type.smallStrong, { color: theme.textSecondary }]}>{count}{' '}</Text>
       </View>
       <ProgressBar value={fraction} tone={tone} height={8} accessibilityLabel={`${condition}: ${count}`} />
     </View>
@@ -122,7 +122,7 @@ const MostCommonRow = ({ icon, tone, category, name, count, maxCount }) => {
         <View style={styles.mcMetaRow}>
           <Text style={[type.overline, styles.flex, { color: theme.textSecondary }]}>{category}</Text>
           <Text style={[type.caption, { color: p.fg }]}>
-            {count} check{count !== 1 ? "s" : ""}
+            {count} check{count !== 1 ? "s" : ""}{' '}
           </Text>
         </View>
         <Text style={[type.title, styles.mcName, { color: theme.text }]} numberOfLines={1}>
@@ -290,8 +290,8 @@ export default function HealthOverviewScreen({ navigation }) {
               )}
             </View>
             <ConfidenceRing percent={avgConfidence} color={lav.fg} track={lav.bg}>
-              <Text style={[type.h3, { color: theme.text }]}>{avgConfidence}%</Text>
-              <Text style={[type.caption, styles.ringLabel, { color: theme.textSecondary }]} numberOfLines={2}>Avg Confidence</Text>
+              <Text style={[type.h3, { color: theme.text }]}>{avgConfidence}%{' '}</Text>
+              <Text style={[type.caption, styles.ringLabel, { color: theme.textSecondary }]} numberOfLines={2}>Avg Confidence{' '}</Text>
             </ConfidenceRing>
           </View>
 
@@ -305,7 +305,7 @@ export default function HealthOverviewScreen({ navigation }) {
                       <Text style={[type.small, styles.flex, { color: theme.text }]} numberOfLines={1}>
                         {formatType(item.type)}
                       </Text>
-                      <Text style={[type.smallStrong, { color: theme.primary }]}>{item.count}</Text>
+                      <Text style={[type.smallStrong, { color: theme.primary }]}>{item.count}{' '}</Text>
                     </View>
                     <ProgressBar
                       value={maxTypeCount > 0 ? (Number(item.count) || 0) / maxTypeCount : 0}
@@ -403,7 +403,7 @@ export default function HealthOverviewScreen({ navigation }) {
                 <Badge label={formatType(u.prediction_type)} tone="lavender" size="sm" />
                 {u.confidence != null && (
                   <Text style={[type.bodyStrong, { color: confidenceColor(theme, u.confidence) }]}>
-                    {u.confidence.toFixed(1)}%
+                    {u.confidence.toFixed(1)}%{' '}
                   </Text>
                 )}
               </View>

@@ -72,7 +72,7 @@ export function PawLoader({ size = 'md', color, label, style }) {
           <TrailPaw key={i} progress={progress} index={i} size={px} color={color || theme.primary} still={!active} />
         ))}
       </View>
-      {label ? <Text style={[type.small, { color: theme.textSecondary, marginTop: 8 }]}>{label}</Text> : null}
+      {label ? <Text style={[type.small, { color: theme.textSecondary, marginTop: 8 }]}>{label}{' '}</Text> : null}
     </View>
   );
 }
@@ -105,7 +105,7 @@ export function FullScreenLoader({ message, pattern = true, style }) {
         <PawIcon size={44} color={theme.primary} heart />
       </View>
       <PawLoader size="sm" style={{ marginTop: 18 }} />
-      <Text style={[type.bodyStrong, { color: theme.textSecondary, marginTop: 6 }]}>{message || fallback}</Text>
+      <Text style={[type.bodyStrong, { color: theme.textSecondary, marginTop: 6 }]}>{message || fallback}{' '}</Text>
     </View>
   );
 }

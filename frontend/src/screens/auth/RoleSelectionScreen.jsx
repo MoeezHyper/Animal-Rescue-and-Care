@@ -200,7 +200,7 @@ export default function RoleSelectionScreen() {
           ]}
         >
           <Ionicons name="swap-horizontal" size={16} color={theme.textSecondary} />
-          <Text style={[type.bodyStrong, { color: theme.textSecondary }]}>Use a different account</Text>
+          <Text style={[type.bodyStrong, { color: theme.textSecondary }]}>Use a different account{' '}</Text>
         </Pressable>
       </Animated.View>
     </Screen>

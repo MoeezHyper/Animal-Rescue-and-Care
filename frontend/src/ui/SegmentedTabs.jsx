@@ -75,11 +75,11 @@ export function SegmentedTabs({ options = [], value, onChange, style }) {
                 active && font.bold ? { fontFamily: font.bold } : null,
               ]}
             >
-              {o.label}
+              {o.label}{' '}
             </Text>
             {o.count != null ? (
               <View style={[styles.count, { backgroundColor: active ? theme.primaryLight : theme.border }]}>
-                <Text style={[type.caption, { color: active ? theme.primary : theme.textSecondary, fontSize: 11 }]}>{o.count}</Text>
+                <Text style={[type.caption, { color: active ? theme.primary : theme.textSecondary, fontSize: 11 }]}>{o.count}{' '}</Text>
               </View>
             ) : null}
           </Pressable>

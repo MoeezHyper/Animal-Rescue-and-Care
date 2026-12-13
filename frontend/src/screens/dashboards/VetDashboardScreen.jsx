@@ -129,7 +129,7 @@ export default function VetDashboardScreen({ navigation }) {
             <View style={[styles.timeBox, { backgroundColor: tone.bg, borderRadius: radius.md }]}>
               <Ionicons name={late ? 'alarm-outline' : 'time-outline'} size={14} color={tone.fg} />
               <Text style={[type.smallStrong, { color: tone.fg }]} numberOfLines={1}>
-                {formatTime(a.appointment_date)}
+                {formatTime(a.appointment_date)}{' '}
               </Text>
             </View>
             <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>

@@ -57,7 +57,7 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
 
   const valueText = (text, extra) => (
     <Text style={[type.bodyStrong, styles.value, { color: theme.text }, extra]} numberOfLines={2}>
-      {text}
+      {text}{' '}
     </Text>
   );
 
@@ -142,10 +142,10 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
           </Text>
           <View style={[styles.formulaBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
             <Text style={[type.smallStrong, { color: theme.text }]}>
-              RER = 70 × (Weight)⁰.⁷⁵
+              RER = 70 × (Weight)⁰.⁷⁵{' '}
             </Text>
             <Text style={[type.title, { color: theme.primary, marginTop: space.xs, textAlign: 'center' }]}>
-              70 × ({weightUsed.toFixed(1)})⁰.⁷⁵ = {Math.round(rerVal)} kcal/day
+              70 × ({weightUsed.toFixed(1)})⁰.⁷⁵ = {Math.round(rerVal)} kcal/day{' '}
             </Text>
           </View>
 
@@ -163,17 +163,17 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
           </Text>
           <View style={[styles.formulaBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
             <Text style={[type.smallStrong, { color: theme.text }]}>
-              MER = RER × {lifeStageAdjusted ? 'Life-stage Factor' : 'Breed Factor'}
+              MER = RER × {lifeStageAdjusted ? 'Life-stage Factor' : 'Breed Factor'}{' '}
             </Text>
             <Text style={[type.title, { color: theme.primary, marginTop: space.xs, textAlign: 'center' }]}>
-              {Math.round(rerVal)} kcal × {factor.toFixed(2)} = {Math.round(merVal)} kcal/day
+              {Math.round(rerVal)} kcal × {factor.toFixed(2)} = {Math.round(merVal)} kcal/day{' '}
             </Text>
           </View>
 
           <View style={[styles.noteBox, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}>
             <Ionicons name="checkmark-circle" size={18} color={theme.primary} />
             <Text style={[type.smallStrong, { color: theme.primary }]}>
-              Target Rounded to: <Text style={strong}>{dailyCalorieTarget} kcal/day</Text>
+              Target Rounded to: <Text style={strong}>{dailyCalorieTarget} kcal/day</Text>{' '}
             </Text>
           </View>
         </Card>

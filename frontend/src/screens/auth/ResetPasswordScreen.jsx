@@ -61,7 +61,7 @@ function PasswordStrength({ password }) {
     <Animated.View entering={FadeIn.duration(200)} style={styles.strength}>
       <View style={styles.strengthHead}>
         <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>Password strength</Text>
-        <Text style={[type.caption, { color: verdict.color }]}>{verdict.text}</Text>
+        <Text style={[type.caption, { color: verdict.color }]}>{verdict.text}{' '}</Text>
       </View>
       <View style={[styles.track, { backgroundColor: theme.surfaceAlt, borderRadius: radius.pill }]}>
         <Animated.View style={[styles.bar, { borderRadius: radius.pill }, barStyle]} />
@@ -177,9 +177,9 @@ export default function ResetPasswordScreen({ navigation }) {
               </Animated.View>
               <SuccessBurst play size={150} />
             </View>
-            <Text style={[type.overline, { color: theme.primary, marginBottom: 6 }]}>Success</Text>
+            <Text style={[type.overline, { color: theme.primary, marginBottom: 6 }]}>Success{' '}</Text>
             <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">
-              Password Updated
+              Password Updated{' '}
             </Text>
             <Text style={[type.body, styles.center, styles.successText, { color: theme.textSecondary }]}>
               Your password has been changed successfully. Use your new password

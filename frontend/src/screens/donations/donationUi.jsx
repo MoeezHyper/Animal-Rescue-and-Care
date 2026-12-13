@@ -82,7 +82,7 @@ export function CategoryPill({ category, onImage = false }) {
   return (
     <View style={[styles.pill, { backgroundColor: onImage ? theme.surface : p.bg, borderColor: p.border }]}>
       <Text style={styles.pillEmoji}>{meta.emoji}</Text>
-      <Text style={[type.caption, { color: p.fg }]} numberOfLines={1}>{meta.label}</Text>
+      <Text style={[type.caption, { color: p.fg }]} numberOfLines={1}>{meta.label}{' '}</Text>
     </View>
   );
 }

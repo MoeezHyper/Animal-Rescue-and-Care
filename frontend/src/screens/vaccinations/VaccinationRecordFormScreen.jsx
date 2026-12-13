@@ -389,12 +389,12 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
                 style={[styles.removePill, { backgroundColor: theme.surface, borderColor: theme.border }, shadow.sm]}
               >
                 <Ionicons name="close" size={15} color={theme.error} />
-                <Text style={[type.caption, { color: theme.error }]}>Remove photo</Text>
+                <Text style={[type.caption, { color: theme.error }]}>Remove photo{' '}</Text>
               </AnimatedPressable>
               {certificate ? (
                 <View style={[styles.newPill, { backgroundColor: theme.primary }]}>
                   <Ionicons name="sparkles" size={12} color={theme.onPrimary} />
-                  <Text style={[type.caption, { color: theme.onPrimary }]}>New</Text>
+                  <Text style={[type.caption, { color: theme.onPrimary }]}>New{' '}</Text>
                 </View>
               ) : null}
             </Animated.View>
@@ -406,9 +406,9 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
               <View style={[styles.dropIcon, { backgroundColor: theme.pastel.lavender.bg }]}>
                 <Ionicons name="image-outline" size={24} color={theme.pastel.lavender.fg} />
               </View>
-              <Text style={[type.smallStrong, { color: theme.text, textAlign: 'center' }]}>Snap the vaccination card</Text>
+              <Text style={[type.smallStrong, { color: theme.text, textAlign: 'center' }]}>Snap the vaccination card{' '}</Text>
               <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center', marginTop: 2 }]}>
-                Keep a copy safe for vet visits and travel
+                Keep a copy safe for vet visits and travel{' '}
               </Text>
             </Animated.View>
           )}

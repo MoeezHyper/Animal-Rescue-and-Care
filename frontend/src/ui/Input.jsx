@@ -128,7 +128,7 @@ export const Input = ({
               accessibilityLabel={showPass ? 'Hide password' : 'Show password'}
             >
               <Ionicons name={showPass ? 'eye-off-outline' : 'eye-outline'} size={17} color={theme.textSecondary} />
-              <Text style={[type.caption, { color: theme.textSecondary }]}>{showPass ? 'Hide' : 'Show'}</Text>
+              <Text style={[type.caption, { color: theme.textSecondary }]}>{showPass ? 'Hide' : 'Show'}{' '}</Text>
             </Pressable>
           ) : null}
           {rightIcon && !secureTextEntry ? <View style={styles.iconRight}>{renderIcon(rightIcon)}</View> : null}

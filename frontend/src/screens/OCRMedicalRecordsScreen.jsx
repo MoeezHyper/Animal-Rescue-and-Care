@@ -78,7 +78,7 @@ function SourceTile({ icon, label, tone, onPress, disabled }) {
       <View style={[styles.sourceIcon, { backgroundColor: theme.surface }]}>
         <Ionicons name={icon} size={20} color={p.fg} />
       </View>
-      <Text style={[type.smallStrong, { color: p.fg }]} numberOfLines={1}>{label}</Text>
+      <Text style={[type.smallStrong, { color: p.fg }]} numberOfLines={1}>{label}{' '}</Text>
     </AnimatedPressable>
   );
 }
@@ -351,7 +351,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             {file.isPdf ? (
               <View style={[styles.thumb, styles.pdfThumb, { backgroundColor: theme.pastel.rose.bg, borderRadius: radius.sm }]}>
                 <Ionicons name="document" size={28} color={theme.pastel.rose.fg} />
-                <Text style={[type.caption, { color: theme.pastel.rose.fg }]}>PDF</Text>
+                <Text style={[type.caption, { color: theme.pastel.rose.fg }]}>PDF{' '}</Text>
               </View>
             ) : (
               <Image source={{ uri: file.uri }} style={[styles.thumb, { borderColor: theme.border, borderRadius: radius.sm }]} />
@@ -363,7 +363,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
               </Text>
               <View style={styles.readyRow}>
                 <Ionicons name="checkmark-circle" size={14} color={theme.primary} />
-                <Text style={[type.caption, { color: theme.primary }]}>Ready to scan</Text>
+                <Text style={[type.caption, { color: theme.primary }]}>Ready to scan{' '}</Text>
               </View>
             </View>
             {!busy && (
@@ -399,7 +399,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
           <View style={[styles.lockedPet, { backgroundColor: theme.pastel.mint.bg, borderRadius: radius.pill }]}>
             <Ionicons name="paw" size={14} color={theme.pastel.mint.fg} />
             <Text style={[type.smallStrong, { color: theme.pastel.mint.fg }]} numberOfLines={1}>
-              Pet: {params.petName || 'Selected pet'}
+              Pet: {params.petName || 'Selected pet'}{' '}
             </Text>
           </View>
         ) : (
@@ -524,7 +524,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
               <View key={g.title}>
                 <View style={styles.groupHeader}>
                   <View style={[styles.timelineDot, { backgroundColor: theme.primary, borderColor: theme.primaryLight }]} />
-                  <Text style={[type.title, { color: theme.text }]}>{g.title}</Text>
+                  <Text style={[type.title, { color: theme.text }]}>{g.title}{' '}</Text>
                   <Badge label={String(g.data.length)} size="sm" />
                 </View>
                 <View style={[styles.timeline, { borderLeftColor: theme.border }]}>

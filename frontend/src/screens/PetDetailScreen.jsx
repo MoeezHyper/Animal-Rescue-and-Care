@@ -315,7 +315,7 @@ export default function PetDetailScreen({ navigation, route }) {
             ring
           />
           <Text style={[type.h1, styles.center, { color: theme.text, marginTop: 12 }]} accessibilityRole="header">
-            {petName}
+            {petName}{' '}
           </Text>
           <View style={styles.badgeRow}>
             <Badge label={healthStatus.label} tone={healthLook.tone} icon={healthLook.icon} />
@@ -442,7 +442,7 @@ export default function PetDetailScreen({ navigation, route }) {
               accessibilityLabel="View Details"
               style={[styles.viewAll, { backgroundColor: theme.primaryLight, borderColor: theme.primaryLight }]}
             >
-              <Text style={[type.button, { color: theme.primary }]}>View Details</Text>
+              <Text style={[type.button, { color: theme.primary }]}>View Details{' '}</Text>
               <Ionicons name="arrow-forward" size={16} color={theme.primary} />
             </Card>
           )}

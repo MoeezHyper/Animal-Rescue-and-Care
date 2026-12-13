@@ -321,7 +321,7 @@ function TodayCard({ consumed, incoming, target, petName, burst, onBurstDone }) 
             <Text style={[type.h2, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
               {consumed}
             </Text>
-            <Text style={[type.caption, { color: theme.textMuted }]}>kcal</Text>
+            <Text style={[type.caption, { color: theme.textMuted }]}>kcal{' '}</Text>
           </CalorieRing>
           <SuccessBurst play={burst} size={170} onDone={onBurstDone} />
         </View>
@@ -433,7 +433,7 @@ function MiniStat({ value, label, tone }) {
   return (
     <View style={[styles.miniStat, { backgroundColor: p ? p.bg : theme.surfaceAlt }]}>
       <Text style={[type.h3, { color: p ? p.fg : theme.textSecondary }]}>{value}</Text>
-      <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary }]} numberOfLines={1}>{label}</Text>
+      <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary }]} numberOfLines={1}>{label}{' '}</Text>
     </View>
   );
 }
@@ -463,7 +463,7 @@ function DetailsHint() {
   const { theme, type } = useTheme();
   return (
     <View style={[styles.detailsPill, { backgroundColor: theme.primaryLight }]}>
-      <Text style={[type.caption, { color: theme.primary }]}>Details</Text>
+      <Text style={[type.caption, { color: theme.primary }]}>Details{' '}</Text>
       <Ionicons name="chevron-forward" size={12} color={theme.primary} />
     </View>
   );
@@ -486,9 +486,9 @@ function PlanTargetCard({ title, subtitle, target, badges, hint, onPress, access
       <Text style={[type.small, { color: theme.textSecondary, marginTop: space.sm }]}>{subtitle}</Text>
 
       <View style={[styles.targetBanner, { backgroundColor: theme.primaryLight, borderRadius: radius.lg }]}>
-        <Text style={[type.overline, { color: theme.primary }]}>Daily energy requirement</Text>
+        <Text style={[type.overline, { color: theme.primary }]}>Daily energy requirement{' '}</Text>
         <Animated.Text key={target} entering={FadeInDown.springify().damping(16)} style={[type.display, { color: theme.primary, marginTop: space.xs }]}>
-          {target} <Text style={[type.bodyStrong, { color: theme.primary }]}>kcal / day</Text>
+          {target} <Text style={[type.bodyStrong, { color: theme.primary }]}>kcal / day</Text>{' '}
         </Animated.Text>
       </View>
 
@@ -502,7 +502,7 @@ function PlanTargetCard({ title, subtitle, target, badges, hint, onPress, access
       {hint ? <Text style={[type.caption, { color: theme.textSecondary, marginTop: space.sm }]}>{hint}</Text> : null}
 
       <View style={styles.tapHint}>
-        <Text style={[type.caption, { color: theme.textMuted }]}>Tap to view formula & details</Text>
+        <Text style={[type.caption, { color: theme.textMuted }]}>Tap to view formula & details{' '}</Text>
         <Ionicons name="arrow-forward" size={12} color={theme.textMuted} />
       </View>
     </Card>
@@ -573,7 +573,7 @@ function SpeciesTile({ emoji, label, selected, onPress }) {
       ]}
     >
       <Text style={styles.speciesEmoji}>{emoji}</Text>
-      <Text style={[type.title, { color: selected ? theme.primary : theme.text }]}>{label}</Text>
+      <Text style={[type.title, { color: selected ? theme.primary : theme.text }]}>{label}{' '}</Text>
       {selected ? (
         <View style={[styles.tileCheck, { backgroundColor: theme.primary }]}>
           <Ionicons name="checkmark" size={12} color={theme.onPrimary} />
@@ -617,9 +617,9 @@ function FoodTile({ food, selected, index, onPress }) {
           )}
         </View>
         <View style={styles.foodText}>
-          <Text style={[type.caption, styles.centerText, { color: theme.text }]} numberOfLines={2}>{label}</Text>
+          <Text style={[type.caption, styles.centerText, { color: theme.text }]} numberOfLines={2}>{label}{' '}</Text>
           <Text style={[type.caption, styles.centerText, { color: theme.textMuted }]} numberOfLines={1}>
-            {custom ? 'Your own values' : `${food.caloriesPer100g} kcal/100g`}
+            {custom ? 'Your own values' : `${food.caloriesPer100g} kcal/100g`}{' '}
           </Text>
         </View>
         {selected ? (
@@ -638,7 +638,7 @@ function MacroPill({ label, value, color }) {
   return (
     <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
       <View style={[styles.legendDot, { backgroundColor: color }]} />
-      <Text style={[type.caption, { color: theme.text }]}>{label} {value}g</Text>
+      <Text style={[type.caption, { color: theme.text }]}>{label} {value}g{' '}</Text>
     </View>
   );
 }
@@ -1250,7 +1250,7 @@ export default function NutritionTrackingScreen({ navigation }) {
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        style={{ marginHorizontal: -space.screen, marginBottom: space.md }}
+        style={{ flexGrow: 0, marginHorizontal: -space.screen, marginBottom: space.md }}
         contentContainerStyle={{ paddingHorizontal: space.screen, paddingVertical: space.xs, gap: space.sm }}
       >
         {userPets.map((p, i) => (
@@ -1334,14 +1334,14 @@ export default function NutritionTrackingScreen({ navigation }) {
                   }
                 >
                   <View style={styles.rowBetween}>
-                    <Text style={[type.overline, { color: theme.textSecondary }]}>Week {weekNumber} intake</Text>
+                    <Text style={[type.overline, { color: theme.textSecondary }]}>Week {weekNumber} intake{' '}</Text>
                     <DetailsHint />
                   </View>
 
                   <View style={[styles.rowBetween, { alignItems: 'flex-end', marginTop: space.xs }]}>
                     <Text style={[type.h2, { color: theme.text }]}>
                       {total7DayConsumed.toFixed(0)}{' '}
-                      <Text style={[type.small, { color: theme.textSecondary }]}>/ {target7Day} kcal</Text>
+                      <Text style={[type.small, { color: theme.textSecondary }]}>/ {target7Day} kcal</Text>{' '}
                     </Text>
                     <Badge label={`${Math.round(rawPercent7Day)}%`} tone={weekTone} />
                   </View>
@@ -1376,7 +1376,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                   )}
 
                   <View style={styles.tapHint}>
-                    <Text style={[type.caption, { color: theme.textMuted }]}>Tap to view per-day breakdown</Text>
+                    <Text style={[type.caption, { color: theme.textMuted }]}>Tap to view per-day breakdown{' '}</Text>
                     <Ionicons name="arrow-forward" size={12} color={theme.textMuted} />
                   </View>
                 </Card>
@@ -1562,7 +1562,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                         <Text style={styles.selectedFoodEmoji}>{splitFoodName(selectedPopularFood.name).emoji}</Text>
                       )}
                       <Text style={[type.smallStrong, styles.flexShrink, { color: theme.primary }]} numberOfLines={1}>
-                        {splitFoodName(selectedPopularFood.name).label}
+                        {splitFoodName(selectedPopularFood.name).label}{' '}
                       </Text>
                     </View>
                     {isCustomFood(selectedPopularFood) ? (
@@ -1608,7 +1608,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                           <Ionicons name="flame" size={18} color={theme.pastel.peach.fg} />
                           <Text style={[type.smallStrong, styles.flex1, { color: theme.pastel.peach.fg }]}>Auto-Calculated Energy:</Text>
                           <Text style={[type.title, { color: theme.pastel.peach.fg }]}>
-                            {formCalories} kcal
+                            {formCalories} kcal{' '}
                           </Text>
                         </View>
                         {formMacros && (
@@ -1641,7 +1641,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                   >
                     <View style={styles.rowBetween}>
                       <Text style={[type.smallStrong, styles.flex1, { color: theme.text }]}>🍽️ Current Meal Items ({draftFoods.length})</Text>
-                      <Text style={[type.smallStrong, { color: theme.primary }]}>{draftTotal} kcal</Text>
+                      <Text style={[type.smallStrong, { color: theme.primary }]}>{draftTotal} kcal{' '}</Text>
                     </View>
                     {draftFoods.map((item) => (
                       <Animated.View
@@ -1656,7 +1656,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                           <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={1}>{item.food_item}</Text>
                           <Text style={[type.caption, { color: theme.textSecondary }]}>{item.quantity_grams}g</Text>
                         </View>
-                        <Text style={[type.smallStrong, { color: theme.primary }]}>{item.calories} kcal</Text>
+                        <Text style={[type.smallStrong, { color: theme.primary }]}>{item.calories} kcal{' '}</Text>
                         <IconButton
                           name="close"
                           size="sm"
@@ -1734,8 +1734,8 @@ export default function NutritionTrackingScreen({ navigation }) {
                         <Text style={[type.caption, { color: theme.textSecondary }]}>{prettyDate(l.log_date)}</Text>
                       </View>
                       <View style={styles.logRight}>
-                        <Text style={[type.smallStrong, { color: theme.primary }]}>{l.calories} kcal</Text>
-                        <Text style={[type.caption, { color: theme.textMuted }]}>{l.quantity_grams}g</Text>
+                        <Text style={[type.smallStrong, { color: theme.primary }]}>{l.calories} kcal{' '}</Text>
+                        <Text style={[type.caption, { color: theme.textMuted }]}>{l.quantity_grams}g{' '}</Text>
                       </View>
                     </View>
                   </AnimatedListItem>

@@ -100,7 +100,7 @@ export default function WelcomeScreen({ navigation }) {
             entering={FadeInDown.delay(160).springify().damping(18)}
             style={[styles.kicker, { backgroundColor: theme.surface, borderColor: theme.primarySoft, borderRadius: radius.pill }]}
           >
-            <Text style={[type.caption, { color: theme.primary }]}>Welcome, friend!</Text>
+            <Text style={[type.caption, { color: theme.primary }]}>Welcome, friend!{' '}</Text>
           </Animated.View>
 
           <Animated.View entering={FadeInDown.delay(230).springify().damping(18)} style={styles.titleWrap}>
@@ -152,7 +152,7 @@ export default function WelcomeScreen({ navigation }) {
             style={({ pressed }) => [styles.secondaryBtn, { opacity: pressed ? 0.6 : 1 }]}
           >
             <Text style={[type.body, { color: theme.textSecondary }]}>
-              New here? <Text style={{ color: theme.primary, fontWeight: '700' }}>Create Account</Text>
+              New here? <Text style={{ color: theme.primary, fontWeight: '700' }}>Create Account</Text>{' '}
             </Text>
           </Pressable>
         </Animated.View>

@@ -248,7 +248,7 @@ export default function VetAppointmentsScreen({ navigation, route }) {
           {list.map(renderCard)}
           <View style={styles.footerNote}>
             <PawIcon size={14} color={theme.textMuted} />
-            <Text style={[type.caption, { color: theme.textMuted }]}>Tap a card for details</Text>
+            <Text style={[type.caption, { color: theme.textMuted }]}>Tap a card for details{' '}</Text>
           </View>
         </View>
       )}

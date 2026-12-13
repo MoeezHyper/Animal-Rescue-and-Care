@@ -62,7 +62,7 @@ function StatusTracker({ status }) {
             >
               <Ionicons name={s.icon} size={15} color={reached ? theme.onPrimary : theme.textMuted} />
             </Animated.View>
-            <Text style={[type.caption, { color: reached ? theme.text : theme.textMuted, marginTop: 6 }]}>{s.label}</Text>
+            <Text style={[type.caption, { color: reached ? theme.text : theme.textMuted, marginTop: 6 }]}>{s.label}{' '}</Text>
           </View>
         );
       })}
@@ -222,7 +222,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
               </View>
               <View style={[styles.durationPill, { backgroundColor: theme.surface }]}>
                 <Ionicons name="hourglass-outline" size={13} color={theme.pastel.sky.fg} />
-                <Text style={[type.caption, { color: theme.pastel.sky.fg }]}>{appt.duration_minutes || 30} minutes</Text>
+                <Text style={[type.caption, { color: theme.pastel.sky.fg }]}>{appt.duration_minutes || 30} minutes{' '}</Text>
               </View>
             </View>
             {tracked ? (

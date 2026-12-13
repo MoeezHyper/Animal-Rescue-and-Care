@@ -285,7 +285,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
           </View>
 
           <FadeInView delay={120}>
-            <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">Report Submitted</Text>
+            <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">Report Submitted{' '}</Text>
             <Text style={[type.body, styles.center, { color: theme.textSecondary, marginTop: space.xs }]}>
               Thank you! Nearby rescuers have been notified. Save your Report ID to track the rescue.
             </Text>
@@ -310,7 +310,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
               </Animated.Text>
               <View style={styles.idHintRow}>
                 <Ionicons name="finger-print-outline" size={13} color={theme.textMuted} />
-                <Text style={[type.caption, { color: theme.textMuted }]}>Long-press to copy</Text>
+                <Text style={[type.caption, { color: theme.textMuted }]}>Long-press to copy{' '}</Text>
               </View>
             </View>
           </FadeInView>
@@ -473,7 +473,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
           <Button title="Submit Report" icon="paper-plane" onPress={submit} loading={submitting} size="lg" fullWidth style={{ marginTop: space.md }} />
           <View style={styles.footNote}>
             <PawIcon size={14} color={theme.textMuted} heart />
-            <Text style={[type.caption, { color: theme.textMuted }]}>Every report helps an animal get home safe.</Text>
+            <Text style={[type.caption, { color: theme.textMuted }]}>Every report helps an animal get home safe.{' '}</Text>
           </View>
         </Screen>
       </KeyboardAvoidingView>
@@ -485,9 +485,9 @@ export default function StreetAnimalReportingScreen({ navigation }) {
     <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
       <ScreenHeader
         title="Street Animal Reports"
-        emoji="📍"
+        icon="megaphone"
         tone="rose"
-        subtitle="Report stray or injured animals and follow the rescue."
+        subtitle="Help stray and injured animals get rescued."
       />
 
       <Card tint="rose" index={0} animated={animateList} style={styles.heroCard}>

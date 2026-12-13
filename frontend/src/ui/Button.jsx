@@ -101,7 +101,7 @@ export const Button = ({
               textStyle,
             ]}
           >
-            {title}
+            {title}{' '}
           </Text>
         ) : null}
         {!loading && renderIcon(iconRight)}

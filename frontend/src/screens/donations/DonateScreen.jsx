@@ -308,7 +308,7 @@ function AmountTile({ value, active, onPress }) {
     >
       {active ? <Ionicons name="heart" size={12} color={theme.primary} style={styles.presetHeart} /> : null}
       <Text style={[type.button, { color: active ? theme.primary : theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
-        Rs {value.toLocaleString("en-PK")}
+        Rs {value.toLocaleString("en-PK")}{' '}
       </Text>
     </AnimatedPressable>
   );
@@ -371,8 +371,8 @@ function CardPreview({ number, name, expiry }) {
           <Text style={[type.smallStrong, { color: theme.onPrimary }]} numberOfLines={1}>{name?.trim() ? name.trim().toUpperCase() : "YOUR NAME"}</Text>
         </View>
         <View>
-          <Text style={[type.caption, { color: theme.onPrimary, opacity: 0.75 }]}>Expires</Text>
-          <Text style={[type.smallStrong, { color: theme.onPrimary }]}>{expiry || "MM/YY"}</Text>
+          <Text style={[type.caption, { color: theme.onPrimary, opacity: 0.75 }]}>Expires{' '}</Text>
+          <Text style={[type.smallStrong, { color: theme.onPrimary }]}>{expiry || "MM/YY"}{' '}</Text>
         </View>
       </View>
     </View>

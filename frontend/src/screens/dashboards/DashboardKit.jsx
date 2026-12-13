@@ -96,7 +96,7 @@ export function DashboardHero({ kicker, title, subtitle, mascot = 'dog', badge, 
             {badge ? (
               <View style={[styles.heroBadge, { backgroundColor: hexToRgba(on, 0.16), borderRadius: radius.pill }]}>
                 {badge.icon ? <Ionicons name={badge.icon} size={13} color={on} /> : null}
-                <Text style={[type.caption, { color: on }]}>{badge.label}</Text>
+                <Text style={[type.caption, { color: on }]}>{badge.label}{' '}</Text>
               </View>
             ) : null}
           </View>
@@ -169,7 +169,7 @@ export function QuickActionTile({
           </View>
         ) : (
           <Text style={[type.caption, styles.gridLabel, { color: theme.text }]} numberOfLines={2}>
-            {label}
+            {label}{' '}
           </Text>
         )}
       </AnimatedPressable>

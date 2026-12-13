@@ -350,3 +350,9 @@ The tab bar is laid out below the screens (not floating over them), so screens d
 - **Overlays that must sit above siblings** (SuccessBurst, badges on icons): need `zIndex` + `elevation`, and `collapsable={false}` if the view has no background (Fabric flattens layout-only views). SuccessBurst already does this; just don't wrap it in a parent with `overflow: 'hidden'`.
 - **Reanimated layout animations vs. transforms:** don't put `entering` on the same view that also has an animated `transform` (press scale). `Card` handles this for you (entrance on an outer wrapper, press scale inside).
 - Reanimated names: `FadeInDown` starts 25 px **below** and rises; `FadeInUp` starts **above** and drops (used for the top toast).
+
+### Android: short labels wrapping
+
+- **Cause:** Android measures Nunito text (worst with the 600 SemiBold face in `type.caption` / `type.smallStrong`) up to ~0.5 px narrower than it draws it. When a Text is content-sized (its box shrinks to the text: centred rows, `alignSelf` centring, auto-width pills/badges/chips/buttons), the box comes out a hair too small and Android pushes the last word to a second line ("Tap a card for" / "details") or ellipsises it under `numberOfLines={1}`.
+- **Convention:** end every short, content-sized one-line label with a trailing space child: `<Text ...>Tap a card for details{' '}</Text>` or `<Text ...>{label}{' '}</Text>`. Android counts the space when measuring but lets trailing whitespace hang when drawing, so the text fits on one line; the visual change is nil (at most ~1.5 dp of centring).
+- Not needed for full-width block text, Text with `flex: 1`, or long paragraphs meant to wrap. `Badge`, `Chip`, `Button`, `SegmentedTabs`, `FloatingTabBar`, `SectionTitle`, `ScreenHeader` (back label), `PawLoader`, `EmptyState` (title), `ErrorState` and the `Input` show/hide toggle already do this; add it yourself only for hand-rolled labels in screens.

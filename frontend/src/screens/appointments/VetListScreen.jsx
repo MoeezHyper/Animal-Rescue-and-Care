@@ -14,7 +14,7 @@ function Meta({ icon, label }) {
   return (
     <View style={[styles.meta, { backgroundColor: theme.surfaceAlt }]}>
       <Ionicons name={icon} size={12} color={theme.textSecondary} />
-      <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{label}</Text>
+      <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{label}{' '}</Text>
     </View>
   );
 }
@@ -144,7 +144,7 @@ const showCount = !loading && !error && vets.length > 0;
               <View style={styles.countRow}>
                 <PawIcon size={14} color={theme.primary} />
                 <Text style={[type.caption, { color: theme.textSecondary }]}>
-                  {vets.length} {vets.length === 1 ? "vet" : "vets"} {query.trim() ? "found" : "ready to help"}
+                  {vets.length} {vets.length === 1 ? "vet" : "vets"} {query.trim() ? "found" : "ready to help"}{' '}
                 </Text>
               </View>
             )}

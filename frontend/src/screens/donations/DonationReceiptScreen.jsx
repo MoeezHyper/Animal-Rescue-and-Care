@@ -144,7 +144,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
             <SuccessBurst play={burst} size={220} />
           </View>
           <FadeInView delay={120}>
-            <Text style={[type.display, styles.center, { color: theme.text }]}>Thank you!</Text>
+            <Text style={[type.display, styles.center, { color: theme.text }]}>Thank you!{' '}</Text>
           </FadeInView>
           <FadeInView delay={180}>
             <Text style={[type.body, styles.center, { color: theme.textSecondary, marginTop: space.xs }]}>
@@ -206,7 +206,7 @@ function Row({ k, v, selectable }) {
   const { theme, type } = useTheme();
   return (
     <View style={styles.row}>
-      <Text style={[type.small, { color: theme.textSecondary }]}>{k}</Text>
+      <Text style={[type.small, { color: theme.textSecondary }]}>{k}{' '}</Text>
       <Text style={[type.smallStrong, styles.rowVal, { color: theme.text }]} selectable={selectable}>{v || "—"}</Text>
     </View>
   );

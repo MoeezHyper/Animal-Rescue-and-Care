@@ -52,11 +52,11 @@ const DonationRow = memo(function DonationRow({ donation: d, index, onOpen }) {
         </Text>
         {d.receipt_number ? (
           <View style={styles.metaRow}>
-            <Text style={[type.caption, { color: theme.textMuted }]}>{d.receipt_number}</Text>
+            <Text style={[type.caption, { color: theme.textMuted }]}>{d.receipt_number}{' '}</Text>
             {d.is_anonymous ? (
               <>
                 <Ionicons name="eye-off-outline" size={12} color={theme.textMuted} />
-                <Text style={[type.caption, { color: theme.textMuted }]}>anonymous</Text>
+                <Text style={[type.caption, { color: theme.textMuted }]}>anonymous{' '}</Text>
               </>
             ) : null}
           </View>
@@ -64,7 +64,7 @@ const DonationRow = memo(function DonationRow({ donation: d, index, onOpen }) {
         {d.status === "failed" && d.failure_reason ? <Text style={[type.caption, { color: theme.error, marginTop: 2 }]}>{d.failure_reason}</Text> : null}
       </View>
       <View style={styles.right}>
-        <Text style={[type.bodyStrong, { color: d.status === "completed" ? theme.primary : theme.textSecondary }]}>{formatRs(d.amount)}</Text>
+        <Text style={[type.bodyStrong, { color: d.status === "completed" ? theme.primary : theme.textSecondary }]}>{formatRs(d.amount)}{' '}</Text>
         <Badge status={d.status} size="sm" />
       </View>
     </Card>

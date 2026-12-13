@@ -60,7 +60,7 @@ export default function DonationManageScreen({ navigation }) {
         />
       </View>
       {/* Tab chips run edge to edge so it's clear the row scrolls. */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.tabs, { paddingHorizontal: space.screen }]}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={[styles.tabs, { paddingHorizontal: space.screen }]}>
         {TABS.map((t) => (
           <Chip key={t.key} label={t.label} icon={t.icon} selected={tab === t.key} onPress={() => setTab(t.key)} />
         ))}
@@ -182,7 +182,7 @@ function Overview() {
                     name={d.donor?.name || (d.is_anonymous ? "Anonymous" : "Deleted user")}
                     anonymous={d.is_anonymous}
                     subtitle={`${d.campaign?.title || "General fund"} · ${formatDate(d.completed_at || d.created_at)}`}
-                    right={<Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.amount)}</Text>}
+                    right={<Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.amount)}{' '}</Text>}
                   />
                 </AnimatedListItem>
               ))}
@@ -339,13 +339,13 @@ function Donations({ navigation }) {
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <Card>
         <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Status</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chipRow}>
           {STATUS_FILTERS.map((s) => (
             <Chip key={s || "all"} size="sm" selected={filters.status === s} label={s ? s[0].toUpperCase() + s.slice(1) : "All"} onPress={() => set("status", s)} />
           ))}
         </ScrollView>
         <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Campaign</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chipRow}>
           {campaignChips.map((c) => (
             <Chip key={c.id || "all"} size="sm" selected={filters.campaign_id === c.id} label={chipTitle(c.title)} accessibilityLabel={c.title} onPress={() => set("campaign_id", c.id)} />
           ))}
@@ -391,7 +391,7 @@ function Donations({ navigation }) {
             )}
             right={(
               <View style={styles.rightCol}>
-                <Text style={[type.bodyStrong, { color: theme.text }]}>{formatRs(d.amount)}</Text>
+                <Text style={[type.bodyStrong, { color: theme.text }]}>{formatRs(d.amount)}{' '}</Text>
                 <Badge status={d.status} size="sm" />
               </View>
             )}
@@ -475,7 +475,7 @@ function Donors() {
                   {d.anonymous_count ? <Text style={[type.caption, { color: theme.pastel.butter.fg }]}>{d.anonymous_count} given anonymously</Text> : null}
                 </>
               )}
-              right={<Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.total)}</Text>}
+              right={<Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.total)}{' '}</Text>}
             />
           </Card>
         );

@@ -271,7 +271,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
             {l.images?.length > 1 && (
               <View style={[styles.photoCount, { backgroundColor: theme.surface, borderRadius: radius.pill }]}>
                 <Ionicons name="images-outline" size={12} color={theme.text} />
-                <Text style={[type.caption, { color: theme.text }]}>{l.images.length}</Text>
+                <Text style={[type.caption, { color: theme.text }]}>{l.images.length}{' '}</Text>
               </View>
             )}
           </View>
@@ -359,13 +359,13 @@ export default function PetAdoptionScreen({ navigation, route }) {
         >
           <Ionicons name="options-outline" size={16} color={theme.primary} />
           <Text style={[type.smallStrong, { color: theme.primary }]}>
-            Filters{activeFilterCount ? ` (${activeFilterCount})` : ''}
+            Filters{activeFilterCount ? ` (${activeFilterCount})` : ''}{' '}
           </Text>
           <Ionicons name={showFilters ? 'chevron-up' : 'chevron-down'} size={14} color={theme.primary} />
         </Pressable>
         {activeFilterCount > 0 && (
           <Pressable onPress={() => setFilters(EMPTY_FILTERS)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear filters">
-            <Text style={[type.smallStrong, { color: theme.textSecondary }]}>Clear</Text>
+            <Text style={[type.smallStrong, { color: theme.textSecondary }]}>Clear{' '}</Text>
           </Pressable>
         )}
       </View>
@@ -375,7 +375,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chipRow}
-        style={{ marginHorizontal: -space.screen }}
+        style={{ flexGrow: 0, marginHorizontal: -space.screen }}
       >
         <Chip label="All" selected={filters.species === 'all'} onPress={() => setFilters((f) => ({ ...f, species: 'all' }))} />
         {/* No 'Other' chip: such listings store the typed species (e.g. 'Hamster'), so an
@@ -509,7 +509,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
               <Ionicons name="mail-outline" size={14} color={theme.textMuted} />
               <Text style={[type.caption, { color: theme.textSecondary }]}>
                 {c.total || 0} application{c.total === 1 ? '' : 's'}
-                {c.pending ? ` · ${c.pending} to review` : ''}
+                {c.pending ? ` · ${c.pending} to review` : ''}{' '}
               </Text>
             </View>
             <View style={[styles.actionsRow, { borderTopColor: theme.border }]}>
@@ -568,7 +568,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
               )}
               <View style={[styles.tagsRow, { marginTop: 6, alignItems: 'center' }]}>
                 <Badge status={REQUEST_BADGE_STATUS[a.status] || a.status} label={REQUEST_STATUS_LABELS[a.status]} size="sm" dot />
-                <Text style={[type.caption, { color: theme.textMuted }]}>Applied {formatDate(a.created_at)}</Text>
+                <Text style={[type.caption, { color: theme.textMuted }]}>Applied {formatDate(a.created_at)}{' '}</Text>
               </View>
             </View>
           </PressArea>

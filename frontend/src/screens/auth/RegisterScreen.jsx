@@ -70,7 +70,7 @@ function PasswordStrength({ password }) {
     <Animated.View entering={FadeIn.duration(200)} style={styles.strength}>
       <View style={styles.strengthHead}>
         <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>Password strength</Text>
-        <Text style={[type.caption, { color: verdict.color }]}>{verdict.text}</Text>
+        <Text style={[type.caption, { color: verdict.color }]}>{verdict.text}{' '}</Text>
       </View>
       <View style={[styles.track, { backgroundColor: theme.surfaceAlt, borderRadius: radius.pill }]}>
         <Animated.View style={[styles.bar, { borderRadius: radius.pill }, barStyle]} />
@@ -143,7 +143,7 @@ function RoleTile({ role, selected, onPress, index }) {
           adjustsFontSizeToFit
           minimumFontScale={0.8}
         >
-          {role.label}
+          {role.label}{' '}
         </Text>
         {selected ? (
           <Animated.View
@@ -164,7 +164,7 @@ function OrDivider() {
     <View style={styles.divider} accessible={false}>
       <View style={[styles.line, { backgroundColor: theme.border }]} />
       <PawIcon size={12} color={theme.textMuted} />
-      <Text style={[type.caption, { color: theme.textMuted }]}>or</Text>
+      <Text style={[type.caption, { color: theme.textMuted }]}>or{' '}</Text>
       <PawIcon size={12} color={theme.textMuted} />
       <View style={[styles.line, { backgroundColor: theme.border }]} />
     </View>
@@ -371,7 +371,7 @@ export default function RegisterScreen({ navigation }) {
       >
         <Text style={[type.body, { color: theme.textSecondary }]}>
           Already have an account?{" "}
-          <Text style={{ color: theme.primary, fontWeight: "700" }}>Sign In</Text>
+          <Text style={{ color: theme.primary, fontWeight: "700" }}>Sign In</Text>{' '}
         </Text>
       </Pressable>
     </Screen>

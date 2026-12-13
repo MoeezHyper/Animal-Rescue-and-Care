@@ -16,9 +16,9 @@ export const SectionTitle = ({ title, subtitle, emoji, icon, actionLabel, onActi
         {icon && !emoji ? <Ionicons name={icon} size={18} color={theme.primary} /> : null}
         <View style={{ flexShrink: 1 }}>
           <Text style={[type.h3, { color: theme.text }]} accessibilityRole="header">
-            {title}
+            {title}{' '}
           </Text>
-          {subtitle ? <Text style={[type.small, { color: theme.textSecondary }]}>{subtitle}</Text> : null}
+          {subtitle ? <Text style={[type.small, { color: theme.textSecondary }]}>{subtitle}{' '}</Text> : null}
         </View>
       </View>
       {actionLabel && onAction ? (
@@ -29,7 +29,7 @@ export const SectionTitle = ({ title, subtitle, emoji, icon, actionLabel, onActi
           accessibilityLabel={actionLabel}
           style={({ pressed }) => [styles.action, { backgroundColor: theme.primaryLight, opacity: pressed ? 0.7 : 1 }]}
         >
-          <Text style={[type.caption, { color: theme.primary }]}>{actionLabel}</Text>
+          <Text style={[type.caption, { color: theme.primary }]}>{actionLabel}{' '}</Text>
           <Ionicons name="chevron-forward" size={13} color={theme.primary} />
         </Pressable>
       ) : null}

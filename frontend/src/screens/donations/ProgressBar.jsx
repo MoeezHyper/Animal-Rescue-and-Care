@@ -18,7 +18,7 @@ export default function ProgressBar({ percent = 0, color, tone, height = 10, lab
       {!!(label || rightLabel) && (
         <View style={styles.labels}>
           <Text style={[type.smallStrong, styles.label, { color: theme.text }]} numberOfLines={1}>{label}</Text>
-          {rightLabel ? <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{rightLabel}</Text> : null}
+          {rightLabel ? <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{rightLabel}{' '}</Text> : null}
         </View>
       )}
       <BaseProgressBar

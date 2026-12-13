@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, Image, Linking, KeyboardAvoidingView, Pressable } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
+import Animated, { FadeInDown, FadeOut, LinearTransition, ReduceMotion } from "react-native-reanimated";
 import * as ImagePicker from "expo-image-picker";
 import { useTheme } from "../../context/ThemeContext";
 import { donationApi } from "../../api/index";
@@ -17,6 +17,7 @@ import {
   SectionTitle,
   EmptyState,
   ErrorState,
+  Mascot,
   Skeleton,
   SkeletonText,
   FadeInView,
@@ -31,6 +32,8 @@ import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/scre
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { invalidateDonationQueries, qk, TTL } from "../../utils/queryKeys";
 const EMPTY_LIST = [];
+// Sections below the donate CTA slide into place when content above them grows/shrinks.
+const SECTION_LAYOUT = LinearTransition.springify().damping(20).reduceMotion(ReduceMotion.System);
 
 // Params: { campaignId, campaign? (for instant render) }
 export default function CampaignDetailScreen({ navigation, route }) {
@@ -208,19 +211,19 @@ export default function CampaignDetailScreen({ navigation, route }) {
           ) : null}
         </Card>
 
+        {/* Primary action: given room on both sides so it reads on its own. */}
         {campaign.accepting_donations ? (
-          <FadeInView delay={140}>
+          <FadeInView delay={140} style={{ marginTop: space.xl }}>
             <Button
               title="Donate to this campaign"
               icon="heart"
               size="lg"
               fullWidth
               onPress={() => navigation.navigate("Donate", { campaign: { id: campaign.id, title: campaign.title } })}
-              style={{ marginVertical: space.md }}
             />
           </FadeInView>
         ) : (
-          <Card tint="butter" elevated={false}>
+          <Card tint="butter" elevated={false} style={{ marginTop: space.lg }}>
             <View style={styles.inlineRow}>
               <Ionicons name="lock-closed-outline" size={18} color={theme.pastel.butter.fg} />
               <Text style={[type.small, styles.flex, { color: theme.pastel.butter.fg }]}>
@@ -231,66 +234,75 @@ export default function CampaignDetailScreen({ navigation, route }) {
         )}
 
         {/* Fund utilization */}
-        <SectionTitle title="How the money is used" emoji="🧾" subtitle="Every rupee, accounted for" />
-        <Card>
-          <View style={styles.utilRow}>
-            <ProgressRing percent={spentPct} color={theme.pastel.sky.fg} trackColor={theme.pastel.sky.bg}>
-              <Text style={[type.h3, { color: theme.text }]}>{spentPct}%</Text>
-              <Text style={[type.caption, { color: theme.textSecondary }]}>utilised</Text>
-            </ProgressRing>
-            <View style={styles.legend}>
-              <LegendRow color={theme.pastel.sky.fg} label="Spent" value={formatRs(campaign.spent)} />
-              <LegendRow color={theme.pastel.mint.fg} label="Available" value={formatRs(campaign.available)} />
-              <LegendRow color={theme.textMuted} label="Raised" value={formatRs(campaign.raised)} />
+        <Section>
+          <SectionTitle title="How the money is used" emoji="🧾" subtitle="Every rupee, accounted for" style={styles.sectionTitle} />
+          <Card>
+            <View style={styles.utilRow}>
+              <ProgressRing percent={spentPct} color={theme.pastel.sky.fg} trackColor={theme.pastel.sky.bg}>
+                <Text style={[type.h3, { color: theme.text }]}>{spentPct}%{' '}</Text>
+                <Text style={[type.caption, { color: theme.textSecondary }]}>utilised{' '}</Text>
+              </ProgressRing>
+              <View style={styles.legend}>
+                <LegendRow color={theme.pastel.sky.fg} label="Spent" value={formatRs(campaign.spent)} />
+                <LegendRow color={theme.pastel.mint.fg} label="Available" value={formatRs(campaign.available)} />
+                {/* Raised is the total of the two above, so it sits under a rule. */}
+                <View style={[styles.legendRule, { backgroundColor: theme.border }]} />
+                <LegendRow color={theme.textMuted} label="Raised" value={formatRs(campaign.raised)} />
+              </View>
             </View>
-          </View>
-        </Card>
-        {utilizations.length === 0 ? (
-          <EmptyState
-            compact
-            emoji="🧾"
-            tone="sky"
-            title="No spending recorded yet."
-            message="Updates will appear here as the funds are put to work."
-          />
-        ) : (
-          <View style={styles.timeline}>
-            {utilizations.map((u, i) => (
-              <AnimatedListItem key={u.id} index={i} style={styles.timelineItem}>
-                <View style={styles.rail}>
-                  <View style={[styles.dot, { backgroundColor: theme.pastel.sky.fg, borderColor: theme.pastel.sky.bg }]} />
-                  {i < utilizations.length - 1 ? <View style={[styles.line, { backgroundColor: theme.border }]} /> : null}
-                </View>
-                <Card style={styles.utilCard}>
-                  <View style={styles.utilHead}>
-                    <Text style={[type.bodyStrong, styles.flex, { color: theme.text }]}>{u.description}</Text>
-                    <Text style={[type.bodyStrong, { color: theme.pastel.sky.fg }]}>{formatRs(u.amount)}</Text>
+            {utilizations.length === 0 ? (
+              <>
+                <Divider spacing={space.lg} />
+                <InlineEmpty
+                  icon="receipt-outline"
+                  tone="sky"
+                  title="No spending recorded yet."
+                  message="Updates will appear here as the funds are put to work."
+                />
+              </>
+            ) : null}
+          </Card>
+          {utilizations.length > 0 ? (
+            <View style={styles.timeline}>
+              {utilizations.map((u, i) => (
+                <AnimatedListItem key={u.id} index={i} style={styles.timelineItem}>
+                  <View style={styles.rail}>
+                    {/* Lead-in line ties the log to the utilisation card above. */}
+                    {i === 0 ? <View style={[styles.lineLead, { backgroundColor: theme.border }]} /> : null}
+                    <View style={[styles.dot, { backgroundColor: theme.pastel.sky.fg, borderColor: theme.pastel.sky.bg }]} />
+                    {i < utilizations.length - 1 ? <View style={[styles.line, { backgroundColor: theme.border }]} /> : null}
                   </View>
-                  <Text style={[type.caption, { color: theme.textSecondary, marginTop: 2 }]}>
-                    {formatDate(u.spent_on)}{u.recorder?.name ? ` · ${u.recorder.name}` : ""}
-                  </Text>
-                  {u.receipt_url ? (
-                    <Pressable
-                      onPress={() => Linking.openURL(u.receipt_url).catch(() => Alert.alert("Could not open", "The receipt could not be opened."))}
-                      accessibilityRole="link"
-                      accessibilityLabel="View receipt"
-                      hitSlop={6}
-                      style={({ pressed }) => [styles.receiptLink, { backgroundColor: theme.primaryLight, opacity: pressed ? 0.7 : 1 }]}
-                    >
-                      <Ionicons name="attach" size={14} color={theme.primary} />
-                      <Text style={[type.caption, { color: theme.primary }]}>View receipt</Text>
-                    </Pressable>
-                  ) : null}
-                </Card>
-              </AnimatedListItem>
-            ))}
-          </View>
-        )}
+                  <Card style={styles.utilCard}>
+                    <View style={styles.utilHead}>
+                      <Text style={[type.bodyStrong, styles.flex, { color: theme.text }]}>{u.description}</Text>
+                      <Text style={[type.bodyStrong, { color: theme.pastel.sky.fg }]}>{formatRs(u.amount)}{' '}</Text>
+                    </View>
+                    <Text style={[type.caption, { color: theme.textSecondary, marginTop: 2 }]}>
+                      {formatDate(u.spent_on)}{u.recorder?.name ? ` · ${u.recorder.name}` : ""}
+                    </Text>
+                    {u.receipt_url ? (
+                      <Pressable
+                        onPress={() => Linking.openURL(u.receipt_url).catch(() => Alert.alert("Could not open", "The receipt could not be opened."))}
+                        accessibilityRole="link"
+                        accessibilityLabel="View receipt"
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.receiptLink, { backgroundColor: theme.primaryLight, opacity: pressed ? 0.7 : 1 }]}
+                      >
+                        <Ionicons name="attach" size={14} color={theme.primary} />
+                        <Text style={[type.caption, { color: theme.primary }]}>View receipt{' '}</Text>
+                      </Pressable>
+                    ) : null}
+                  </Card>
+                </AnimatedListItem>
+              ))}
+            </View>
+          ) : null}
+        </Section>
 
         {/* Staff tools */}
         {campaign.can_manage && (
-          <>
-            <SectionTitle title="Manage" icon="construct-outline" />
+          <Section layout={SECTION_LAYOUT}>
+            <SectionTitle title="Manage" icon="construct-outline" style={styles.sectionTitle} />
             <View style={styles.manageRow}>
               <Button title="Edit campaign" icon="create-outline" variant="secondary" size="sm" style={styles.flex} onPress={() => navigation.navigate("CampaignForm", { campaign })} />
               <Button
@@ -304,7 +316,10 @@ export default function CampaignDetailScreen({ navigation, route }) {
               />
             </View>
             {showSpend && (
-              <Animated.View entering={FadeInDown.springify().damping(18)} exiting={FadeOut.duration(150)}>
+              <Animated.View
+                entering={FadeInDown.springify().damping(18).reduceMotion(ReduceMotion.System)}
+                exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)}
+              >
                 <Card>
                   <View style={[styles.availPill, { backgroundColor: theme.pastel.mint.bg }]}>
                     <Ionicons name="wallet-outline" size={15} color={theme.pastel.mint.fg} />
@@ -318,41 +333,57 @@ export default function CampaignDetailScreen({ navigation, route }) {
                 </Card>
               </Animated.View>
             )}
-          </>
+          </Section>
         )}
 
-        {/* Donor wall */}
-        <SectionTitle title="Recent supporters" emoji="🙏" />
-        {donors.length === 0 ? (
-          <EmptyState compact mascot="heart" tone="rose" title="Be the first to support this campaign!" message="Your kindness could start the ripple." />
-        ) : (
-          <Card padding={4}>
-            {donors.map((d, i) => {
-              const anon = d.name === "Anonymous";
-              return (
-                <AnimatedListItem key={d.id || `${d.date}-${d.amount}`} index={i}>
-                  {i > 0 ? <Divider inset /> : null}
-                  <View style={styles.donorRow}>
-                    <Avatar name={anon ? undefined : d.name} emoji={anon ? "🕶️" : undefined} size={40} tone={anon ? "lavender" : undefined} />
-                    <View style={styles.flex}>
-                      <View style={styles.inlineRow}>
-                        <Text style={[type.bodyStrong, styles.shrink, { color: theme.text }]} numberOfLines={1}>{d.name}</Text>
-                        {d.is_you ? <Badge label="YOU" tone="mint" size="sm" /> : null}
+        {/* Donor wall. Slides (rather than jumps) when the spending form above opens/closes. */}
+        <Section layout={SECTION_LAYOUT}>
+          <SectionTitle title="Recent supporters" emoji="🙏" style={styles.sectionTitle} />
+          {donors.length === 0 ? (
+            <Card>
+              <View
+                style={styles.inlineEmpty}
+                accessible
+                accessibilityLabel="Be the first to support this campaign! Your kindness could start the ripple."
+              >
+                <View style={[styles.mascotBlob, { backgroundColor: theme.pastel.rose.bg }]}>
+                  <Mascot name="heart" size={44} />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={[type.title, { color: theme.text }]}>Be the first to support this campaign!</Text>
+                  <Text style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}>Your kindness could start the ripple.</Text>
+                </View>
+              </View>
+            </Card>
+          ) : (
+            <Card padding={4}>
+              {donors.map((d, i) => {
+                const anon = d.name === "Anonymous";
+                return (
+                  <AnimatedListItem key={d.id || `${d.date}-${d.amount}`} index={i}>
+                    {i > 0 ? <Divider inset /> : null}
+                    <View style={styles.donorRow}>
+                      <Avatar name={anon ? undefined : d.name} emoji={anon ? "🕶️" : undefined} size={40} tone={anon ? "lavender" : undefined} />
+                      <View style={styles.flex}>
+                        <View style={styles.inlineRow}>
+                          <Text style={[type.bodyStrong, styles.shrink, { color: theme.text }]} numberOfLines={1}>{d.name}</Text>
+                          {d.is_you ? <Badge label="YOU" tone="mint" size="sm" /> : null}
+                        </View>
+                        {d.message ? (
+                          <Text style={[type.small, styles.quote, { color: theme.textSecondary }]} numberOfLines={2}>“{d.message}”</Text>
+                        ) : null}
                       </View>
-                      {d.message ? (
-                        <Text style={[type.small, styles.quote, { color: theme.textSecondary }]} numberOfLines={2}>“{d.message}”</Text>
-                      ) : null}
+                      <View style={styles.donorRight}>
+                        <Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.amount)}{' '}</Text>
+                        <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(d.date)}{' '}</Text>
+                      </View>
                     </View>
-                    <View style={styles.donorRight}>
-                      <Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.amount)}</Text>
-                      <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(d.date)}</Text>
-                    </View>
-                  </View>
-                </AnimatedListItem>
-              );
-            })}
-          </Card>
-        )}
+                  </AnimatedListItem>
+                );
+              })}
+            </Card>
+          )}
+        </Section>
       </Screen>
     </KeyboardAvoidingView>
   );
@@ -366,21 +397,55 @@ function Stat({ label, value, icon, tone }) {
       <View style={[styles.statBubble, { backgroundColor: p.bg }]}>
         <Ionicons name={icon} size={15} color={p.fg} />
       </View>
-      <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
-      <Text style={[type.caption, { color: theme.textSecondary }]}>{label}</Text>
+      <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>{value}{' '}</Text>
+      <Text style={[type.caption, { color: theme.textSecondary }]}>{label}{' '}</Text>
     </View>
   );
 }
 
+// One major block of the page. The gap above it is deliberately larger than the
+// gaps between items inside it, so each section reads as its own unit.
+function Section({ children, layout }) {
+  const { space } = useTheme();
+  return (
+    <Animated.View layout={layout} style={{ marginTop: space.xxxl }}>
+      {children}
+    </Animated.View>
+  );
+}
+
+// Label left, amount right. The short label never truncates; on narrow screens a
+// long amount scales its font down to fit instead of squeezing the label.
 function LegendRow({ color, label, value }) {
   const { theme, type } = useTheme();
   return (
     <View style={styles.legendRow}>
       <View style={[styles.legendDot, { backgroundColor: color }]} />
-      {/* Label above value so long amounts never squeeze the label on narrow screens. */}
+      <Text style={[type.small, styles.legendLabel, { color: theme.textSecondary }]} numberOfLines={1}>{label}{' '}</Text>
+      <Text
+        style={[type.smallStrong, styles.legendValue, { color: theme.text }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
+        {value}{' '}
+      </Text>
+    </View>
+  );
+}
+
+// Compact "nothing yet" row that lives inside a card instead of floating on the page.
+function InlineEmpty({ icon, tone, title, message }) {
+  const { theme, type } = useTheme();
+  const p = theme.pastel[tone];
+  return (
+    <View style={styles.inlineEmpty} accessible accessibilityLabel={`${title} ${message}`}>
+      <View style={[styles.emptyBubble, { backgroundColor: p.bg }]}>
+        <Ionicons name={icon} size={18} color={p.fg} />
+      </View>
       <View style={styles.flex}>
-        <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{label}</Text>
-        <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={1}>{value}</Text>
+        <Text style={[type.smallStrong, { color: theme.text }]}>{title}</Text>
+        <Text style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}>{message}</Text>
       </View>
     </View>
   );
@@ -428,10 +493,18 @@ const styles = StyleSheet.create({
   statBubble: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   endsRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 14, paddingVertical: 8, paddingHorizontal: 10 },
   utilRow: { flexDirection: "row", alignItems: "center", gap: 18 },
-  legend: { flex: 1, gap: 8 },
-  legendRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  sectionTitle: { marginTop: 0, marginBottom: 12 },
+  legend: { flex: 1, gap: 12 },
+  legendRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   legendDot: { width: 10, height: 10, borderRadius: 5 },
-  timeline: { marginTop: 6 },
+  legendLabel: { flexGrow: 1, flexShrink: 0 },
+  legendValue: { flexShrink: 1, textAlign: "right" },
+  legendRule: { height: StyleSheet.hairlineWidth * 2, marginLeft: 20 },
+  inlineEmpty: { flexDirection: "row", alignItems: "center", gap: 12 },
+  emptyBubble: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  mascotBlob: { width: 60, height: 60, borderRadius: 30, alignItems: "center", justifyContent: "center" },
+  timeline: { paddingLeft: 12 },
+  lineLead: { position: "absolute", top: -6, left: 7, width: 2, height: 28, borderRadius: 1 },
   timelineItem: { flexDirection: "row", gap: 10 },
   rail: { width: 16, alignItems: "center", paddingTop: 22 },
   dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 3 },

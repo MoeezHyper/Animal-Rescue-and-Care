@@ -71,10 +71,10 @@ export default function ProfileScreen() {
             <Avatar name={fullName} size={84} tone={meta.tone} ring />
           </Animated.View>
           <Text style={[type.h2, styles.center, { color: theme.text, marginTop: 12 }]} numberOfLines={2}>
-            {fullName}
+            {fullName}{' '}
           </Text>
           <Text style={[type.small, styles.center, { color: theme.textSecondary }]} numberOfLines={1}>
-            {user?.email || "-"}
+            {user?.email || "-"}{' '}
           </Text>
           <Badge label={displayRole} icon={meta.icon} tone={meta.tone} style={[styles.roleBadge, { backgroundColor: theme.surface }]} />
         </Card>
@@ -135,9 +135,9 @@ export default function ProfileScreen() {
           <PawIcon size={18} color={theme.primary} heart />
         </View>
         <Text style={[type.caption, styles.center, { color: theme.textMuted }]}>
-          Integrated Animal Welfare and Rescue System
+          Integrated Animal Welfare and Rescue System{' '}
         </Text>
-        <Text style={[type.caption, styles.center, { color: theme.textMuted }]}>Made with 💚 for every paw</Text>
+        <Text style={[type.caption, styles.center, { color: theme.textMuted }]}>Made with 💚 for every paw{' '}</Text>
       </View>
     </Screen>
   );

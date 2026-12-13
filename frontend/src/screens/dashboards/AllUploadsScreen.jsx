@@ -124,7 +124,7 @@ export default function AllUploadsScreen({ route }) {
             </View>
             {u.confidence != null && (
               <Text style={[type.bodyStrong, { color: confidenceColor(u.confidence) }]}>
-                {u.confidence.toFixed(1)}%
+                {u.confidence.toFixed(1)}%{' '}
               </Text>
             )}
           </View>

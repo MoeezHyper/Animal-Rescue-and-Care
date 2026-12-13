@@ -227,7 +227,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRow}
-          style={{ marginHorizontal: -space.screen }}
+          style={{ flexGrow: 0, marginHorizontal: -space.screen }}
         >
           {FILTERS.map((f) => {
             const n = f === 'all' ? requests.length : requests.filter((r) => r.status === f).length;

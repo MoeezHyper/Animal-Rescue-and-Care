@@ -58,7 +58,7 @@ export const Chip = ({
           font.semibold ? { fontFamily: selected ? font.bold : font.semibold } : { fontWeight: selected ? '700' : '600' },
         ]}
       >
-        {label}
+        {label}{' '}
       </Text>
     </View>
   );

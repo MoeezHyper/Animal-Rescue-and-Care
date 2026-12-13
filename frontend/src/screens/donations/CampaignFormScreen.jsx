@@ -190,8 +190,8 @@ function CoverPickerTile({ onPress }) {
       <View style={[styles.pickBubble, { backgroundColor: theme.surface }]}>
         <Ionicons name="image-outline" size={26} color={p.fg} />
       </View>
-      <Text style={[type.bodyStrong, { color: p.fg }]}>Add cover image (optional)</Text>
-      <Text style={[type.caption, { color: theme.textSecondary }]}>A happy face helps a campaign get noticed 🐾</Text>
+      <Text style={[type.bodyStrong, { color: p.fg }]}>Add cover image (optional){' '}</Text>
+      <Text style={[type.caption, { color: theme.textSecondary }]}>A happy face helps a campaign get noticed 🐾{' '}</Text>
     </AnimatedPressable>
   );
 }

@@ -40,7 +40,7 @@ export const Badge = ({ label, status, tone, dot = false, icon, size = 'md', sty
           textStyle,
         ]}
       >
-        {text}
+        {text}{' '}
       </Text>
     </View>
   );

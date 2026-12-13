@@ -360,8 +360,8 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
             {confidence != null && (
               <View style={{ marginTop: space.md }}>
                 <View style={styles.confRow}>
-                  <Text style={[type.caption, { color: theme.pastel.mint.fg }]}>OCR confidence</Text>
-                  <Text style={[type.caption, { color: theme.pastel.mint.fg }]}>{Math.round(confidence * 100)}%</Text>
+                  <Text style={[type.caption, { color: theme.pastel.mint.fg }]}>OCR confidence{' '}</Text>
+                  <Text style={[type.caption, { color: theme.pastel.mint.fg }]}>{Math.round(confidence * 100)}%{' '}</Text>
                 </View>
                 {/* surface pill so the mint track stays visible on the mint card */}
                 <View style={[styles.confTrack, { backgroundColor: theme.surface, borderRadius: radius.pill }]}>
@@ -474,7 +474,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
                     <Ionicons name="code-slash-outline" size={16} color={theme.textSecondary} />
                   </View>
                   <Text style={[type.title, styles.flex, { color: theme.text }]}>Raw Extracted Text</Text>
-                  <Text style={[type.smallStrong, { color: theme.primary }]}>{showRaw ? 'Hide' : 'Show'}</Text>
+                  <Text style={[type.smallStrong, { color: theme.primary }]}>{showRaw ? 'Hide' : 'Show'}{' '}</Text>
                   <Animated.View style={chevronStyle}>
                     <Ionicons name="chevron-down" size={16} color={theme.primary} />
                   </Animated.View>
@@ -519,7 +519,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
               <View style={styles.metaRow}>
                 <PawIcon size={12} color={theme.textMuted} />
                 <Text style={[type.caption, { color: theme.textMuted }]}>
-                  {meta.pages} page{meta.pages === 1 ? '' : 's'} processed{meta.confidence != null ? ` · ${Math.round(meta.confidence * 100)}% confidence` : ''}
+                  {meta.pages} page{meta.pages === 1 ? '' : 's'} processed{meta.confidence != null ? ` · ${Math.round(meta.confidence * 100)}% confidence` : ''}{' '}
                 </Text>
               </View>
             ) : null}

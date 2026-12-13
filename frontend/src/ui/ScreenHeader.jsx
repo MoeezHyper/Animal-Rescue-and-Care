@@ -1,5 +1,6 @@
 // Screen title block (screens are header-less; put this at the top of <Screen>).
 //   <ScreenHeader title="Find a Vet" emoji="🩺" subtitle="Trusted care near you" />
+//   <ScreenHeader title="Reports" icon="megaphone" tone="rose" />   (Ionicons glyph instead of an emoji)
 //   <ScreenHeader title="Pet Details" compact />                       small inline title
 //   <ScreenHeader title="My Pets" back={false} right={<IconButton name="add" accessibilityLabel="Add pet" onPress={…} />} />
 //   <ScreenHeader title="Nutrition" mascot="bowl" subtitle="Healthy tummies, happy pets" />
@@ -32,7 +33,7 @@ export function BackButton({ onPress, label = 'Back', style }) {
       style={[styles.back, { backgroundColor: theme.surface, borderColor: theme.border }, animatedStyle, style]}
     >
       <Ionicons name="chevron-back" size={18} color={theme.primary} />
-      {label ? <Text style={[type.smallStrong, { color: theme.primary }]}>{label}</Text> : null}
+      {label ? <Text style={[type.smallStrong, { color: theme.primary }]}>{label}{' '}</Text> : null}
     </AnimatedPressable>
   );
 }
@@ -41,6 +42,7 @@ export function ScreenHeader({
   title,
   subtitle,
   emoji,
+  icon,
   mascot,
   tone = 'mint',
   back,
@@ -84,7 +86,11 @@ export function ScreenHeader({
         </View>
       ) : null}
       <Animated.View entering={HEADER_ENTERING} style={styles.titleRow}>
-        {emoji ? (
+        {icon ? (
+          <View style={[styles.emojiBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+            <Ionicons name={icon} size={24} color={p.fg} />
+          </View>
+        ) : emoji ? (
           <View style={[styles.emojiBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
             <Text style={styles.emoji}>{emoji}</Text>
           </View>

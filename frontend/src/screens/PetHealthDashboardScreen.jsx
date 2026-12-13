@@ -118,7 +118,7 @@ function SpeciesTile({ label, emoji, tone, selected, onPress, compact }) {
       style={[styles.speciesTile, compact && styles.speciesTileCompact, { borderRadius: radius.md }, fill, animatedStyle]}
     >
       <Animated.Text style={[styles.speciesEmoji, pop]}>{emoji}</Animated.Text>
-      <Text style={[type.bodyStrong, { color: selected ? p.fg : theme.textSecondary }]}>{label}</Text>
+      <Text style={[type.bodyStrong, { color: selected ? p.fg : theme.textSecondary }]}>{label}{' '}</Text>
       {selected ? <Ionicons name="checkmark-circle" size={16} color={p.fg} /> : null}
     </AnimatedPressable>
   );
@@ -164,7 +164,7 @@ function PhotoPickRow({ uri, species, name, label, onPress, size = 48 }) {
   );
 }
 
-export default function PetHealthDashboardScreen({ navigation }) {
+export default function PetHealthDashboardScreen({ navigation, route }) {
   const { theme, type, radius, shadow } = useTheme();
   const toast = useToast();
   const [addBurst, setAddBurst] = useState(0);
@@ -173,6 +173,13 @@ export default function PetHealthDashboardScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
+  // Opened from Home's "Add pet" card: show the add form straight away, once.
+  const openAdd = route?.params?.openAdd;
+  useEffect(() => {
+    if (!openAdd) return;
+    setShowAddForm(true);
+    navigation.setParams({ openAdd: undefined });
+  }, [openAdd, navigation]);
   const [newPetName, setNewPetName] = useState("");
   const [newPetSpecies, setNewPetSpecies] = useState("Cat");
   const [newPetBreed, setNewPetBreed] = useState("");
@@ -507,7 +514,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
                       <Icon name={tool.icon} size={22} color={lavender.fg} />
                     </View>
                     <Text style={[type.smallStrong, { color: lavender.fg }]} numberOfLines={1}>
-                      {tool.label}
+                      {tool.label}{' '}
                     </Text>
                   </Card>
                 );
@@ -654,7 +661,7 @@ export default function PetHealthDashboardScreen({ navigation }) {
                               <Ionicons name="sparkles" size={11} color={theme.primary} />
                               <Text style={[type.caption, { color: theme.primary }]}>
                                 {petHistory.length} AI scan
-                                {petHistory.length !== 1 ? "s" : ""}
+                                {petHistory.length !== 1 ? "s" : ""}{' '}
                               </Text>
                             </View>
                           )}

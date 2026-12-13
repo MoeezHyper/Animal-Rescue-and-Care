@@ -37,7 +37,7 @@ function InfoRow({ icon, label, value, tone = 'mint' }) {
         <Ionicons name={icon} size={16} color={p.fg} />
       </View>
       <Text style={[type.small, styles.rowLabel, { color: theme.textSecondary }]}>{label}</Text>
-      <Text style={[type.bodyStrong, styles.rowValue, { color: theme.text }]}>{value}</Text>
+      <Text style={[type.bodyStrong, styles.rowValue, { color: theme.text }]}>{value}{' '}</Text>
     </View>
   );
 }
@@ -73,7 +73,7 @@ function CertificatePreview({ uri, onPress, onError }) {
       <Image source={{ uri }} style={styles.cert} resizeMode="contain" onError={onError} />
       <View style={[styles.zoomPill, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <Ionicons name="expand-outline" size={13} color={theme.text} />
-        <Text style={[type.caption, { color: theme.text }]}>Tap to enlarge</Text>
+        <Text style={[type.caption, { color: theme.text }]}>Tap to enlarge{' '}</Text>
       </View>
     </AnimatedPressable>
   );
@@ -246,7 +246,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
             <View style={styles.notes}>
               <View style={styles.tileHead}>
                 <Ionicons name="document-text-outline" size={15} color={theme.textSecondary} />
-                <Text style={[type.smallStrong, { color: theme.textSecondary }]}>Notes</Text>
+                <Text style={[type.smallStrong, { color: theme.textSecondary }]}>Notes{' '}</Text>
               </View>
               <Text style={[type.body, { color: theme.text, marginTop: 4 }]}>{record.notes}</Text>
             </View>
@@ -280,10 +280,10 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
             <View style={[styles.noCertIcon, { backgroundColor: theme.pastel.lavender.bg }]}>
               <Ionicons name="image-outline" size={22} color={theme.pastel.lavender.fg} />
             </View>
-            <Text style={[type.smallStrong, { color: theme.text, textAlign: 'center' }]}>No certificate photo attached.</Text>
+            <Text style={[type.smallStrong, { color: theme.text, textAlign: 'center' }]}>No certificate photo attached.{' '}</Text>
             {canEdit ? (
               <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center', marginTop: 2 }]}>
-                Tap Edit to add a photo of the vaccination card.
+                Tap Edit to add a photo of the vaccination card.{' '}
               </Text>
             ) : null}
           </View>
@@ -321,7 +321,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
           <Animated.View entering={ZoomIn.springify().damping(18)} style={styles.viewerImgWrap}>
             <Image source={{ uri: record.certificate_url }} style={styles.viewerImg} resizeMode="contain" />
           </Animated.View>
-          <Text style={[type.caption, styles.viewerHint]}>Tap anywhere to close</Text>
+          <Text style={[type.caption, styles.viewerHint]}>Tap anywhere to close{' '}</Text>
         </Pressable>
         <IconButton
           name="close"

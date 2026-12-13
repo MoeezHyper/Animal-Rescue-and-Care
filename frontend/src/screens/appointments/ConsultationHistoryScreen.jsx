@@ -80,7 +80,7 @@ export default function ConsultationHistoryScreen({ navigation, route }) {
           <View style={styles.summary}>
             <PawIcon size={14} color={theme.primary} />
             <Text style={[type.caption, { color: theme.textSecondary }]}>
-              {history.length} {history.length === 1 ? "visit" : "visits"} · newest first
+              {history.length} {history.length === 1 ? "visit" : "visits"} · newest first{' '}
             </Text>
           </View>
           {history.map((h, i) => {
@@ -110,7 +110,7 @@ export default function ConsultationHistoryScreen({ navigation, route }) {
                     {!petId && (
                       <View style={styles.meta}>
                         <Ionicons name="paw-outline" size={13} color={theme.textMuted} />
-                        <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>{h.pets?.name || "Pet"}</Text>
+                        <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>{h.pets?.name || "Pet"}{' '}</Text>
                       </View>
                     )}
                     <View style={[styles.meta, styles.flex]}>

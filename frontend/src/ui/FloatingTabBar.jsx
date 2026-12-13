@@ -109,7 +109,7 @@ function TabItem({ route, options, focused, onPress, onLongPress }) {
           font.bold ? { fontFamily: focused ? font.extrabold : font.semibold } : { fontWeight: focused ? '800' : '600' },
         ]}
       >
-        {label}
+        {label}{' '}
       </Text>
     </Pressable>
   );

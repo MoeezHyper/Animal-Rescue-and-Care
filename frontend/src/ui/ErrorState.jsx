@@ -39,7 +39,7 @@ export const ErrorState = ({
       ]}
     >
       {retrying ? <PawSpinner size={14} color={theme.primary} /> : <Ionicons name="refresh" size={15} color={theme.primary} />}
-      <Text style={[type.smallStrong, { color: theme.primary }]}>{retrying ? 'Retrying…' : 'Retry'}</Text>
+      <Text style={[type.smallStrong, { color: theme.primary }]}>{retrying ? 'Retrying…' : 'Retry'}{' '}</Text>
     </AnimatedPressable>
   ) : null;
 
@@ -64,7 +64,7 @@ export const ErrorState = ({
       <View style={[styles.mascotBlob, { backgroundColor: theme.errorSoft }]}>
         <Mascot name="oops" size={76} />
       </View>
-      <Text style={[type.title, { color: theme.text, textAlign: 'center' }]}>Oops! Ruff moment.</Text>
+      <Text style={[type.title, { color: theme.text, textAlign: 'center' }]}>Oops! Ruff moment.{' '}</Text>
       <Text style={[type.small, styles.msg, { color: theme.textSecondary }]}>{message}</Text>
       {retryButton}
     </Animated.View>

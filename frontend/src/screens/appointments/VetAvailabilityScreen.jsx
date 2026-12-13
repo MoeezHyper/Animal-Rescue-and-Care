@@ -225,7 +225,7 @@ export default function VetAvailabilityScreen({ navigation }) {
                       {open ? <PawIcon size={14} color={theme.onPrimary} /> : null}
                     </View>
                     <Text style={[type.caption, { color: open ? theme.text : theme.textMuted, marginTop: 4 }]}>
-                      {DAY_NAMES[dow].slice(0, 2)}
+                      {DAY_NAMES[dow].slice(0, 2)}{' '}
                     </Text>
                   </View>
                 );
@@ -295,7 +295,7 @@ export default function VetAvailabilityScreen({ navigation }) {
                       />
                     </View>
                     <View style={styles.slotRow}>
-                      <Text style={[type.caption, { color: theme.textSecondary }]}>Slot:</Text>
+                      <Text style={[type.caption, { color: theme.textSecondary }]}>Slot:{' '}</Text>
                       {SLOT_OPTIONS.map((m) => (
                         <Chip
                           key={m}
@@ -310,7 +310,7 @@ export default function VetAvailabilityScreen({ navigation }) {
                     <View style={styles.countRow}>
                       <PawIcon size={12} color={count ? theme.primary : theme.textMuted} />
                       <Text style={[type.caption, { color: count ? theme.primary : theme.textMuted }]}>
-                        {count} slot{count === 1 ? "" : "s"}
+                        {count} slot{count === 1 ? "" : "s"}{' '}
                       </Text>
                     </View>
                   </Animated.View>

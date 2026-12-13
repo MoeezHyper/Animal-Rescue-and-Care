@@ -99,7 +99,7 @@ function DeleteChip({ onPress, busy, disabled, foodName }) {
       ) : (
         <Ionicons name="trash-outline" size={13} color={theme.error} />
       )}
-      <Text style={[type.caption, { color: theme.error }]}>Delete</Text>
+      <Text style={[type.caption, { color: theme.error }]}>Delete{' '}</Text>
     </AnimatedPressable>
   );
 }
@@ -452,15 +452,15 @@ export default function NutritionLogsScreen({ navigation, route }) {
                     <View style={styles.macroRow}>
                       <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
                         <View style={[styles.macroDot, { backgroundColor: theme.primary }]} />
-                        <Text style={[type.caption, { color: theme.text }]}>P {formatNum(log.protein_g)}g</Text>
+                        <Text style={[type.caption, { color: theme.text }]}>P {formatNum(log.protein_g)}g{' '}</Text>
                       </View>
                       <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
                         <View style={[styles.macroDot, { backgroundColor: theme.warning }]} />
-                        <Text style={[type.caption, { color: theme.text }]}>F {formatNum(log.fat_g)}g</Text>
+                        <Text style={[type.caption, { color: theme.text }]}>F {formatNum(log.fat_g)}g{' '}</Text>
                       </View>
                       <View style={[styles.macroPill, { backgroundColor: theme.surfaceAlt }]}>
                         <View style={[styles.macroDot, { backgroundColor: theme.info }]} />
-                        <Text style={[type.caption, { color: theme.text }]}>C {formatNum(log.carbs_g)}g</Text>
+                        <Text style={[type.caption, { color: theme.text }]}>C {formatNum(log.carbs_g)}g{' '}</Text>
                       </View>
                     </View>
                   ) : null}
@@ -470,8 +470,8 @@ export default function NutritionLogsScreen({ navigation, route }) {
                 </View>
 
                 <View style={styles.logRight}>
-                  <Text style={[type.title, { color: theme.primary }]}>{formatNum(log.calories)}</Text>
-                  <Text style={[type.caption, { color: theme.textMuted, marginTop: -2 }]}>kcal</Text>
+                  <Text style={[type.title, { color: theme.primary }]}>{formatNum(log.calories)}{' '}</Text>
+                  <Text style={[type.caption, { color: theme.textMuted, marginTop: -2 }]}>kcal{' '}</Text>
                   <DeleteChip
                     foodName={log.food_item}
                     onPress={() => deleteLog(log)}
@@ -491,7 +491,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   filterLabel: { marginTop: 4, marginBottom: 8 },
-  chipScroll: { marginHorizontal: -20, marginBottom: 12 },
+  chipScroll: { flexGrow: 0, marginHorizontal: -20, marginBottom: 12 },
   chipContent: { paddingHorizontal: 20, gap: 8 },
   statRow: { flexDirection: 'row', gap: 12 },
 
