@@ -103,6 +103,8 @@ cp frontend/.env.example frontend/.env
 | `SUPABASE_BUCKET` | `animal-rescue` |
 | `FLASK_AI_URL` | `http://localhost:5001` |
 | `CORS_ORIGINS` | Optional, comma-separated |
+| `TRUST_PROXY` | `1` behind exactly one reverse proxy (Render, ngrok), so rate limits see the real client IP |
+| `RATE_LIMIT_*`, `RL_*`, `AUTH_*` | Optional rate-limit tuning; see [Rate limiting](#rate-limiting) |
 
 **`frontend/.env`**
 
@@ -187,6 +189,42 @@ Sign-up, login and password reset happen in the app directly with Supabase Auth.
 | `/api/adoptions` | Adoption listings and applications |
 | `/api/donations` | Donations and campaigns |
 | `/api/admin` | Admin dashboard and management |
+
+### Rate limiting
+
+The backend limits requests in memory (one process; counters reset on restart) in four layers. A blocked request gets status `429` with `Retry-After` and the body `{ "success": false, "code": "RATE_LIMITED", "message": "...", "retryAfter": <seconds> }`. Requests that pass a per-user or endpoint limiter carry `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` and `RateLimit-Policy` headers; when several limiters apply, the most constraining one sets them. Limits use a token bucket (GCRA): a full bucket allows the whole limit at once, then refills steadily. Blocked requests use up no quota.
+
+| Layer | Key | Default limit | Notes |
+|-------|-----|---------------|-------|
+| L1 flood guard | IP | 1000 per 10 s, 5000 per min | Runs before body parsing, auth and uploads. Generous, because many phones can share one carrier IP. An IPv6 client is keyed by its /64, so rotating addresses inside it gives no new budget. Health probes (`GET`/`HEAD /health` without a body) are never limited. |
+| L2 failed sign-in | IP | 30 per min, 100 per 15 min | Counts only tokens Supabase Auth rejected. Missing, malformed and expired tokens get a `401` locally without a Supabase call, and rejected tokens are remembered for 5 minutes. Tokens already verified on the server are exempt. |
+| L3 per user: reads (`GET`) | user | 60 per 10 s, 240 per min | Vet and NGO x1.5, admin x2. Covers every signed-in route. |
+| L3 per user: writes | user | 15 per 10 s, 60 per min | Vet and NGO x1.5, admin x2. `PUT /api/notifications/read-state` is exempt (it has its own limit). |
+| L3 per user: uploads (multipart) | user | 15 per 10 s, 45 per min; at most 3 in flight | No role multiplier. Checked before the upload is read. |
+| L4 endpoints | user (email check: IP) | AI 20/min, OCR 10/min, donations 20/min, reports 10 per 10 min, inbox read state 60/min, email check 10/min | |
+
+Settings (`backend/.env`, all optional, read at startup):
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `RATE_LIMIT_DISABLED` | `0` | `1` turns every limiter off (a warning is logged; a loud one in production). The local token checks stay on. |
+| `RATE_LIMIT_MULTIPLIER` | `1` | Scales every limit (for load tests and end-to-end runs, e.g. `10`). |
+| `RATE_LIMIT_LOG` | `1` | `0` silences the block log lines and the 60 s summary. Logs carry only the user id or IP, never tokens, emails or query strings. |
+| `RATE_LIMIT_DEBUG_IP` | `0` | `1` logs `req.ip` and the number of `X-Forwarded-For` hops for the first 20 requests, to check `TRUST_PROXY` after a deploy. |
+| `RL_MAX_KEYS` | `20000` | Most keys one limiter keeps (L1: twice this). The oldest are evicted first. |
+| `RL_IP_10S` / `RL_IP_60S` | `1000` / `5000` | L1 |
+| `RL_AUTHFAIL_60S` / `RL_AUTHFAIL_15M` | `30` / `100` | L2 |
+| `AUTH_JWT_PRECHECK` | `1` | Reject tokens that are not a well-formed, unexpired JWT before calling Supabase. |
+| `AUTH_NEG_CACHE_SECONDS` | `300` | How long a token Supabase rejected is answered locally (`0` = off). |
+| `RL_READ_10S` / `RL_READ_60S` | `60` / `240` | L3 reads |
+| `RL_WRITE_10S` / `RL_WRITE_60S` | `15` / `60` | L3 writes |
+| `RL_UPLOAD_10S` / `RL_UPLOAD_60S` | `15` / `45` | L3 uploads |
+| `RL_UPLOAD_CONCURRENCY` | `3` | Uploads in flight per user (`0` = off) |
+| `RL_STAFF_MULTIPLIER` / `RL_ADMIN_MULTIPLIER` | `1.5` / `2` | Read and write multipliers for vet/NGO and admin |
+| `RL_EMAIL_CHECK_60S`, `RL_AI_60S`, `RL_OCR_60S`, `RL_DONATION_60S`, `RL_REPORT_10M`, `RL_READSTATE_60S` | `10`, `20`, `10`, `20`, `10`, `60` | L4 |
+| `HEALTH_DETAIL_CACHE_MS` | `5000` | `/health?detail=1` is never limited, so its database and AI-service checks are shared by concurrent requests and reused for this long (`0` = no reuse). |
+
+Invalid values fall back to the default with a warning. On Render, `TRUST_PROXY=1` is right only if exactly one proxy sits in front of the app; check with `RATE_LIMIT_DEBUG_IP=1` once after deploying. Never use `TRUST_PROXY=true`: it trusts every `X-Forwarded-For` entry, so a client could pick its own IP and dodge every per-IP limit (the server logs a warning).
 
 The backend forwards files to the Flask service. Flask's routes are `/predict/emotion[/cat|/dog]`, `/predict/eye-disease/{cat|dog}`, `/predict/breed[/cat|/dog]` and `/ocr/extract`.
 

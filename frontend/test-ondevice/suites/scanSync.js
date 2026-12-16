@@ -9,7 +9,8 @@
 //   per-user isolation, idempotent retry after a timeout that actually
 //   succeeded, give-up + manual retry, persistence across an app restart
 //   (incl. a kill mid-upload), file cleanup, discard, AppState / network
-//   nudges, list helpers for the history screens.
+//   nudges, list helpers for the history screens, 429 (Retry-After, no
+//   backoff growth, queue-wide pause, no early wake-ups) and upload pacing.
 const path = require('path');
 const Module = require('module');
 const assert = require('assert/strict');
@@ -119,6 +120,10 @@ function makeWorld(Q, opts = {}) {
     log: (...a) => w.logs.push(a.join(' ')),
     newId: opts.newId,
     probe: opts.probe,
+    // Pacing between uploads is off unless a test asks for it (the tests
+    // below were written for back-to-back uploads; pacing has its own tests).
+    minGapMs: opts.minGapMs ?? 0,
+    random: opts.random ?? (() => 0),
   });
   w.q.subscribe((e) => w.events.push(e.type));
   /** Let promise chains settle (real macrotasks; the queue's timers are fake). */
@@ -849,6 +854,239 @@ module.exports = async function scanSyncSuite() {
     assert.equal(w.timers.length, 0);
     await w.tick(60000);
     assert.equal(w.calls.length, 1);
+  });
+
+  // ── 429 (rate limited) ──
+  // aiUpload / axiosClient set err.retryAfterMs from Retry-After.
+  const rateErr = (retryAfterMs, shape = 'fetch') => {
+    const data = { success: false, code: 'RATE_LIMITED', message: 'Too many uploads in a short time.', retryAfter: Math.ceil(retryAfterMs / 1000) };
+    const e = shape === 'fetch' ? httpErr(429, data) : axiosErr(429, data);
+    e.rateLimited = true;
+    e.retryAfterMs = retryAfterMs;
+    return e;
+  };
+
+  await t('429: classifySaveError carries retryAfterMs (fetch-style and axios-style errors, body retryAfter, default)', async () => {
+    const c = Q.classifySaveError;
+    const a = c(rateErr(30000));
+    assert.equal(a.kind, 'retry');
+    assert.equal(a.rateLimited, true);
+    assert.equal(a.retryAfterMs, 30000);
+    assert.equal(a.network, false);
+    assert.equal(a.message, 'Too many uploads in a short time.');
+    assert.equal(c(rateErr(12000, 'axios')).retryAfterMs, 12000);
+    // no retryAfterMs on the error: the body's retryAfter (seconds) is used
+    assert.equal(c(httpErr(429, { message: 'slow', retryAfter: 7 })).retryAfterMs, 7000);
+    assert.equal(c(axiosErr(429, { message: 'slow', retryAfter: 9 })).retryAfterMs, 9000);
+    // nothing at all: default
+    assert.equal(c(httpErr(429, { message: 'slow' })).retryAfterMs, Q.RATE_LIMIT_DEFAULT_WAIT_MS);
+    // other retryable statuses carry none
+    assert.equal(c(httpErr(503)).retryAfterMs, undefined);
+    assert.equal(c(httpErr(503)).rateLimited, undefined);
+  });
+
+  await t('429: next attempt waits Retry-After (+ jitter), not the 5 s backoff; attempts not incremented; shown as "saving"', async () => {
+    const w = makeWorld(Q);
+    w.q.setUser('user-a');
+    w.script.push(() => { throw rateErr(30000); });
+    const r = w.enqueueBreed();
+    await w.tick(0);
+    assert.equal(w.calls.length, 1);
+    assert.equal(w.calls[0].ctx.background, true, 'uploads are flagged as background work');
+    let e = w.q.get(r.id);
+    assert.equal(e.status, 'pending');
+    assert.equal(e.attempts, 0, 'a 429 is not a failed attempt');
+    assert.equal(e.lastError.status, 429);
+    assert.equal(e.lastError.rateLimited, true);
+    assert.equal(e.nextAttemptAt - w.clock, 30000);
+    assert.equal(e.lastError.retryAt, e.nextAttemptAt);
+    assert.equal(Q.describeSaveState(e, null), 'saving', 'not an offline / failed state');
+    await w.tick(29999);
+    assert.equal(w.calls.length, 1, 'no retry before Retry-After');
+    await w.tick(1);
+    assert.equal(w.calls.length, 2);
+    assert.equal((await r.promise).status, 'saved');
+    // jitter: up to +20 %
+    const w2 = makeWorld(Q, { random: () => 1 });
+    w2.q.setUser('user-a');
+    w2.script.push(() => { throw rateErr(30000); });
+    const r2 = w2.enqueueBreed();
+    await w2.tick(0);
+    e = w2.q.get(r2.id);
+    assert.equal(e.nextAttemptAt - w2.clock, 36000);
+    // a tiny Retry-After is floored at 5 s
+    const w3 = makeWorld(Q);
+    w3.q.setUser('user-a');
+    w3.script.push(() => { throw rateErr(1000); });
+    const r3 = w3.enqueueBreed();
+    await w3.tick(0);
+    assert.equal(w3.q.get(r3.id).nextAttemptAt - w3.clock, Q.RATE_LIMIT_MIN_WAIT_MS);
+  });
+
+  await t('429: repeated 429s never grow the backoff (each wait = Retry-After)', async () => {
+    const w = makeWorld(Q);
+    w.q.setUser('user-a');
+    for (let i = 0; i < 4; i++) w.script.push(() => { throw rateErr(20000); });
+    const r = w.enqueueBreed();
+    await w.tick(0);
+    for (let i = 0; i < 4; i++) {
+      const n = w.calls.length;
+      await w.tick(19999);
+      assert.equal(w.calls.length, n, `no early retry (${i})`);
+      await w.tick(1);
+      assert.equal(w.calls.length, n + 1, `retry after 20 s (${i})`);
+    }
+    assert.equal((await r.promise).status, 'saved');
+    assert.equal(w.calls.length, 5);
+  });
+
+  await t('429: foreground, network nudges and retryAll do not retry before Retry-After', async () => {
+    const w = makeWorld(Q, { probe: async () => true });
+    w.q.setUser('user-a');
+    w.script.push(() => { throw rateErr(60000); });
+    const r = w.enqueueBreed();
+    await w.tick(0);
+    const retryAt = w.q.get(r.id).lastError.retryAt;
+    await w.tick(1000);
+    w.q.setAppActive(false);
+    w.q.setAppActive(true);
+    await w.tick(0);
+    assert.equal(w.calls.length, 1, 'coming back to the foreground');
+    w.q.nudge();
+    await w.tick(0);
+    assert.equal(w.calls.length, 1, 'network nudge');
+    assert.equal(w.q.retryAll(), 1);
+    await w.tick(0);
+    assert.equal(w.calls.length, 1, 'retryAll');
+    assert.equal(w.q.get(r.id).nextAttemptAt, retryAt);
+    // a sign-in (user switch back) keeps it too
+    w.q.setUser(null);
+    w.q.setUser('user-a');
+    await w.tick(0);
+    assert.equal(w.calls.length, 1, 'sign-in');
+    await w.tick(retryAt - w.clock);
+    assert.equal(w.calls.length, 2, 'retried at Retry-After');
+    assert.equal((await r.promise).status, 'saved');
+  });
+
+  await t('429: the whole queue of that user pauses (a second due scan waits too); other users are not paused', async () => {
+    const w = makeWorld(Q);
+    w.q.setUser('user-a');
+    w.script.push(() => { throw rateErr(30000); });
+    const a = w.enqueueBreed();
+    w.clock += 1;
+    const b = w.enqueueBreed();
+    await w.tick(0);
+    assert.equal(w.calls.length, 1, 'b is held back by the pause');
+    assert.equal(w.q.get(b.id).lastError, null);
+    await w.tick(29998);
+    assert.equal(w.calls.length, 1);
+    await w.tick(10);
+    assert.equal(w.calls.length, 3, 'both go once the pause is over');
+    assert.equal((await a.promise).status, 'saved');
+    assert.equal((await b.promise).status, 'saved');
+    // per user: user-b's scans are not held back by user-a's pause
+    const w2 = makeWorld(Q);
+    w2.q.setUser('user-a');
+    w2.script.push(() => { throw rateErr(30000); });
+    w2.enqueueBreed();
+    await w2.tick(0);
+    w2.q.setUser('user-b');
+    const c = w2.enqueueBreed();
+    await w2.tick(0);
+    assert.equal(w2.calls.length, 2);
+    assert.equal(w2.calls[1].user, 'user-b');
+    assert.equal((await c.promise).status, 'saved');
+  });
+
+  await t('429: the user\'s own Retry on one scan may go early; another 429 reschedules it', async () => {
+    const w = makeWorld(Q);
+    w.q.setUser('user-a');
+    w.script.push(() => { throw rateErr(30000); }, () => { throw rateErr(40000); });
+    const r = w.enqueueBreed();
+    await w.tick(0);
+    await w.tick(1000);
+    assert.equal(w.q.retry(r.id), true);
+    await w.tick(0);
+    assert.equal(w.calls.length, 2, 'explicit retry is sent');
+    assert.equal(w.calls[1].ctx.background, false, 'as the user\'s own request: the API layer\'s 429 cooldown must not answer it locally');
+    const e = w.q.get(r.id);
+    assert.equal(e.nextAttemptAt - w.clock, 40000, 'rescheduled by the new Retry-After');
+    await w.tick(39999);
+    assert.equal(w.calls.length, 2);
+    await w.tick(1);
+    assert.equal(w.calls.length, 3);
+    assert.equal(w.calls[2].ctx.background, true, 'automatic attempts are background again');
+    assert.equal((await r.promise).status, 'saved');
+    // the scan the user retried goes first, ahead of older queued ones the pause held back
+    const w2 = makeWorld(Q);
+    w2.q.setUser('user-a');
+    w2.script.push(() => { throw rateErr(30000); });
+    const first = w2.enqueueBreed();
+    await w2.tick(0);
+    w2.clock += 1;
+    const second = w2.enqueueBreed();
+    w2.clock += 1;
+    const third = w2.enqueueBreed();
+    await w2.tick(0);
+    assert.equal(w2.calls.length, 1, 'second / third held back by the pause');
+    assert.equal(w2.q.retry(third.id), true);
+    await w2.tick(0);
+    assert.ok(w2.calls.length >= 2);
+    assert.equal(w2.calls[1].form.get('client_scan_id'), third.id, 'the retried scan is sent first');
+    assert.equal(w2.calls[1].ctx.background, false);
+    assert.ok(w2.calls.slice(2).every((c) => c.ctx.background === true), 'the others stay background');
+    await w2.tick(30000);
+    for (const p of [first, second, third]) assert.equal((await p.promise).status, 'saved');
+  });
+
+  await t('429: the pause survives an app restart (stored retryAt)', async () => {
+    const w1 = makeWorld(Q);
+    w1.q.setUser('user-a');
+    w1.script.push(() => { throw rateErr(60000); });
+    const r = w1.enqueueBreed();
+    await w1.tick(0);
+    await w1.q.settled();
+    const w2 = makeWorld(Q, { store: w1.store, files: w1.files, clock: w1.clock + 10000 });
+    await w2.q.init();
+    w2.q.setUser('user-a');
+    w2.q.setAppActive(true);
+    await w2.tick(0);
+    assert.equal(w2.calls.length, 0, 'still waiting after the restart');
+    await w2.tick(50000);
+    assert.equal(w2.calls.length, 1);
+    assert.equal(w2.calls[0].form.get('client_scan_id'), r.id);
+    assert.equal(w2.q.list().length, 0);
+  });
+
+  await t('pacing: uploads of a backlog start at least UPLOAD_MIN_GAP_MS apart (default 2 s)', async () => {
+    assert.equal(Q.UPLOAD_MIN_GAP_MS, 2000);
+    const w = makeWorld(Q, { minGapMs: Q.UPLOAD_MIN_GAP_MS });
+    w.q.setUser('user-a');
+    const ids = [];
+    for (let i = 0; i < 4; i++) {
+      ids.push(w.enqueueBreed().id);
+      w.clock += 1;
+    }
+    await w.tick(0);
+    assert.equal(w.calls.length, 1, 'first goes at once');
+    await w.tick(10000);
+    assert.equal(w.calls.length, 4);
+    for (let i = 1; i < w.calls.length; i++) {
+      assert.ok(w.calls[i].at - w.calls[i - 1].at >= 2000, `gap ${i}: ${w.calls[i].at - w.calls[i - 1].at} ms`);
+    }
+    assert.deepEqual(w.calls.map((c) => c.form.get('client_scan_id')), ids);
+    // flush() resolves (no busy loop) while the next upload is held back by pacing
+    w.enqueueBreed();
+    w.clock += 1;
+    w.enqueueBreed();
+    await w.tick(0);
+    assert.equal(w.calls.length, 5);
+    await w.q.flush();
+    assert.equal(w.calls.length, 5, 'the next one still waits for its slot');
+    await w.tick(2000);
+    assert.equal(w.calls.length, 6);
+    assert.equal(w.q.list().length, 0);
   });
 
   await t('newClientId: RFC 4122 v4, unique', async () => {

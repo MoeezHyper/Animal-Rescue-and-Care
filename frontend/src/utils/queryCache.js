@@ -9,6 +9,9 @@
  *   persisted copy and tells mounted screens to refetch.
  * - A response that started before a logout or an invalidation is never
  *   written back (it may describe the pre-mutation / previous-user state).
+ * - After a 429 ("slow down") the entry keeps `retryAt`: until then, non-forced
+ *   fetches (mount / focus / invalidation refetch) serve the cached data and
+ *   send nothing; forced ones (pull-to-refresh, Retry button) still go out.
  *
  * Keys are arrays, e.g. ['vets', ''] or ['appointments', { scope: 'past' }].
  * A prefix (['vets'] or 'vets') matches every key that starts with it.
@@ -16,6 +19,7 @@
  * Fetchers must resolve to plain JSON-serialisable data (not axios responses).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getRetryAfterMs, isRateLimited } from './rateLimit';
 
 const STORAGE_PREFIX = 'qc:v1:';
 // A persisted entry older than this is ignored (shown data would be too old).
@@ -58,6 +62,8 @@ const EMPTY = Object.freeze({
   invalidation: 0,
   // fetch seq numbers <= this were started before the last invalidation
   minSeq: 0,
+  // after a 429: no non-forced fetch before this time (ms epoch)
+  retryAt: 0,
 });
 
 // ── keys ──────────────────────────────────────────────────────────────────────
@@ -218,6 +224,7 @@ export const fetchQuery = (key, fetcher, { persist: shouldPersist = true } = {})
             hasData: true,
             updatedAt,
             error: null,
+            retryAt: 0,
             fetching: stillCurrent ? false : entry.fetching,
           });
           hydrated.add(fullKey);
@@ -232,7 +239,9 @@ export const fetchQuery = (key, fetcher, { persist: shouldPersist = true } = {})
         const stillCurrent = gen === generation && inflight.get(fullKey)?.seq === seq;
         if (stillCurrent) {
           inflight.delete(fullKey);
-          setEntry(fullKey, { error, fetching: false });
+          const patch = { error, fetching: false };
+          if (isRateLimited(error)) patch.retryAt = Date.now() + (getRetryAfterMs(error) || 0);
+          setEntry(fullKey, patch);
         }
         throw error;
       },
@@ -243,16 +252,30 @@ export const fetchQuery = (key, fetcher, { persist: shouldPersist = true } = {})
 
 /**
  * Return cached data when fresh, otherwise fetch. Checks the persisted copy
- * first. `force: true` always fetches.
+ * first. `force: true` always fetches. After a 429, a non-forced call sends
+ * nothing until the entry's `retryAt`: it returns the cached data (stale) or
+ * rejects with the 429 error when there is none.
  */
 export const ensureQuery = async (key, fetcher, { ttl = DEFAULT_TTL_MS, force = false, persist: p = true } = {}) => {
   if (!force) {
     await hydrateQuery(key);
     const entry = getQueryEntry(key);
     if (isFresh(entry, ttl)) return entry.data;
+    if (entry.retryAt > Date.now()) {
+      if (entry.hasData) return entry.data;
+      if (entry.error) throw entry.error;
+    }
   }
   return fetchQuery(key, fetcher, { persist: p });
 };
+
+/**
+ * Milliseconds until a 429's `retryAt` for this key has passed (0 when there is
+ * none). A screen whose refetch was held back by it (e.g. after the user's own
+ * change invalidated the key) refetches once after this delay, so the change
+ * still shows up without a pull-to-refresh.
+ */
+export const retryDelayOf = (key, now = Date.now()) => Math.max(0, (getQueryEntry(key).retryAt || 0) - now);
 
 /** Write data for a key directly (e.g. the result of a mutation). */
 export const setQueryData = (key, updater, { persist: shouldPersist = true } = {}) => {

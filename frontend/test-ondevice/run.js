@@ -25,6 +25,8 @@
  *   updater in-app updater (src/services/appUpdate*.js): manifest rules, download /
  *           resume / checksum / install flow, scripts/make-update-json.js
  *   serverAddress  runtime backend address (src/services/serverAddress.js)
+ *   rateLimit  HTTP 429 handling: Retry-After parsing, the axios client (friendly
+ *           message, no retry, cooldown for background requests), query cache retryAt
  *
  * Fixtures are produced by test-ondevice/tools/gen_fixtures.py (Python, uses
  * app.py itself). Exit code 1 when any check fails.
@@ -53,6 +55,7 @@ const SUITES = {
   inbox: require('./suites/inbox'),
   updater: require('./suites/updater'),
   serverAddress: require('./suites/serverAddress'),
+  rateLimit: require('./suites/rateLimit'),
 };
 
 async function main() {

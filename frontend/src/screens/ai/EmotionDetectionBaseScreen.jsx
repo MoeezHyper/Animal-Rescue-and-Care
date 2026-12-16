@@ -340,7 +340,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         throw new Error("The AI service returned an unexpected response.");
       }
       if (!mountedRef.current) return true;
-      setUnsaved(Boolean(saveError));
+      setUnsaved(saveError || false);
       setSaveId(queued?.id || null);
       setResult(prediction);
       // New scan saved — drop cached history so dashboards show it.
@@ -558,7 +558,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           {saveId ? (
             <SaveStatusNote state={save.state} message={save.message} onRetry={save.retry} onDiscard={save.discard} />
           ) : null}
-          {unsaved ? <UnsavedNote /> : null}
+          {unsaved ? <UnsavedNote error={unsaved} /> : null}
           <InfoNote>
             AI estimate from sound only — always consider your {petLabel}'s body language too.
           </InfoNote>

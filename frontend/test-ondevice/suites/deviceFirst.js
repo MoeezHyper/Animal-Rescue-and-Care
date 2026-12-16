@@ -82,9 +82,13 @@ function loadSources(state) {
       m._compile(code, file);
       return m.exports;
     };
+    // The real 429 helpers (pure), shared by api/index.js and aiHelpers.js.
+    const rateLimit = compile(path.join(FRONTEND, 'src/utils/rateLimit.js'));
+    stubs['../utils/rateLimit'] = rateLimit;
+    stubs['../../utils/rateLimit'] = rateLimit;
     const api = compile(path.join(FRONTEND, 'src/api/index.js'));
     const helpers = compile(path.join(FRONTEND, 'src/screens/ai/aiHelpers.js'));
-    return { api, helpers, restore };
+    return { api, helpers, rateLimit, restore };
   } catch (e) {
     restore();
     throw e;
@@ -94,7 +98,7 @@ function loadSources(state) {
 module.exports = async function deviceFirstSuite() {
   const s = new Suite('deviceFirst');
   const state = { supported: true, ondevice: {} };
-  const { api, helpers, restore } = loadSources(state);
+  const { api, helpers, rateLimit, restore } = loadSources(state);
 
   const t = async (name, fn) => {
     try {
@@ -252,10 +256,40 @@ module.exports = async function deviceFirstSuite() {
       const c = mk({ field: 'device_ocr', upload: async () => { throw new Error('Network Error'); } });
       await assert.rejects(api.runDeviceFirst(c.opts), /Network Error/);
     });
-    await t('4xx from backend (413 / 429) is thrown, not hidden', async () => {
+    await t('4xx from backend (413) is thrown, not hidden', async () => {
       state.ondevice = { run: async () => ({ ok: true, result: BREED }) };
-      const c = mk({ keepUnsaved: true, upload: async () => { throw httpErr(429, { message: 'Too many AI scans' }); } });
+      const c = mk({ keepUnsaved: true, upload: async () => { throw httpErr(413, { message: 'File too large' }); } });
+      await assert.rejects(api.runDeviceFirst(c.opts), /File too large/);
+    });
+    await t('429 on the save with keepUnsaved -> the finished device result is kept (saveError is the 429)', async () => {
+      state.ondevice = { run: async () => ({ ok: true, result: BREED }) };
+      const rl = Object.assign(httpErr(429, { message: 'Too many AI scans' }), { rateLimited: true, retryAfterMs: 30000 });
+      const r = await api.runDeviceFirst(mk({ keepUnsaved: true, upload: async () => { throw rl; } }).opts);
+      assert.equal(r.response, null);
+      assert.equal(r.engine, 'device');
+      assert.deepEqual(r.deviceResult, BREED);
+      assert.equal(r.saveError, rl);
+      // a synthetic (cooldown) 429 has no response: kept too
+      const syn = Object.assign(new Error('slow down'), { status: 429, rateLimited: true, retryAfterMs: 5000 });
+      const r2 = await api.runDeviceFirst(mk({ keepUnsaved: true, upload: async () => { throw syn; } }).opts);
+      assert.equal(r2.saveError, syn);
+      // without keepUnsaved (OCR) it is still thrown, with the server's message
+      const c = mk({ field: 'device_ocr', upload: async () => { throw rl; } });
+      state.ondevice = { run: async () => ({ ok: true, result: { text: 'x' } }) };
       await assert.rejects(api.runDeviceFirst(c.opts), /Too many AI scans/);
+    });
+    await t('429 with a background saver -> the save is queued (the queue waits out Retry-After), nothing uploaded now', async () => {
+      state.ondevice = { run: async () => ({ ok: true, result: BREED }) };
+      const queued = [];
+      const c = mk({
+        keepUnsaved: true,
+        upload: async () => { throw httpErr(429, { message: 'Too many AI scans' }); },
+        background: { enqueue: (payload) => { queued.push(payload); return { id: 'q1', status: 'pending', promise: new Promise(() => {}) }; } },
+      });
+      const r = await api.runDeviceFirst(c.opts);
+      assert.equal(r.save.id, 'q1');
+      assert.deepEqual(queued, [BREED]);
+      assert.deepEqual(c.calls, []);
     });
     await t('real device user error shape (status + Flask body) -> same UI as server', async () => {
       const body = {
@@ -435,6 +469,71 @@ module.exports = async function deviceFirstSuite() {
       assert.equal(posts.length, 2);
       assert.equal(posts[0][2].isCurrentUser, isCurrentUser);
       assert.equal('isCurrentUser' in posts[1][2], false);
+    });
+
+    // 429 ("slow down") from the fetch-based AI upload.
+    const res429 = (body, retryAfter) => ({
+      status: 429, ok: false, json: async () => body,
+      headers: new Headers(retryAfter == null ? {} : { 'Retry-After': String(retryAfter) }),
+    });
+    await t('aiUpload 429: not retried; err.rateLimited / retryAfterMs (Retry-After header) and the server message', async () => {
+      rateLimit.clearRateLimitCooldowns();
+      let sent = 0;
+      const body = { success: false, code: 'RATE_LIMITED', message: 'Too many uploads in a short time. Please wait 30 seconds and try again.', retryAfter: 30 };
+      const err = await withFetch(async () => { sent += 1; return res429(body, 30); },
+        () => settle(api.aiApi.detectDogBreed(new FormData())));
+      assert.equal(sent, 1, 'never re-sent');
+      assert.equal(err.status, 429);
+      assert.equal(err.rateLimited, true);
+      assert.equal(err.retryAfterMs, 30000);
+      assert.equal(err.message, body.message);
+      assert.equal(err.response.data.code, 'RATE_LIMITED');
+      const info = helpers.describeAiError(err, 'Dog');
+      assert.deepEqual(info, { code: 'rate_limited', title: 'Slow Down', message: body.message, inline: true });
+      rateLimit.clearRateLimitCooldowns();
+    });
+    await t('aiUpload 429 without a message or header: friendly text with the wait (never "HTTP 429"); body retryAfter used', async () => {
+      rateLimit.clearRateLimitCooldowns();
+      const err = await withFetch(async () => res429(null), () => settle(api.aiApi.detectCatEmotion(new FormData())));
+      assert.equal(err.retryAfterMs, 10000);
+      assert.doesNotMatch(err.message, /HTTP 429/);
+      assert.match(err.message, /wait 10 seconds/);
+      assert.match(helpers.describeAiError(err, 'cat').message, /wait 10 seconds/);
+      rateLimit.clearRateLimitCooldowns();
+      const err2 = await withFetch(async () => res429({ success: false, retryAfter: 45 }), () => settle(api.aiApi.detectCatEmotion(new FormData())));
+      assert.equal(err2.retryAfterMs, 45000);
+      assert.match(err2.message, /wait 45 seconds/);
+      rateLimit.clearRateLimitCooldowns();
+    });
+    await t('aiUpload cooldown: after a 429, background uploads get a local 429 (no request); user uploads are still sent', async () => {
+      rateLimit.clearRateLimitCooldowns();
+      let sent = 0;
+      await withFetch(async () => { sent += 1; return res429({ message: 'slow' }, 20); },
+        () => settle(api.aiApi.detectDogBreed(new FormData())));
+      assert.equal(sent, 1);
+      const bg = await withFetch(async () => { sent += 1; return jsonRes(200, {}); },
+        () => settle(api.aiApi.detectDogBreed(new FormData(), { isCurrentUser: () => true, background: true })));
+      assert.equal(sent, 1, 'background upload answered locally');
+      assert.equal(bg.status, 429);
+      assert.equal(bg.rateLimited, true);
+      assert.ok(bg.retryAfterMs > 0 && bg.retryAfterMs <= 20000, String(bg.retryAfterMs));
+      const fg = await withFetch(async () => { sent += 1; return jsonRes(200, { success: true }); },
+        () => api.aiApi.detectDogBreed(new FormData()));
+      assert.equal(sent, 2, 'a user upload is always sent');
+      assert.deepEqual(fg, { data: { success: true } });
+      rateLimit.clearRateLimitCooldowns();
+      await withFetch(async () => { sent += 1; return jsonRes(200, { success: true }); },
+        () => api.aiApi.detectDogBreed(new FormData(), { background: true }));
+      assert.equal(sent, 3, 'sent again once the cooldown is over');
+    });
+    await t('other statuses unchanged: 503 has no rateLimited / retryAfterMs; describeAiError as before', async () => {
+      rateLimit.clearRateLimitCooldowns();
+      const err = await withFetch(async () => jsonRes(503, { message: 'down' }), () => settle(api.aiApi.detectDogBreed(new FormData())));
+      assert.equal(err.status, 503);
+      assert.equal(err.rateLimited, undefined);
+      assert.equal(err.retryAfterMs, undefined);
+      assert.equal(helpers.describeAiError(err, 'dog').code, 'unavailable');
+      assert.equal(rateLimit.cooldowns.remaining('upload'), 0);
     });
 
     await t('device result without a result object -> server', async () => {

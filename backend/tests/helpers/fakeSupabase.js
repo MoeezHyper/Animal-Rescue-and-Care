@@ -3,6 +3,8 @@
 // AI and OCR controllers. It never talks to the network or a real database.
 //
 // Auth: a bearer token "tok-<user id>" signs in as that user (row in `users`).
+// A JWT-shaped token (header.payload.signature) whose payload `sub` is a known
+// user and whose signature is "valid" also signs in (rate-limit tests).
 const crypto = require('crypto');
 
 const TABLES = [
@@ -45,11 +47,14 @@ function createFake() {
   // selectDelayMs: every select waits this long (lets overlapping requests interleave).
   // missing: { tables: [..], columns: { table: [..] } } — schema objects that do not
   // exist yet (a migration not applied): queries touching them fail like PostgREST does.
-  const hooks = { insertError: null, uploadError: null, uploadDelayMs: 0, selectError: null, selectDelayMs: 0, missing: null };
+  // authError: every getUser call returns this error (e.g. a Supabase 5xx).
+  const hooks = { insertError: null, uploadError: null, uploadDelayMs: 0, selectError: null, selectDelayMs: 0, missing: null, authError: null };
   // Every select that ran: { table, cols } (tests count queries).
   log.selects = [];
   // Every update that ran: { table, payload, matched } (matched = rows changed).
   log.updates = [];
+  // Number of auth.getUser calls (rate-limit tests count Supabase Auth round trips).
+  log.getUser = 0;
   let lastTriggerMs = 0;
 
   const reset = (seed = {}) => {
@@ -59,6 +64,8 @@ function createFake() {
     log.removed.length = 0;
     log.selects.length = 0;
     log.updates.length = 0;
+    log.getUser = 0;
+    hooks.authError = null;
     hooks.missing = null;
     hooks.insertError = null;
     hooks.selectError = null;
@@ -265,7 +272,16 @@ function createFake() {
     from: (table) => new Query(table),
     auth: {
       getUser: async (token) => {
-        const id = String(token).startsWith('tok-') ? String(token).slice(4) : null;
+        log.getUser += 1;
+        if (hooks.authError) return { data: { user: null }, error: hooks.authError };
+        let id = String(token).startsWith('tok-') ? String(token).slice(4) : null;
+        const parts = String(token).split('.');
+        if (!id && parts.length === 3 && parts[2] === 'valid') {
+          try {
+            const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+            if (!payload.exp || payload.exp * 1000 > Date.now()) id = payload.sub;
+          } catch { /* not a JWT */ }
+        }
         const user = id && db.users.find((u) => u.id === id);
         return user
           ? { data: { user: { id: user.id, email: user.email, user_metadata: {} } }, error: null }

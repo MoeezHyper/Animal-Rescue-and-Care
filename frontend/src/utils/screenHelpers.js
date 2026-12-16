@@ -1,6 +1,7 @@
 // Small shared helpers for the module 7–12 screens (records, reports,
 // appointments, vaccinations, adoption, donations).
 import { useCallback, useEffect, useRef } from 'react';
+import { rateLimitMessage } from './rateLimit';
 
 // Android runs edge-to-edge (the window is not resized for the keyboard), so
 // KeyboardAvoidingView has to pad on both platforms. Where the window *is*
@@ -27,6 +28,7 @@ export const errorMessage = (err, fallback = 'Something went wrong. Please try a
   }
   if (!msg || GENERIC_AXIOS.test(msg)) {
     if (err.status >= 500) return 'The server ran into a problem. Please try again in a moment.';
+    if (err.status === 429) return rateLimitMessage(err.retryAfterMs);
     if (err.status === 404) return 'Not found — it may have been removed.';
     if (err.status === 403) return "You don't have permission to do that.";
     return fallback;

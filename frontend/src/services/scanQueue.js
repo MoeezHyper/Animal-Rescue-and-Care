@@ -7,9 +7,13 @@
 //     the scanned file (outside the picker's cache), so a scan survives an app
 //     restart, offline use and cache cleanup;
 //   - uploads one entry at a time, only for the signed-in user who made it;
-//   - retries network failures, timeouts, 5xx and 429 with exponential
-//     backoff, and gives up (status 'failed', kept for Retry / Discard) once an
-//     entry has been failing for MAX_AGE_MS;
+//   - retries network failures, timeouts and 5xx with exponential backoff, and
+//     gives up (status 'failed', kept for Retry / Discard) once an entry has
+//     been failing for MAX_AGE_MS;
+//   - honours a 429 ("slow down"): waits out Retry-After (plus jitter) without
+//     counting it as a failed attempt, and pauses the whole queue of that user
+//     meanwhile (the server's limit is per user, not per scan);
+//   - paces uploads at least UPLOAD_MIN_GAP_MS apart while draining;
 //   - re-submits without the device result when the backend rejects it
 //     (400 INVALID_DEVICE_RESULT: the server analyses the file itself);
 //   - waits for a new sign-in after a 401, drops entries the backend refuses
@@ -32,6 +36,15 @@ export const NUDGE_MIN_GAP_MS = 10000;
 // reachable again after a failed check, those scans are retried at once
 // instead of waiting out their backoff (up to an hour).
 export const PROBE_MS = 30000;
+// Minimum time between the starts of two uploads (at most 5 per 10 s while
+// draining a backlog; the backend allows 15 uploads per 10 s per user).
+export const UPLOAD_MIN_GAP_MS = 2000;
+// Never retry a rate-limited upload sooner than this, whatever Retry-After says.
+export const RATE_LIMIT_MIN_WAIT_MS = 5000;
+// Used when a 429 carries no Retry-After.
+export const RATE_LIMIT_DEFAULT_WAIT_MS = 10000;
+// Up to +20 % on top of Retry-After, so several phones don't come back in lockstep.
+export const RATE_LIMIT_JITTER = 0.2;
 
 const STORAGE_PREFIX = 'scanSync:v1:';
 export const INDEX_KEY = `${STORAGE_PREFIX}index`;
@@ -62,11 +75,21 @@ export const newClientId = (randomBytes) => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
+// Retry-After of a 429 in ms: err.retryAfterMs (set by the API layer), else
+// the body's retryAfter (seconds), else RATE_LIMIT_DEFAULT_WAIT_MS.
+const retryAfterOf = (err, data) => {
+  if (Number.isFinite(err?.retryAfterMs) && err.retryAfterMs > 0) return err.retryAfterMs;
+  const s = Number(data && typeof data === 'object' ? data.retryAfter : NaN);
+  if (Number.isFinite(s) && s > 0) return s * 1000;
+  return RATE_LIMIT_DEFAULT_WAIT_MS;
+};
+
 /**
  * What to do after a failed upload. Works for both error shapes the app's API
  * layer throws (aiUpload: err.response.{status,data}; axiosClient: err.status /
  * err.data).
- *   retry     no response (offline, timeout), 408, 429, 5xx
+ *   retry     no response (offline, timeout), 408, 429 (with retryAfterMs and
+ *             rateLimited: true), 5xx
  *   resubmit  400 INVALID_DEVICE_RESULT: send again without the device result
  *   auth      401 (the API layer already tried a token refresh)
  *   drop      any other 4xx (403/404 pet gone, 413 too large, 400/422 bad file…)
@@ -87,7 +110,12 @@ export const classifySaveError = (err) => {
   }
   if (status === 400 && code === 'INVALID_DEVICE_RESULT') return { kind: 'resubmit', network: false, status, code, message };
   if (status === 401) return { kind: 'auth', network: false, status, code, message };
-  if (status === 408 || status === 429 || status >= 500) return { kind: 'retry', network: false, status, code, message };
+  if (status === 429) {
+    return {
+      kind: 'retry', network: false, status, code, message, rateLimited: true, retryAfterMs: retryAfterOf(err, data),
+    };
+  }
+  if (status === 408 || status >= 500) return { kind: 'retry', network: false, status, code, message };
   return { kind: 'drop', network: false, status, code, message };
 };
 
@@ -105,6 +133,8 @@ export const describeSaveState = (entry, outcome) => {
   if (entry.status === 'failed') return 'failed';
   if (entry.status === 'saving') return 'saving';
   if (entry.waitingForAuth) return 'auth';
+  // Asked to slow down: still on its way, nothing for the user to do.
+  if (entry.lastError?.rateLimited) return 'saving';
   if (entry.lastError) return 'offline';
   return 'saving';
 };
@@ -200,6 +230,8 @@ export const toPendingRecord = (entry) => {
  * @param {() => string} [deps.newId]
  * @param {() => Promise<boolean>} [deps.probe]   cheap "is the server reachable?" check
  *   (e.g. GET /health), used every PROBE_MS while scans wait because the phone was offline
+ * @param {() => number} [deps.random]   0..1 (jitter after a 429)
+ * @param {number} [deps.minGapMs]   pacing between upload starts (UPLOAD_MIN_GAP_MS)
  */
 export function createScanQueue({
   storage,
@@ -212,6 +244,8 @@ export function createScanQueue({
   log = () => {},
   newId = () => newClientId(),
   probe = null,
+  random = Math.random,
+  minGapMs = UPLOAD_MIN_GAP_MS,
 } = {}) {
   const entries = new Map(); // id -> entry (in insertion order = oldest first)
   const outcomes = new Map(); // id -> { status: 'saved'|'dropped'|'discarded', data?, message?, entry }
@@ -227,6 +261,13 @@ export function createScanQueue({
   let lastProbe = -Infinity;
   let lastProbeFail = -Infinity; // when a reachability check last failed
   let probing = false;
+  let lastUploadAt = -Infinity; // start of the last upload (pacing)
+  // userId -> time before which none of that user's scans is sent (after a 429).
+  const pauses = new Map();
+  // Ids the user just tapped "Retry" on: sent first, and as the user's own
+  // request (not background), so the API layer's 429 cooldown doesn't answer
+  // it locally. Memory only: after a restart they are ordinary queued scans.
+  const manualRetries = new Set();
   let writeChain = Promise.resolve();
   let snapshot = Object.freeze([]);
 
@@ -290,6 +331,10 @@ export function createScanQueue({
           log('[scanSync] could not read the queue:', err?.message || err);
         }
         if (complete) sweepOrphans();
+        // A 429 pause outlives an app restart (entries keep their retryAt).
+        entries.forEach((e) => {
+          if (e.lastError?.rateLimited && e.lastError.retryAt) pauseUser(e.userId, e.lastError.retryAt);
+        });
         // Oldest first.
         const sorted = [...entries.values()].sort((a, b) => a.createdAt - b.createdAt);
         entries.clear();
@@ -373,6 +418,19 @@ export function createScanQueue({
   };
   const isDueCandidate = (e) => e.userId === activeUser && e.status === 'pending' && !e.waitingForAuth && e.prepared;
 
+  function pauseUser(userId, until) {
+    if (userId && until > (pauses.get(userId) || 0)) pauses.set(userId, until);
+  }
+  // Earliest time the next upload may start: after the signed-in user's 429
+  // pause and UPLOAD_MIN_GAP_MS after the previous upload started.
+  const gateAt = () => Math.max(lastUploadAt + minGapMs, (activeUser && pauses.get(activeUser)) || 0);
+  // A wake-up (foreground, nudge, retryAll, sign-in) never moves a scan before
+  // the time a 429 asked it to wait until.
+  const wakeAt = (e, t) => {
+    const retryAt = e.lastError?.retryAt;
+    return Number.isFinite(retryAt) && retryAt > t ? Math.max(e.nextAttemptAt || 0, retryAt) : t;
+  };
+
   // Scans waiting out a backoff because the phone was offline (not slow).
   const offlineWaiting = (t = now()) => [...entries.values()].filter((e) => isDueCandidate(e)
     && e.lastError?.network && !e.lastError.timeout && (e.nextAttemptAt || 0) > t);
@@ -429,7 +487,7 @@ export function createScanQueue({
       return;
     }
     const t = now();
-    const soonest = Math.min(...waiting.map((e) => e.nextAttemptAt || 0));
+    const soonest = Math.max(Math.min(...waiting.map((e) => e.nextAttemptAt || 0)), gateAt());
     let delay = Math.min(TICK_MS, Math.max(0, soonest - t));
     if (probe && offlineWaiting(t).length) delay = Math.min(delay, Math.max(0, lastProbe + PROBE_MS - t));
     schedule(delay);
@@ -437,6 +495,12 @@ export function createScanQueue({
 
   const nextDue = () => {
     const t = now();
+    if (t < gateAt()) return null;
+    for (const id of manualRetries) {
+      const e = entries.get(id);
+      if (!e || !isDueCandidate(e)) manualRetries.delete(id);
+      else if ((e.nextAttemptAt || 0) <= t) return e;
+    }
     for (const e of entries.values()) {
       if (isDueCandidate(e) && (e.nextAttemptAt || 0) <= t) return e;
     }
@@ -507,11 +571,13 @@ export function createScanQueue({
     if (activeUser !== e.userId) return;
 
     update(e, { status: 'saving' });
+    lastUploadAt = now();
     let response;
     let error;
     const owner = e.userId;
     try {
-      response = await upload(buildForm(e), { userId: owner, isCurrentUser: () => activeUser === owner });
+      const manual = manualRetries.delete(e.id);
+      response = await upload(buildForm(e), { userId: owner, isCurrentUser: () => activeUser === owner, background: !manual });
     } catch (err) {
       error = err || new Error('Upload failed');
     }
@@ -543,6 +609,23 @@ export function createScanQueue({
     }
     if (c.kind === 'auth') {
       update(cur, { status: 'pending', waitingForAuth: true, lastError });
+      return;
+    }
+    if (c.kind === 'retry' && c.rateLimited) {
+      // The server asked this user to slow down: not a failure of this scan.
+      // Wait Retry-After (+ jitter), without growing the backoff, and hold
+      // every other scan of the user back until then too.
+      if (now() - (cur.retryFrom || cur.createdAt) >= MAX_AGE_MS) {
+        log(`[scanSync] giving up on ${cur.id}: ${c.message}`);
+        update(cur, { status: 'failed', lastError: { ...lastError, rateLimited: true, gaveUp: true } });
+        emit({ type: 'failed', id: cur.id, entry: { ...cur } });
+        return;
+      }
+      const r = Math.min(1, Math.max(0, Number(random()) || 0));
+      const retryAt = now() + Math.round(Math.max(c.retryAfterMs, RATE_LIMIT_MIN_WAIT_MS) * (1 + RATE_LIMIT_JITTER * r));
+      pauseUser(owner, retryAt);
+      log(`[scanSync] rate limited; next upload in ${Math.round((retryAt - now()) / 1000)} s`);
+      update(cur, { status: 'pending', nextAttemptAt: retryAt, lastError: { ...lastError, rateLimited: true, retryAt } });
       return;
     }
     if (c.kind === 'retry') {
@@ -608,7 +691,7 @@ export function createScanQueue({
           if (e.userId !== next || e.status !== 'pending') return;
           if (e.waitingForAuth || (switched && e.lastError)) {
             e.waitingForAuth = false;
-            e.nextAttemptAt = t;
+            e.nextAttemptAt = wakeAt(e, t);
             writeEntry(e);
             touched = true;
           }
@@ -631,7 +714,7 @@ export function createScanQueue({
       }
       const t = now();
       entries.forEach((e) => {
-        if (e.userId === activeUser && e.status === 'pending' && e.lastError && !e.waitingForAuth) e.nextAttemptAt = t;
+        if (e.userId === activeUser && e.status === 'pending' && e.lastError && !e.waitingForAuth) e.nextAttemptAt = wakeAt(e, t);
       });
       kick();
     },
@@ -642,7 +725,8 @@ export function createScanQueue({
       if (!appActive || t - lastNudge < NUDGE_MIN_GAP_MS || current) return;
       let touched = false;
       entries.forEach((e) => {
-        if (e.userId === activeUser && e.status === 'pending' && e.lastError?.network && (e.nextAttemptAt || 0) > t) {
+        if (e.userId === activeUser && e.status === 'pending' && e.lastError?.network && (e.nextAttemptAt || 0) > t
+          && wakeAt(e, t) === t) {
           e.nextAttemptAt = t;
           touched = true;
         }
@@ -698,17 +782,22 @@ export function createScanQueue({
       return { id, status: 'pending', promise };
     },
 
-    /** Try one entry again now (also revives a 'failed' one). */
+    /**
+     * Try one entry again now (also revives a 'failed' one). The user's own
+     * "Retry" may go before a 429's Retry-After; another 429 reschedules it.
+     */
     retry(id) {
       const e = entries.get(id);
       if (!e || e.status === 'saving') return false;
       const t = now();
+      pauses.delete(e.userId);
+      manualRetries.add(id);
       update(e, { status: 'pending', nextAttemptAt: t, retryFrom: t, waitingForAuth: false });
       kick();
       return true;
     },
 
-    /** Try every entry of the signed-in user now. */
+    /** Try every entry of the signed-in user now (a 429's Retry-After still applies). */
     retryAll() {
       const t = now();
       let n = 0;
@@ -717,7 +806,7 @@ export function createScanQueue({
         // Like retry(id): also tries an entry that waited for a sign-in (the
         // owner is signed in now; the 401 may have been a one-off).
         Object.assign(e, {
-          status: 'pending', nextAttemptAt: t, retryFrom: e.status === 'failed' ? t : e.retryFrom, waitingForAuth: false,
+          status: 'pending', nextAttemptAt: wakeAt(e, t), retryFrom: e.status === 'failed' ? t : e.retryFrom, waitingForAuth: false,
         });
         writeEntry(e);
         n += 1;

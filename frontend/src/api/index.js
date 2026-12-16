@@ -6,6 +6,13 @@ import axiosClient, {
   refreshAccessToken,
 } from "./axiosClient";
 import { loadOnDevice, shouldRunOnDevice } from "../hooks/useOnDeviceAi";
+import {
+  cooldowns,
+  headerValue,
+  rateLimitedError,
+  rateLimitMessage,
+  retryAfterMsFrom,
+} from "../utils/rateLimit";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -46,8 +53,10 @@ const assertSameUser = (opts) => {
 /**
  * @param {string} path
  * @param {FormData} formData
- * @param {{ isCurrentUser?: () => boolean }} [opts]   background saves: stop
- *   (err.userChanged) as soon as the scan's owner is no longer signed in.
+ * @param {{ isCurrentUser?: () => boolean, background?: boolean }} [opts]   background
+ *   saves: stop (err.userChanged) as soon as the scan's owner is no longer
+ *   signed in, and get a local 429 (no request) while an earlier upload 429
+ *   is still cooling down.
  */
 const aiUpload = async (path, formData, opts) => {
   const maxAttempts = 3;
@@ -56,6 +65,14 @@ const aiUpload = async (path, formData, opts) => {
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     assertSameUser(opts);
+    if (opts?.background) {
+      const left = cooldowns.remaining("upload");
+      if (left > 0) {
+        const err = rateLimitedError(left);
+        err.background = true;
+        throw err;
+      }
+    }
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), AI_TIMEOUT_MS) : null;
     try {
@@ -88,14 +105,26 @@ const aiUpload = async (path, formData, opts) => {
       }
 
       if (!response.ok) {
+        // 429: never retried here; the caller (screen or scan queue) waits Retry-After.
+        const rateLimited = response.status === 429;
+        const retryAfterMs = rateLimited
+          ? retryAfterMsFrom({ header: headerValue(response.headers, "retry-after"), body: payload })
+          : null;
+        if (rateLimited) cooldowns.note("upload", retryAfterMs);
         const message =
-          payload?.message || payload?.error || `HTTP ${response.status}`;
+          payload?.message || payload?.error ||
+          (rateLimited ? rateLimitMessage(retryAfterMs) : `HTTP ${response.status}`);
         const httpError = new Error(message);
         // Expose the structured payload (e.g. 422 {error: 'image_mismatch'})
         // in the same place axios would, so screens can branch on it.
         httpError.status = response.status;
         httpError.code = payload?.error || null;
         httpError.response = { status: response.status, data: payload };
+        if (rateLimited) {
+          httpError.rateLimited = true;
+          httpError.retryAfterMs = retryAfterMs;
+          httpError.background = Boolean(opts?.background);
+        }
         throw httpError;
       }
 
@@ -159,9 +188,11 @@ export const reportApi = {
   getRescuers: () => axiosClient.get("/reports/rescuers"),
 };
 
+// `config` (optional, last argument): extra axios config, e.g. { background: true }
+// for requests no user is waiting for (see utils/rateLimit.js).
 export const appointmentApi = {
   // params: { scope: 'upcoming' | 'past', pet_id, status }
-  getAll: (params) => axiosClient.get("/appointments", { params }),
+  getAll: (params, config) => axiosClient.get("/appointments", { ...config, params }),
   getOne: (id) => axiosClient.get(`/appointments/${id}`),
   // data: { pet_id, vet_id, appointment_date (slot.start), reason }
   create: (data) => axiosClient.post("/appointments", data),
@@ -189,7 +220,7 @@ export const vaccinationApi = {
   suggest: (petId, params) =>
     axiosClient.get(`/vaccinations/${petId}/suggest`, { params }),
   // Overdue / due within 30 days / not started, across the user's own pets
-  getUpcoming: () => axiosClient.get("/vaccinations/upcoming"),
+  getUpcoming: (config) => axiosClient.get("/vaccinations/upcoming", config),
   getRecord: (id) => axiosClient.get(`/vaccinations/record/${id}`),
   // `data` may be a plain object or FormData (with an optional `certificate` image)
   add: (data) => axiosClient.post("/vaccinations", data, uploadConfig(data)),
@@ -270,6 +301,7 @@ export const ocrApi = {
       headers: { "Content-Type": "multipart/form-data" },
       timeout: 180000,
       ...(opts?.isCurrentUser ? { isCurrentUser: opts.isCurrentUser } : {}),
+      ...(opts?.background ? { background: true } : {}),
     });
   },
   list: (params) => axiosClient.get("/ocr", { params }),
@@ -295,10 +327,10 @@ export const adminApi = {
 };
 
 export const notificationApi = {
-  list: (params) => axiosClient.get("/notifications", { params }),
+  list: (params, config) => axiosClient.get("/notifications", { ...config, params }),
   // Inbox read state shared across the user's devices ({ supported: false } until the DB migration runs).
-  getReadState: () => axiosClient.get("/notifications/read-state"),
-  putReadState: (body) => axiosClient.put("/notifications/read-state", body),
+  getReadState: (config) => axiosClient.get("/notifications/read-state", config),
+  putReadState: (body, config) => axiosClient.put("/notifications/read-state", body, config),
 };
 
 // ─── On-device first ──────────────────────────────────────────────────────────
@@ -388,8 +420,10 @@ const withDeviceTimeout = (promise) =>
     );
   });
 
-// The backend could not be reached or failed (offline, timeout, 5xx).
-const isSaveUnavailable = (err) => !err?.response || err.response.status >= 500;
+// The backend could not be reached, failed (offline, timeout, 5xx) or asked
+// to slow down (429): the phone's finished result is kept, never thrown away.
+const isSaveUnavailable = (err) =>
+  !err?.response || err.response.status >= 500 || err.response.status === 429;
 
 /**
  * Run an AI task on the phone first, then upload the file + result.

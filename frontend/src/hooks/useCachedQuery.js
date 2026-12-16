@@ -4,6 +4,7 @@ import {
   DEFAULT_TTL_MS,
   ensureQuery,
   getQueryEntry,
+  retryDelayOf,
   serializeKey,
   setQueryData,
   subscribeQuery,
@@ -81,15 +82,24 @@ export function useCachedQuery(
   );
 
   // Invalidated after a mutation while this screen is visible → refetch now.
-  // (When it isn't, the focus effect above refetches on return.)
+  // (When it isn't, the focus effect above refetches on return.) While a 429's
+  // Retry-After is still running that refetch serves the cached data, so it is
+  // tried once more when the wait is over (never sooner, and only once).
   const { invalidation } = entry;
   const lastInvalidation = useRef(invalidation);
   useEffect(() => {
     const bumped = invalidation > lastInvalidation.current;
     // Also follows resets (key change, logout wipe) without refetching for them.
     lastInvalidation.current = invalidation;
-    if (bumped && focusedRef.current) run(false).catch(() => {});
-  }, [invalidation, run]);
+    if (!bumped || !focusedRef.current) return undefined;
+    run(false).catch(() => {});
+    const wait = keyStr == null ? 0 : retryDelayOf(keyStr);
+    if (!wait) return undefined;
+    const timer = setTimeout(() => {
+      if (focusedRef.current && mountedRef.current) run(false).catch(() => {});
+    }, wait + 50);
+    return () => clearTimeout(timer);
+  }, [invalidation, run, keyStr]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);

@@ -8,7 +8,9 @@
 //
 // poll: refetch every minute while the host screen is focused and the app is
 // in the foreground (the bell on the dashboards and the inbox screen). Frozen
-// tabs blur, so polling stops there. Nothing runs while signed out.
+// tabs blur, so polling stops there. Nothing runs while signed out. After a
+// 429 the poll and the foreground refetch wait out Retry-After; polls and the
+// read-state sync are background requests (never toasted, see utils/rateLimit).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -24,6 +26,8 @@ import {
   createFreshGate,
   deviceItemsFromScans,
   mergeInbox,
+  shouldPollTick,
+  shouldRefetchOnResume,
   staleReadMarks,
 } from '../utils/notificationInbox';
 import {
@@ -38,8 +42,8 @@ import {
 const POLL_MS = 60_000;
 // Back in the foreground: refetch when the feed is older than this.
 const RESUME_STALE_MS = 30_000;
-// While the last fetch failed (offline), poll only every Nth tick.
-const POLL_TICKS_WHILE_FAILING = 5;
+// Background work: a 429 is never toasted and holds similar requests back.
+const BACKGROUND = Object.freeze({ background: true });
 const EMPTY = Object.freeze([]);
 // fresh=1 on pull-to-refresh and on the first fetch after the user's own action
 // (an invalidation of ['notifications']); shared by every mounted copy of the hook.
@@ -53,8 +57,8 @@ setReadSyncTransport({
     const scope = getQueryCacheScope();
     return scope && scope !== 'anon' ? scope : null;
   },
-  get: () => notificationApi.getReadState().then((r) => r.data),
-  put: (body) => notificationApi.putReadState(body).then((r) => r.data),
+  get: () => notificationApi.getReadState(BACKGROUND).then((r) => r.data),
+  put: (body) => notificationApi.putReadState(body, BACKGROUND).then((r) => r.data),
 });
 // Pending read marks go up when the app leaves the foreground; coming back
 // pulls what the user's other devices marked (both throttled / no-ops when idle).
@@ -80,7 +84,8 @@ export function useNotificationInbox({ poll = false } = {}) {
     const force = forceRef.current;
     forceRef.current = false;
     const fresh = freshGate.begin({ force, invalidation: getQueryEntry(qk.notifications()).invalidation });
-    return notificationApi.list(fresh ? { fresh: 1 } : undefined).then((r) => ({
+    // Only pull-to-refresh is the user's own request; polls and focus fetches are background.
+    return notificationApi.list(fresh ? { fresh: 1 } : undefined, force ? undefined : BACKGROUND).then((r) => ({
       items: r.data?.items || [],
       server_time: r.data?.server_time || null,
       warnings: r.data?.warnings || [],
@@ -183,11 +188,16 @@ export function useNotificationInbox({ poll = false } = {}) {
       const timer = setInterval(() => {
         if (AppState.currentState !== 'active') return;
         ticks += 1;
-        if (failingRef.current && ticks % POLL_TICKS_WHILE_FAILING !== 0) return;
+        const { retryAt } = getQueryEntry(qk.notifications());
+        if (!shouldPollTick({ ticks, failing: failingRef.current, retryAt, now: Date.now() })) return;
         refetchRef.current();
       }, POLL_MS);
       const sub = AppState.addEventListener('change', (state) => {
-        if (state === 'active' && Date.now() - (updatedAtRef.current || 0) > RESUME_STALE_MS) refetchRef.current();
+        if (state !== 'active') return;
+        const { retryAt } = getQueryEntry(qk.notifications());
+        if (shouldRefetchOnResume({ updatedAt: updatedAtRef.current, staleMs: RESUME_STALE_MS, retryAt, now: Date.now() })) {
+          refetchRef.current();
+        }
       });
       return () => {
         clearInterval(timer);

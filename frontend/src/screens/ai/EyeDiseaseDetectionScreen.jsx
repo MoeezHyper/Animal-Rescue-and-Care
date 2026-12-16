@@ -131,7 +131,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         throw new Error("The AI service returned an unexpected response.");
       }
       if (!mountedRef.current) return;
-      setUnsaved(Boolean(saveError));
+      setUnsaved(saveError || false);
       setSaveId(queued?.id || null);
       setResult(prediction);
       // New scan saved — drop cached history so dashboards show it.
@@ -379,7 +379,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
           {saveId ? (
             <SaveStatusNote state={save.state} message={save.message} onRetry={save.retry} onDiscard={save.discard} />
           ) : null}
-          {unsaved ? <UnsavedNote /> : null}
+          {unsaved ? <UnsavedNote error={unsaved} /> : null}
           <InfoNote>AI screening only — not a diagnosis. Please confirm with a veterinarian.</InfoNote>
         </ResultCard>
       )}

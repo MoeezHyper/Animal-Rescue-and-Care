@@ -32,6 +32,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
+import { isRateLimited } from "../../utils/rateLimit";
 import {
   AnimatedPressable,
   Badge,
@@ -477,9 +478,17 @@ export function OnDeviceBadge({ result, style }) {
   return <Badge label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={style} />;
 }
 
-// The phone analysed the file but the backend was unreachable, so the scan
-// isn't in the history.
-export function UnsavedNote({ style }) {
+// The phone analysed the file but the backend was unreachable (or asked to
+// slow down: 429), so the scan isn't in the history. `error`: the save error.
+export function UnsavedNote({ error, style }) {
+  if (isRateLimited(error)) {
+    return (
+      <InfoNote icon="time-outline" style={style}>
+        Analysed on this device, but not saved to your history (too many requests just now — please wait a moment
+        before scanning again).
+      </InfoNote>
+    );
+  }
   return (
     <InfoNote icon="cloud-offline-outline" style={style}>
       Analysed on this device, but not saved to your history (no connection).

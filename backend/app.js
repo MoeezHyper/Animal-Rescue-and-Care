@@ -22,6 +22,7 @@ const notificationRoutes = require('./routes/notifications');
 const { health } = require('./controllers/healthController');
 const { describeError, logError } = require('./utils/http');
 const { MAX_FILE_MB } = require('./middleware/upload');
+const { ipGlobalLimiter, debugIpLogger, debugIpEnabled } = require('./middleware/rateLimits');
 
 const app = express();
 
@@ -30,6 +31,16 @@ const app = express();
 if (process.env.TRUST_PROXY) {
   const v = process.env.TRUST_PROXY;
   app.set('trust proxy', /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v);
+  // "true" trusts every X-Forwarded-For entry, so req.ip becomes the left-most
+  // one, which the client writes itself: every per-IP limit (flood guard,
+  // failed sign-in, email check) could then be dodged with a forged header.
+  if (v === 'true') {
+    console.warn('[rate-limit] TRUST_PROXY=true lets clients choose their own IP via X-Forwarded-For; use a hop count such as TRUST_PROXY=1.');
+  }
+} else if (process.env.RENDER) {
+  // On Render without TRUST_PROXY, req.ip is Render's proxy, so every user
+  // would share one per-IP bucket.
+  console.warn('[rate-limit] Running on Render without TRUST_PROXY: all clients share one IP for the per-IP limits. Set TRUST_PROXY=1.');
 }
 
 // ─── Security ────────────────────────────────────────────────────────────────
@@ -44,6 +55,8 @@ app.use(cors({
   origin: corsOrigins.length === 0 || corsOrigins.includes('*') ? '*' : corsOrigins,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
+  // Lets Expo web read the rate-limit headers (native apps can anyway).
+  exposedHeaders: ['Retry-After', 'RateLimit', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'RateLimit-Policy'],
 }));
 
 // ─── Response compression ───────────────────────────────────────────────────
@@ -56,6 +69,13 @@ app.use(compression({ threshold: 1024 }));
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 }
+
+// ─── Global per-IP flood guard (L1) ─────────────────────────────────────────
+// Before the body parsers, routers, verifyToken and multer, so a flood is
+// rejected before any parsing or Supabase call. /health is never limited.
+// Per-user limits live in verifyToken (middleware/rateLimits.js).
+if (debugIpEnabled) app.use(debugIpLogger);
+app.use(ipGlobalLimiter);
 
 // ─── Body parsers ────────────────────────────────────────────────────────────
 // Files go through multer (multipart); JSON bodies are small form data.

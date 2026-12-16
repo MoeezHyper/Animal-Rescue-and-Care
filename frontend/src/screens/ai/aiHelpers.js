@@ -7,6 +7,7 @@ import {
   isNetworkError,
 } from "../../api/axiosClient";
 import { keepModelsWhile } from "../../hooks/useOnDeviceAi";
+import { isRateLimited, rateLimitMessage } from "../../utils/rateLimit";
 
 // MIME types the backend's multer filter accepts (backend/middleware/upload.js).
 const IMAGE_MIME_BY_EXT = {
@@ -231,6 +232,15 @@ export const describeAiError = (err, petLabel = "pet") => {
     return { code: "network", title: "No Connection", message: NETWORK_ERROR_MESSAGE };
   }
 
+  // Too many requests in a short time (429): the server's wait message.
+  if (isRateLimited(err)) {
+    return {
+      code: "rate_limited",
+      title: "Slow Down",
+      message: data.message || err?.message || rateLimitMessage(err?.retryAfterMs),
+      inline: true,
+    };
+  }
   if (status === 413) {
     return { code: "too_large", title: "File Too Large", message: "Please choose a smaller file." };
   }

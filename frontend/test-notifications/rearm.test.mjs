@@ -10,6 +10,14 @@ import assert from "node:assert/strict";
 const FRONT = process.env.UTILS_DIR || fileURLToPath(new URL("../src/utils/", import.meta.url));
 
 const asyncStore = new Map();
+// Every reminder API call (name, args); __rateLimited makes them answer 429 like the API layer.
+const apiCalls = [];
+const apiCall = (name, args) => {
+  apiCalls.push([name, args]);
+  if (globalThis.__rateLimited) {
+    throw Object.assign(new Error("You're doing that a bit too quickly."), { status: 429, rateLimited: true, retryAfterMs: 30000 });
+  }
+};
 globalThis.__stubs = {
   "react-native": { Platform: { OS: "android" } },
   "@react-native-async-storage/async-storage": {
@@ -20,8 +28,8 @@ globalThis.__stubs = {
   },
   supabase: { supabase: { auth: { getSession: async () => ({ data: { session: globalThis.__session } }) } } },
   api: {
-    vaccinationApi: { getUpcoming: async () => { if (globalThis.__offline) throw new Error("offline"); return { data: { vaccinations: globalThis.__vacc || [] } }; } },
-    appointmentApi: { getAll: async () => { if (globalThis.__offline) throw new Error("offline"); return { data: { appointments: globalThis.__appts || [] } }; } },
+    vaccinationApi: { getUpcoming: async (...args) => { apiCall("getUpcoming", args); if (globalThis.__offline) throw new Error("offline"); return { data: { vaccinations: globalThis.__vacc || [] } }; } },
+    appointmentApi: { getAll: async (...args) => { apiCall("getAll", args); if (globalThis.__offline) throw new Error("offline"); return { data: { appointments: globalThis.__appts || [] } }; } },
   },
   donationFormat: { formatRs: (n) => `Rs ${n}` },
 };
@@ -100,6 +108,7 @@ registerHooks({
 const appt = await import(pathToFileURL(FRONT + "appointmentReminders.js").href);
 const vacc = await import(pathToFileURL(FRONT + "vaccineReminders.js").href);
 const don = await import(pathToFileURL(FRONT + "donationNotifications.js").href);
+const resync = await import(pathToFileURL(FRONT + "reminderResync.js").href);
 
 const U1 = "user-1", U2 = "user-2";
 const login = (uid, tok) => (globalThis.__session = { user: { id: uid }, access_token: tok });
@@ -166,6 +175,37 @@ test("FIX: force stop + offline cold start -> refresh re-arms from the store", a
   assert.deepEqual(r1, []); assert.deepEqual(r2, []);
   assert.equal(armed("appointment").length, 2);
   assert.equal(armed("vaccination").length, 2);
+});
+
+test("429 on the periodic resync: background requests, existing reminders kept (like offline), never rejects", async () => {
+  forceStop();
+  apiCalls.length = 0;
+  globalThis.__rateLimited = true;
+  let ran;
+  try {
+    ran = await resync.resyncReminders(U1, { force: true });
+  } finally {
+    globalThis.__rateLimited = false;
+  }
+  assert.equal(ran, true);
+  assert.deepEqual(apiCalls.map(([n]) => n).sort(), ["getAll", "getUpcoming"]);
+  const getAll = apiCalls.find(([n]) => n === "getAll")[1];
+  assert.deepEqual(getAll, [{ scope: "upcoming" }, { background: true }]);
+  assert.deepEqual(apiCalls.find(([n]) => n === "getUpcoming")[1], [{ background: true }]);
+  assert.equal(armed("appointment").length, 2, "re-armed from the store");
+  assert.equal(armed("vaccination").length, 2);
+  // A user action (after booking) is not background work. (Offline, so the
+  // reminders armed above stay as they are for the next tests.)
+  apiCalls.length = 0;
+  globalThis.__offline = true;
+  try {
+    await appt.refreshAppointmentReminders(U1);
+    await vacc.refreshVaccineReminders(U1);
+  } finally {
+    globalThis.__offline = false;
+  }
+  assert.deepEqual(apiCalls.map(([, a]) => a), [[{ scope: "upcoming" }, undefined], [undefined]]);
+  resync.resyncReminders.reset();
 });
 
 test("vaccine: 7d-before + due-day at 09:00 local on channel 'vaccinations'", async () => {

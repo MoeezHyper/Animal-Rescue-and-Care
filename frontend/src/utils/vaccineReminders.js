@@ -254,9 +254,12 @@ export function syncVaccineReminders(items, userId) {
   return queue;
 }
 
-/** Fetch the upcoming list and resync. Use after adding / editing / deleting a record. */
-export async function refreshVaccineReminders(userId) {
-  const res = await safe(() => vaccinationApi.getUpcoming());
+/**
+ * Fetch the upcoming list and resync. Use after adding / editing / deleting a record.
+ * `background: true` (periodic resync): a 429 is handled like offline.
+ */
+export async function refreshVaccineReminders(userId, { background = false } = {}) {
+  const res = await safe(() => vaccinationApi.getUpcoming(background ? { background: true } : undefined));
   const list = res?.data?.vaccinations;
   if (!Array.isArray(list)) {
     // Offline / server error: keep what we have, but make sure it is armed.

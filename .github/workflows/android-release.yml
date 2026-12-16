@@ -119,7 +119,7 @@ jobs:
       run:
         working-directory: frontend
     env:
-      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || secrets.EXPO_PUBLIC_API_URL }}
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       EXPO_PUBLIC_UPDATE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/update.json
@@ -247,9 +247,21 @@ jobs:
           APK=android/app/build/outputs/apk/release/app-release.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --print-certs "$APK" | tee certs.txt
-          GOT=$(sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' certs.txt | tr -d ': ' | tr 'A-F' 'a-f')
-          WANT=$(echo "$CERT" | tr -d ': ' | tr 'A-F' 'a-f')
-          [ -n "$GOT" ] && [ "$GOT" = "$WANT" ] || { echo "::error::APK is not signed with the release key"; exit 1; }
+          # apksigner prints "Signer #1 certificate SHA-256 digest: ..." or, depending on version and signing
+          # schemes, "V2 Signer: certificate SHA-256 digest: ..." (one line per scheme). Collect them all;
+          # every line must name the same single certificate.
+          GOT=$(sed -n -E 's/.*certificate SHA-256 digest:[[:space:]]*//p' certs.txt | tr -d ': \r' | tr 'A-F' 'a-f' | sort -u)
+          if [ "$(printf '%s\n' "$GOT" | grep -c . || true)" -gt 1 ]; then
+            echo "::error::APK has more than one signing certificate: $(echo $GOT)"; exit 1
+          fi
+          # Accept the fingerprint as keytool prints it ("SHA256: 74:0B:..."), with or without the label.
+          WANT=$(printf '%s' "$CERT" | sed -E 's/^[[:space:]]*SHA-?256[[:space:]]*:?//I' | tr -d ': \r\n\t' | tr 'A-F' 'a-f')
+          echo "APK certificate SHA-256:        ${GOT:-<none>}"
+          echo "ANDROID_CERT_SHA256 normalised: ${WANT:-<empty>}"
+          if ! printf '%s' "$WANT" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::ANDROID_CERT_SHA256 is not a SHA-256 fingerprint (${#WANT} hex chars, need 64). Copy the SHA256 line from keytool -list -v, not the SHA1 line."; exit 1
+          fi
+          [ -n "$GOT" ] && [ "$GOT" = "$WANT" ] || { echo "::error::APK is not signed with the release key. APK certificate $GOT, ANDROID_CERT_SHA256 $WANT. Check that ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_ALIAS are the key whose fingerprint you saved."; exit 1; }
           "$BT/aapt2" dump badging "$APK" > badging_full.txt   # no `| head`: SIGPIPE + pipefail would fail the step
           head -1 badging_full.txt | tee badging.txt
           grep -q "name='com.animalrescue.care'" badging.txt

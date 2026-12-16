@@ -7,7 +7,8 @@
 //   60-day prune, 500 cap), local-day grouping and relative times (built
 //   from local-date helpers, so they hold in any TZ; run with
 //   TZ=Asia/Karachi for the clinic zone), role-aware routes (same shape as
-//   notificationLogic.routeForTarget), unread filter, the per-user store.
+//   notificationLogic.routeForTarget), unread filter, the per-user store,
+//   polling after a 429 (skipped until retryAt) and the stale-error toast rule.
 const path = require('path');
 const Module = require('module');
 const assert = require('assert/strict');
@@ -425,6 +426,58 @@ module.exports = async function inboxSuite() {
     await running;
     assert.equal(Q.getQueryEntry(KEY).fetching, false);
     await Q.clearQueryCache();
+  });
+
+  // ── polling after a 429 ──
+  await t('shouldPollTick: skipped until retryAt after a 429; while failing only every 5th tick', async () => {
+    const now = 1_000_000;
+    assert.equal(I.POLL_TICKS_WHILE_FAILING, 5);
+    assert.equal(I.shouldPollTick({ ticks: 1, now }), true);
+    assert.equal(I.shouldPollTick({ ticks: 1, failing: true, now }), false);
+    assert.equal(I.shouldPollTick({ ticks: 5, failing: true, now }), true);
+    // 429 with Retry-After 150 s: ticks at +60 s and +120 s are skipped, +180 s polls
+    const retryAt = now + 150_000;
+    const polled = [1, 2, 3].map((k) => I.shouldPollTick({ ticks: k, retryAt, now: now + k * 60_000 }));
+    assert.deepEqual(polled, [false, false, true]);
+    // even a 5th tick (failing) waits for retryAt
+    assert.equal(I.shouldPollTick({ ticks: 5, failing: true, retryAt, now: now + 60_000 }), false);
+    // both rules at once after retryAt
+    assert.equal(I.shouldPollTick({ ticks: 4, failing: true, retryAt, now: now + 200_000 }), false);
+    assert.equal(I.shouldPollTick({ ticks: 10, failing: true, retryAt, now: now + 200_000 }), true);
+  });
+  await t('shouldRefetchOnResume: stale feed refetched on return, unless a 429 asked to wait', async () => {
+    const now = 5_000_000;
+    assert.equal(I.shouldRefetchOnResume({ updatedAt: now - 31_000, staleMs: 30_000, now }), true);
+    assert.equal(I.shouldRefetchOnResume({ updatedAt: now - 10_000, staleMs: 30_000, now }), false);
+    assert.equal(I.shouldRefetchOnResume({ updatedAt: 0, staleMs: 30_000, now }), true);
+    assert.equal(I.shouldRefetchOnResume({ updatedAt: now - 31_000, staleMs: 30_000, retryAt: now + 1, now }), false);
+    assert.equal(I.shouldRefetchOnResume({ updatedAt: now - 31_000, staleMs: 30_000, retryAt: now, now }), true);
+  });
+  await t('shouldToastStaleError: background 429s never toast; a pulled 429 toasts at most once per 30 s; other errors as before', async () => {
+    const RL = load('src/utils/rateLimit.js');
+    const now = 10_000_000;
+    const rl = { status: 429, rateLimited: true, message: 'wait' };
+    const bg = { ...rl, background: true };
+    assert.equal(RL.shouldToastStaleError(null), false);
+    assert.equal(RL.shouldToastStaleError({ status: 503 }), true, 'other errors unchanged (background or not)');
+    assert.equal(RL.shouldToastStaleError({ status: 503, background: true }), true);
+    assert.equal(RL.shouldToastStaleError({ isNetworkError: true }, { userInitiated: false }), true);
+    assert.equal(RL.shouldToastStaleError(rl, { userInitiated: false, now }), false, 'poll / focus refetch');
+    assert.equal(RL.shouldToastStaleError(bg, { userInitiated: true, now }), false, 'flagged background');
+    assert.equal(RL.shouldToastStaleError(rl, { userInitiated: true, now }), true, 'pull-to-refresh');
+    assert.equal(RL.shouldToastStaleError(rl, { userInitiated: true, now, lastRateLimitToastAt: now - 10_000 }), false, 'throttled');
+    assert.equal(RL.shouldToastStaleError(rl, { userInitiated: true, now, lastRateLimitToastAt: now - 30_000 }), true);
+    // a 60 s poll failing with 429 for 10 minutes: zero toasts
+    let toasts = 0;
+    let last = -Infinity;
+    for (let k = 0; k < 10; k++) {
+      const err = { ...bg };
+      if (RL.shouldToastStaleError(err, { userInitiated: !err.background, now: now + k * 60_000, lastRateLimitToastAt: last })) {
+        toasts += 1;
+        last = now + k * 60_000;
+      }
+    }
+    assert.equal(toasts, 0);
   });
 
   // ── read store (AsyncStorage faked) ──

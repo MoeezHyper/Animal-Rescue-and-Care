@@ -130,7 +130,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
       // (A background save does this itself once it is stored.)
       if (response) await Promise.all([invalidatePetsCache(), invalidateAICache(petId)]).catch(() => {});
       if (!mountedRef.current) return;
-      setUnsaved(Boolean(saveError));
+      setUnsaved(saveError || false);
       setSaveId(queued?.id || null);
       setResult(data);
     } catch (err) {
@@ -330,7 +330,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
               </Text>
             </View>
           )}
-          {unsaved ? <UnsavedNote /> : null}
+          {unsaved ? <UnsavedNote error={unsaved} /> : null}
           <InfoNote>AI estimate from a single photo — a vet or DNA test gives the final word.</InfoNote>
         </ResultCard>
       )}

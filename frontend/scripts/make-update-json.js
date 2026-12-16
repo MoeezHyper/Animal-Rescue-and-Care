@@ -46,7 +46,7 @@ function hashFile(file) {
 }
 
 const normalizeCert = (cert) => {
-  const hex = String(cert || '').replace(/[:\s]/g, '').toLowerCase();
+  const hex = String(cert || '').replace(/^\s*SHA-?256\s*:?/i, '').replace(/[:\s]/g, '').toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error('--cert must be a SHA-256 fingerprint (64 hex digits, colons allowed)');
   return hex;
 };

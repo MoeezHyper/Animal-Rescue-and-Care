@@ -256,9 +256,13 @@ export function syncAppointmentReminders(appointments, userId) {
   return queue;
 }
 
-/** Fetch upcoming appointments and resync. Use after booking / cancelling. */
-export async function refreshAppointmentReminders(userId) {
-  const res = await safe(() => appointmentApi.getAll({ scope: "upcoming" }));
+/**
+ * Fetch upcoming appointments and resync. Use after booking / cancelling.
+ * `background: true` (periodic resync): a 429 is handled like offline.
+ */
+export async function refreshAppointmentReminders(userId, { background = false } = {}) {
+  const res = await safe(() =>
+    appointmentApi.getAll({ scope: "upcoming" }, background ? { background: true } : undefined));
   const list = res?.data?.appointments;
   if (!Array.isArray(list)) {
     // Offline / server error: keep what we have, but make sure it is armed.

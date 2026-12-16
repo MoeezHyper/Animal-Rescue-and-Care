@@ -10,6 +10,7 @@ import { clearVaccineReminders } from "../utils/vaccineReminders";
 import { clearQueryCache, setQueryCacheScope } from "../utils/queryCache";
 import { scanSync } from "../services/scanSync";
 import { subscribeServerAddress } from "../services/serverAddress";
+import { clearRateLimitCooldowns, getRetryAfterMs } from "../utils/rateLimit";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -20,7 +21,8 @@ const APP_SCHEME = "animalrescue";
 // backend is briefly unreachable — every request is still checked server-side.
 const ROLE_CACHE_PREFIX = "auth:role:";
 const KNOWN_ROLES = ["user", "vet", "ngo", "admin"];
-// Retry delays after a transient /auth/me failure (503, 5xx, timeout, offline).
+// Retry delays after a transient /auth/me failure (503, 5xx, 429, timeout,
+// offline). After a 429 the delay is at least the server's Retry-After.
 const ROLE_RETRY_DELAYS_MS = [3000, 8000, 20000, 45000];
 
 const createAppRedirectUrl = (path) =>
@@ -44,6 +46,8 @@ export const AuthProvider = ({ children }) => {
   const roleFetchFailedRef = useRef(false);
   const roleRetryTimer = useRef(null);
   const roleRetryAttempt = useRef(0);
+  // Last signed-in user id (a different account clears the 429 cooldowns).
+  const lastUserIdRef = useRef(null);
   // Bumped on every handleSession call so a slow, older call (e.g. still
   // waiting on /auth/me) can't overwrite a newer state such as a sign-out.
   const sessionSeq = useRef(0);
@@ -225,7 +229,11 @@ export const AuthProvider = ({ children }) => {
     const cacheKey = userId ? `${ROLE_CACHE_PREFIX}${userId}` : null;
     try {
       // Short timeout so a slow/offline backend doesn't stall sign-in.
-      const { data } = await axiosClient.get("/auth/me", { timeout: 8000 });
+      // Retries are background work: held back locally while a 429 cools down.
+      const { data } = await axiosClient.get("/auth/me", {
+        timeout: 8000,
+        ...(isRetry ? { background: true } : {}),
+      });
       if (requestId !== profileRequestId.current) return;
       const nextRole = KNOWN_ROLES.includes(data?.user?.role) ? data.user.role : "user";
       roleFetchFailedRef.current = false;
@@ -240,9 +248,9 @@ export const AuthProvider = ({ children }) => {
         setRole("user");
         return;
       }
-      // Transient (503 "Authentication service unavailable", 5xx, timeout,
-      // offline): keep the last known role for this account and try again,
-      // instead of showing a vet/NGO/admin the pet-owner UI all session.
+      // Transient (503 "Authentication service unavailable", 5xx, 429 "slow
+      // down", timeout, offline): keep the last known role for this account and
+      // try again, instead of showing a vet/NGO/admin the pet-owner UI all session.
       roleFetchFailedRef.current = true;
       let cached = null;
       if (cacheKey) {
@@ -256,8 +264,9 @@ export const AuthProvider = ({ children }) => {
       setRole(KNOWN_ROLES.includes(cached) ? cached : "user");
       const delay = ROLE_RETRY_DELAYS_MS[roleRetryAttempt.current];
       if (delay !== undefined) {
-        roleRetryAttempt.current += 1;
-        roleRetryTimer.current = setTimeout(retryProfileRole, delay);
+        // A 429 answered locally (cooldown, nothing was sent) doesn't use up a retry.
+        if (!err?.synthetic) roleRetryAttempt.current += 1;
+        roleRetryTimer.current = setTimeout(retryProfileRole, Math.max(delay, getRetryAfterMs(err) || 0));
       }
     }
   };
@@ -272,6 +281,9 @@ export const AuthProvider = ({ children }) => {
     // user can read it, and wipe it whenever nobody is signed in (logout,
     // expired refresh token, account switch).
     if (userObj?.id) {
+      // The server's request limits are per user: another account starts clean.
+      if (lastUserIdRef.current && lastUserIdRef.current !== String(userObj.id)) clearRateLimitCooldowns();
+      lastUserIdRef.current = String(userObj.id);
       setQueryCacheScope(userObj.id);
     } else {
       setQueryCacheScope(null);

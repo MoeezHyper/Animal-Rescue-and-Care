@@ -165,6 +165,28 @@ export function createFreshGate() {
   };
 }
 
+// ── Polling ──────────────────────────────────────────────────────────────
+
+// While the last fetch failed (offline), poll only every Nth tick.
+export const POLL_TICKS_WHILE_FAILING = 5;
+
+/**
+ * Should poll tick number `ticks` (1, 2, …) fetch the feed?
+ *   - never before `retryAt` (the server answered 429: wait out Retry-After);
+ *   - while the last fetch failed, only every POLL_TICKS_WHILE_FAILING-th tick.
+ */
+export function shouldPollTick({ ticks, failing = false, retryAt = 0, now = Date.now() } = {}) {
+  if (retryAt && now < retryAt) return false;
+  if (failing && ticks % POLL_TICKS_WHILE_FAILING !== 0) return false;
+  return true;
+}
+
+/** Back in the foreground: refetch when the feed is older than `staleMs`, unless a 429 asked to wait. */
+export function shouldRefetchOnResume({ updatedAt = 0, staleMs, retryAt = 0, now = Date.now() } = {}) {
+  if (retryAt && now < retryAt) return false;
+  return now - (updatedAt || 0) > staleMs;
+}
+
 // ── Read state ───────────────────────────────────────────────────────────
 
 const readMap = (state) => (state && state.read && typeof state.read === 'object' ? state.read : null);

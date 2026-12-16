@@ -36,6 +36,11 @@ const startHarness = async () => {
   process.env.SUPABASE_URL = 'https://fake.supabase.co';
   process.env.SUPABASE_SERVICE_KEY = 'test-key';
   process.env.FLASK_AI_URL = `http://127.0.0.1:${flask.port}`;
+  // The fake tokens are "tok-<id>", not JWTs; the rate-limit tests turn this back on.
+  process.env.AUTH_JWT_PRECHECK ??= '0';
+  // Functional tests must never depend on the rate limits (the rate-limit
+  // tests set explicit small limits instead).
+  process.env.RATE_LIMIT_MULTIPLIER ??= '10';
 
   // Swap the Supabase client before any controller loads it.
   const fake = createFake();
@@ -48,9 +53,12 @@ const startHarness = async () => {
   });
   const base = `http://127.0.0.1:${server.address().port}`;
 
+  // A user may carry its own `token` (e.g. jwtFor(user)); default "tok-<id>".
+  const auth = (user) => ({ Authorization: `Bearer ${user.token || `tok-${user.id}`}` });
+
   /** POST multipart/JSON as `user` (a users row). Returns { status, body }. */
   const post = async (url, body, user) => {
-    const headers = { Authorization: `Bearer tok-${user.id}` };
+    const headers = auth(user);
     const init = { method: 'POST', headers };
     if (body instanceof FormData) init.body = body;
     else if (body !== undefined) {
@@ -63,14 +71,14 @@ const startHarness = async () => {
 
   /** GET as `user` (a users row; omit for no token). Returns { status, body }. */
   const get = async (url, user) => {
-    const headers = user ? { Authorization: `Bearer tok-${user.id}` } : {};
+    const headers = user ? auth(user) : {};
     const res = await fetch(base + url, { headers });
     return { status: res.status, body: await res.json().catch(() => null) };
   };
 
   /** Any method with an optional JSON body as `user` (omit for no token). Returns { status, body }. */
   const send = async (method, url, body, user) => {
-    const headers = user ? { Authorization: `Bearer tok-${user.id}` } : {};
+    const headers = user ? auth(user) : {};
     const init = { method, headers };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
@@ -100,4 +108,13 @@ const form = (field, { bytes = Buffer.from('fake-bytes'), type = 'image/jpeg', n
   return fd;
 };
 
-module.exports = { startHarness, form };
+/**
+ * A JWT-shaped token for `user` that the fake Supabase accepts (signature
+ * "valid"). `sig` other than "valid" makes a forged token; `exp` in seconds.
+ */
+const jwtFor = (user, { exp = Math.floor(Date.now() / 1000) + 3600, sig = 'valid', sub = user?.id, extra = {} } = {}) => {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc({ sub, exp, role: 'authenticated', ...extra })}.${sig}`;
+};
+
+module.exports = { startHarness, form, jwtFor };
