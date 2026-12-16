@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
-import { aiApi } from "../../api/index";
-import { Badge, Button, Screen, ScreenHeader } from "../../ui";
+import { aiApi, runDeviceFirst } from "../../api/index";
+import { Badge, Button, Screen, ScreenHeader, fadeIn } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
 import { invalidateAICache } from "../../utils/petHealthCache";
+import { backgroundSaver, useScanSaveStatus } from "../../services/scanSync";
+import { useOnDevicePrewarm } from "../../hooks/useOnDeviceAi";
 import {
   pickImageAsset,
   imageFilePart,
@@ -20,10 +22,13 @@ import {
   AnalyzingCard,
   ImageDropZone,
   InfoNote,
+  OnDeviceBadge,
   ResultCard,
   ResultHero,
+  SaveStatusNote,
   ScoreBar,
   TipBox,
+  UnsavedNote,
   confLabel,
   confTone,
 } from "./aiUi";
@@ -46,9 +51,16 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   const petEmoji = petType === "dog" ? "🐶" : "🐱";
   const [imageAsset, setImageAsset] = useState(null);
   const imageUri = imageAsset?.uri || null;
+  // Load the models while the screen is open and analyse a picked photo ahead of the tap.
+  useOnDevicePrewarm({ feature: "eye", species: petType, uri: imageUri });
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorNote, setErrorNote] = useState(null);
+  // On-device result the backend couldn't save (offline).
+  const [unsaved, setUnsaved] = useState(false);
+  // On-device result being saved in the background (services/scanSync).
+  const [saveId, setSaveId] = useState(null);
+  const save = useScanSaveStatus(saveId);
   const mountedRef = useRef(true);
   // Refs, not state: a fast double tap fires before `loading` re-renders.
   const analyzingRef = useRef(false);
@@ -70,6 +82,8 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
         setImageAsset(asset);
         setResult(null);
         setErrorNote(null);
+        setUnsaved(false);
+        setSaveId(null);
       }
     } finally {
       pickingRef.current = false;
@@ -86,23 +100,43 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
     analyzingRef.current = true;
     setResult(null);
     setErrorNote(null);
+    setUnsaved(false);
+    setSaveId(null);
     setLoading(true);
     try {
-      const formData = new FormData();
-      formData.append("image", imageFilePart(imageAsset, "eye"));
-      if (petId) formData.append("pet_id", petId);
-      const response =
-        petType === "cat"
-          ? await aiApi.detectCatEyeDisease(formData)
-          : await aiApi.detectDogEyeDisease(formData);
-      const prediction = extractPrediction(response.data);
+      // On the phone when possible: the result shows at once and the photo +
+      // result are uploaded in the background, so the scan is saved to the
+      // pet's history exactly as before. Otherwise the server analyses it.
+      const imagePart = imageFilePart(imageAsset, "eye");
+      const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
+        runOnDevice: (ondevice) => ondevice.detectEyeDisease(petType, imageUri),
+        buildForm: () => {
+          const formData = new FormData();
+          formData.append("image", imagePart);
+          if (petId) formData.append("pet_id", petId);
+          return formData;
+        },
+        upload: petType === "cat" ? aiApi.detectCatEyeDisease : aiApi.detectDogEyeDisease,
+        keepUnsaved: true,
+        background: backgroundSaver({
+          endpoint: `ai/eye-disease/${petType}`,
+          fileField: "image",
+          file: imagePart,
+          fields: { pet_id: petId },
+          meta: { predictionType: `eye_disease_${petType}` },
+        }),
+      });
+      const prediction = response ? extractPrediction(response.data) : { ...deviceResult, engine: "device" };
       if (!prediction?.disease) {
         throw new Error("The AI service returned an unexpected response.");
       }
       if (!mountedRef.current) return;
+      setUnsaved(Boolean(saveError));
+      setSaveId(queued?.id || null);
       setResult(prediction);
       // New scan saved — drop cached history so dashboards show it.
-      Promise.resolve(invalidateAICache(petId)).catch(() => {});
+      // (A background save does this itself once it is stored.)
+      if (response) Promise.resolve(invalidateAICache(petId)).catch(() => {});
     } catch (err) {
       if (!mountedRef.current) return;
       const info = describeAiError(err, `${petLabel} eye`);
@@ -284,6 +318,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
                 icon="speedometer-outline"
               />
             ) : null}
+            <OnDeviceBadge result={result} />
           </ResultHero>
 
           <View style={styles.blockGap}>
@@ -301,7 +336,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
 
           {!isHealthy && (
             <Animated.View
-              entering={FadeIn.delay(300).duration(260)}
+              entering={fadeIn(160, 220)}
               style={[styles.alertBox, { backgroundColor: theme.errorSoft, borderRadius: radius.md }]}
             >
               <View style={styles.alertHeader}>
@@ -341,6 +376,10 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
             </View>
           )}
 
+          {saveId ? (
+            <SaveStatusNote state={save.state} message={save.message} onRetry={save.retry} onDiscard={save.discard} />
+          ) : null}
+          {unsaved ? <UnsavedNote /> : null}
           <InfoNote>AI screening only — not a diagnosis. Please confirm with a veterinarian.</InfoNote>
         </ResultCard>
       )}

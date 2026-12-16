@@ -1,10 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { Screen, BackButton, Card, Input, Button, Mascot, PawIcon } from '../../ui';
+import { Screen, BackButton, Card, Input, Button, Mascot, PawIcon, enter, popCute } from '../../ui';
 import { getErrorMessage } from '../../api/axiosClient';
 
 // "──── or ────" separator between email sign-in and Google.
@@ -94,20 +94,20 @@ export default function LoginScreen({ navigation }) {
       {/* Hero */}
       <View style={[styles.header, !canGoBack && styles.headerNoBack]}>
         <Animated.View
-          entering={ZoomIn.springify().damping(14)}
+          entering={popCute()}
           style={[styles.mascotHalo, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft }]}
         >
           <Mascot name="paw" size={92} />
         </Animated.View>
         <Animated.Text
-          entering={FadeInDown.delay(120).springify().damping(18)}
+          entering={enter(40)}
           style={[type.h1, styles.center, { color: theme.text }]}
           accessibilityRole="header"
         >
           Welcome Back 👋
         </Animated.Text>
         <Animated.Text
-          entering={FadeInDown.delay(180).springify().damping(18)}
+          entering={enter(80)}
           style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
         >
           Sign in to the Integrated Animal Welfare and Rescue System
@@ -115,7 +115,7 @@ export default function LoginScreen({ navigation }) {
       </View>
 
       {/* Form */}
-      <Animated.View entering={FadeInDown.delay(240).springify().damping(18)}>
+      <Animated.View entering={enter(120)}>
         <Card padding={18} style={styles.formCard}>
           <Input
             label="Email"
@@ -159,7 +159,7 @@ export default function LoginScreen({ navigation }) {
         </Card>
       </Animated.View>
 
-      <Animated.View entering={FadeInDown.delay(320).springify().damping(18)}>
+      <Animated.View entering={enter(160)}>
         <OrDivider />
 
         {/* Google OAuth */}

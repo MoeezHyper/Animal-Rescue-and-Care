@@ -25,8 +25,10 @@ import {
   AnimatedPressable,
   usePressScale,
   enteringFor,
+  useEntranceAllowed,
 } from "../../ui";
-import { DashboardHero, VaccineBadge, greetingFor } from "./DashboardKit";
+import { DashboardHero, VaccineBadge, greetingFor, mascotForSpecies } from "./DashboardKit";
+import { NotificationBell } from "../../components/NotificationBell";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
 const EMPTY_LIST = [];
@@ -82,9 +84,12 @@ function PetCard({ pet, health, index, onPress }) {
 // Dashed "Add pet" card at the end of the strip.
 function AddPetCard({ index, onPress }) {
   const { theme, type, radius } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.96);
+  const { animatedStyle, handlers } = usePressScale(0.97);
+  // Same once-per-screen entrance as the pet cards next to it.
+  const preset = enteringFor(index);
+  const allowed = useEntranceAllowed(!!preset);
   return (
-    <Animated.View entering={enteringFor(index)} style={styles.addWrap}>
+    <Animated.View entering={allowed ? preset : undefined} style={styles.addWrap}>
       <AnimatedPressable
         onPress={onPress}
         {...handlers}
@@ -108,7 +113,7 @@ function AddPetCard({ index, onPress }) {
 // One of the three equal options inside the featured AI card.
 function CheckOption({ check, onPress }) {
   const { theme, type, radius } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.95);
+  const { animatedStyle, handlers } = usePressScale(0.96);
   const fg = theme.pastel.lavender.fg;
   const Icon = check.family === "mci" ? MaterialCommunityIcons : Ionicons;
   return (
@@ -232,6 +237,14 @@ export default function UserDashboardScreen({ navigation }) {
 
   const firstPet = pets[0];
 
+  // Hero bubble: the owner's own pet instead of a stock cartoon. The first pet
+  // in the list (the API returns the most recently added first; the same pet
+  // the AI card below talks about) — photo if it has one, otherwise the
+  // mascot for its species; no pets → the brand paw. Empty while the pets
+  // request is still loading, so the bubble never flips dog → photo.
+  const heroPet = petsSettled ? firstPet || null : null;
+  const heroPetPhoto = heroPet && heroPet.avatar_url ? heroPet.avatar_url : null;
+
   // Live subtitles for the Care rows.
   const vetSubtitle = nextAppt ? `Next: ${formatDateTime(nextAppt.appointment_date)}` : "Book a check-up";
   let vaccSubtitle = "Shots and boosters";
@@ -251,7 +264,12 @@ export default function UserDashboardScreen({ navigation }) {
         kicker={`${greeting.text} ${greeting.emoji}`}
         title={displayName}
         subtitle={todayLabel()}
-        mascot="dog"
+        mascot={heroPet ? mascotForSpecies(heroPet.species) : "paw"}
+        avatar={heroPetPhoto ? { uri: heroPetPhoto, name: heroPet.name, species: heroPet.species } : undefined}
+        bubblePending={!petsSettled}
+        onBubblePress={heroPet ? () => openPet(heroPet) : undefined}
+        bubbleAccessibilityLabel={heroPet ? `Open ${heroPet.name || "your pet"}'s profile` : undefined}
+        action={<NotificationBell />}
       />
 
       {loadError ? (

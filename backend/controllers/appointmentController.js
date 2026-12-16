@@ -6,6 +6,7 @@ const { fail, handleError } = require('../utils/http');
 const { isUuid } = require('../utils/validation');
 const cache = require('../utils/cache');
 const { TTL, keys } = require('../utils/cacheKeys');
+const caps = require('../utils/schemaCaps');
 
 const SELECT = '*, pets(name, species), owner:users!owner_id(name, email), vet:users!vet_id(name, email)';
 const MAX_BOOKING_DAYS_AHEAD = 90;
@@ -224,8 +225,23 @@ const updateAppointment = async (req, res) => {
     if (!Object.keys(updates).length) return fail(res, 400, 'Nothing to update');
     updates.updated_at = new Date().toISOString();
 
-    const { data, error } = await supabase.from('appointments')
+    // Every cancel path (owner, assigned vet, admin) records who cancelled and
+    // when (migration 005), so the other side's inbox can say who did it.
+    // Before the migration these columns don't exist and are left out.
+    const cancelling = updates.status === 'cancelled' && appt.status !== 'cancelled';
+    if (cancelling && (await caps.has('cancelAudit')) !== false) {
+      updates.cancelled_by = req.user.id;
+      updates.cancelled_at = updates.updated_at;
+    }
+    const save = () => supabase.from('appointments')
       .update(updates).eq('id', appt.id).select(SELECT).single();
+    let { data, error } = await save();
+    if (error && updates.cancelled_by && caps.isMissingSchema(error)) {
+      caps.markMissing('cancelAudit');
+      delete updates.cancelled_by;
+      delete updates.cancelled_at;
+      ({ data, error } = await save());
+    }
     if (isUniqueViolation(error)) return fail(res, 409, SLOT_TAKEN, { code: 'slot_unavailable' });
     if (error) throw error;
     res.json({ success: true, appointment: data });

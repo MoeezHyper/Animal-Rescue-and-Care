@@ -3,13 +3,13 @@ import {
   View, Text, StyleSheet, Pressable, Alert, KeyboardAvoidingView, ScrollView, BackHandler, Keyboard, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeIn, FadeOut, SlideInDown, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../context/ThemeContext';
 import { reportApi } from '../api/index';
-import { Button, Badge, Input, AnimatedPressable, usePressScale } from '../ui';
+import { Button, Badge, Input, AnimatedPressable, usePressScale, sheetIn, fadeIn } from '../ui';
 import { TRANSITIONS, noteRequired, transitionLabel } from '../utils/streetReports';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { invalidateReportQueries } from '../utils/queryKeys';
@@ -21,8 +21,8 @@ import { invalidateReportQueries } from '../utils/queryKeys';
  * overlay View keeps key events with the focused TextInput.
  * Render it as the last child of a full-screen container. Android back and a
  * tap on the backdrop call onRequestClose.
- * The scrim fades in and the sheet springs up (Reanimated, UI thread); the
- * whole overlay fades out when it closes.
+ * The scrim fades in and the sheet slides up on an eased curve (Reanimated, UI
+ * thread, no overshoot); the whole overlay fades out when it closes.
  */
 export function SheetOverlay({ visible, onRequestClose, children }) {
   const { theme } = useTheme();
@@ -56,7 +56,7 @@ export function SheetOverlay({ visible, onRequestClose, children }) {
           accessibilityLabel="Close"
         />
         <Animated.View
-          entering={SlideInDown.springify().damping(20).stiffness(190)}
+          entering={sheetIn()}
           style={styles.sheetWrap}
         >
           {children}
@@ -86,7 +86,7 @@ const STATUS_ICON = {
   closed: 'archive-outline',
 };
 
-// One selectable status transition (radio-style row with a springy press).
+// One selectable status transition (radio-style row with a subtle press).
 function StatusOption({ label, status, selected, onPress }) {
   const { theme, type, radius } = useTheme();
   const { animatedStyle, handlers } = usePressScale(0.97);
@@ -114,7 +114,7 @@ function StatusOption({ label, status, selected, onPress }) {
       <Text style={[type.bodyStrong, styles.flex, { color: selected ? tone.fg : theme.text }]}>{label}</Text>
       <View style={[styles.radio, { borderColor: selected ? tone.fg : theme.borderStrong }]}>
         {selected ? (
-          <Animated.View entering={ZoomIn.springify().damping(14)} style={[styles.radioDot, { backgroundColor: tone.fg }]} />
+          <Animated.View entering={fadeIn(0, 120)} style={[styles.radioDot, { backgroundColor: tone.fg }]} />
         ) : null}
       </View>
     </AnimatedPressable>

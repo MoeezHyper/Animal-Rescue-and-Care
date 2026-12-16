@@ -1,9 +1,11 @@
 import axiosClient, {
-  API_BASE_URL,
+  getApiBaseUrl,
   NETWORK_ERROR_MESSAGE,
   TIMEOUT_ERROR_MESSAGE,
+  notifyNetworkSuccess,
   refreshAccessToken,
 } from "./axiosClient";
+import { loadOnDevice, shouldRunOnDevice } from "../hooks/useOnDeviceAi";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -29,19 +31,38 @@ const isTransientNetworkError = (err) => {
   );
 };
 
-const aiUpload = async (path, formData) => {
+// A background save (services/scanSync) belongs to the user who made the scan:
+// it must never be sent, or re-sent after a network retry / token refresh,
+// once someone else is signed in.
+const userChangedError = () => {
+  const err = new Error("Signed in as a different user; the scan waits for its owner.");
+  err.userChanged = true;
+  return err;
+};
+const assertSameUser = (opts) => {
+  if (opts?.isCurrentUser && !opts.isCurrentUser()) throw userChangedError();
+};
+
+/**
+ * @param {string} path
+ * @param {FormData} formData
+ * @param {{ isCurrentUser?: () => boolean }} [opts]   background saves: stop
+ *   (err.userChanged) as soon as the scan's owner is no longer signed in.
+ */
+const aiUpload = async (path, formData, opts) => {
   const maxAttempts = 3;
   let lastError;
   let authRetried = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    assertSameUser(opts);
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), AI_TIMEOUT_MS) : null;
     try {
       const authHeader = axiosClient.defaults.headers.common?.Authorization;
       const headers = authHeader ? { Authorization: authHeader } : {};
 
-      const response = await fetch(`${API_BASE_URL}${path}`, {
+      const response = await fetch(`${getApiBaseUrl()}${path}`, {
         method: "POST",
         headers,
         body: formData,
@@ -56,10 +77,10 @@ const aiUpload = async (path, formData) => {
       }
 
       // Expired access token: refresh once and resend (same as axiosClient).
-      if (response.status === 401 && !authRetried) {
+      if (response.status === 401 && !authRetried && !(opts?.isCurrentUser && !opts.isCurrentUser())) {
         authRetried = true;
         const token = await refreshAccessToken();
-        if (token) {
+        if (token && !(opts?.isCurrentUser && !opts.isCurrentUser())) {
           axiosClient.defaults.headers.common["Authorization"] = `Bearer ${token}`;
           attempt -= 1; // don't count the auth retry
           continue;
@@ -78,10 +99,12 @@ const aiUpload = async (path, formData) => {
         throw httpError;
       }
 
+      notifyNetworkSuccess();
       // Keep same shape as axios responses to avoid screen-level refactors.
       return { data: payload };
     } catch (err) {
       lastError = err;
+      if (err?.userChanged) break;
       if (err?.name === "AbortError") {
         // Timed out — retrying would just multiply the wait.
         lastError = new Error(TIMEOUT_ERROR_MESSAGE);
@@ -236,11 +259,19 @@ export const nutritionApi = {
 
 export const ocrApi = {
   // OCR of multi-page PDFs can take a while, so uploads/reprocess get a long timeout.
-  upload: (formData) =>
-    axiosClient.post("/ocr/upload", formData, {
+  // opts.isCurrentUser: background saves (services/scanSync), see aiUpload.
+  upload: (formData, opts) => {
+    try {
+      assertSameUser(opts);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return axiosClient.post("/ocr/upload", formData, {
       headers: { "Content-Type": "multipart/form-data" },
       timeout: 180000,
-    }),
+      ...(opts?.isCurrentUser ? { isCurrentUser: opts.isCurrentUser } : {}),
+    });
+  },
   list: (params) => axiosClient.get("/ocr", { params }),
   getRecord: (id) => axiosClient.get(`/ocr/record/${id}`),
   updateRecord: (id, data) => axiosClient.patch(`/ocr/record/${id}`, data),
@@ -250,15 +281,222 @@ export const ocrApi = {
 };
 
 export const aiApi = {
-  detectCatEmotion: (formData) => aiUpload("/ai/emotion/cat", formData),
-  detectDogEmotion: (formData) => aiUpload("/ai/emotion/dog", formData),
-  detectCatEyeDisease: (formData) => aiUpload("/ai/eye-disease/cat", formData),
-  detectDogEyeDisease: (formData) => aiUpload("/ai/eye-disease/dog", formData),
-  detectCatBreed: (formData) => aiUpload("/ai/breed/cat", formData),
-  detectDogBreed: (formData) => aiUpload("/ai/breed/dog", formData),
+  detectCatEmotion: (formData, opts) => aiUpload("/ai/emotion/cat", formData, opts),
+  detectDogEmotion: (formData, opts) => aiUpload("/ai/emotion/dog", formData, opts),
+  detectCatEyeDisease: (formData, opts) => aiUpload("/ai/eye-disease/cat", formData, opts),
+  detectDogEyeDisease: (formData, opts) => aiUpload("/ai/eye-disease/dog", formData, opts),
+  detectCatBreed: (formData, opts) => aiUpload("/ai/breed/cat", formData, opts),
+  detectDogBreed: (formData, opts) => aiUpload("/ai/breed/dog", formData, opts),
   getHistory: (params) => axiosClient.get("/ai/predictions", { params }),
 };
 
 export const adminApi = {
   getHealthOverview: () => axiosClient.get("/admin/health-overview"),
+};
+
+export const notificationApi = {
+  list: (params) => axiosClient.get("/notifications", { params }),
+  // Inbox read state shared across the user's devices ({ supported: false } until the DB migration runs).
+  getReadState: () => axiosClient.get("/notifications/read-state"),
+  putReadState: (body) => axiosClient.put("/notifications/read-state", body),
+};
+
+// ─── On-device first ──────────────────────────────────────────────────────────
+// AI scans and OCR run on the phone when this build can (src/ondevice). The
+// file is still uploaded together with the result (`device_result` /
+// `device_ocr`) so the backend stores it in history exactly as before, just
+// without calling the AI server — in the background (services/scanSync) when
+// the screen passes `background`, so the result shows as soon as the phone
+// has it. Anything the phone can't handle falls back to the normal server upload.
+
+// Safety net only: src/ondevice already turns slow runs into a fallback
+// (45 s images, 60 s audio, 120 s documents). A stuck native call must still
+// never leave the user behind a spinner.
+const DEVICE_TIMEOUT_MS = 150000;
+
+// Flask error keys a device rejection maps to, with the status the backend
+// answers them with (backend aiController USER_INPUT_ERROR_STATUS).
+const DEVICE_USER_ERROR_STATUS = {
+  audio_mismatch: 422,
+  image_mismatch: 422,
+  species_mismatch: 422,
+  no_detection: 422,
+  low_confidence: 422,
+  no_text: 422,
+  invalid_input: 400,
+  empty_file: 400,
+};
+// Native module codes (E_PDF_PASSWORD, …) that mean "this file is unusable".
+const NATIVE_INVALID_INPUT = ["pdf_password", "pdf_empty", "pdf_corrupt", "image_decode", "audio_decode"];
+// Device OCR failures the backend can record exactly like a server OCR failure.
+const OCR_DEVICE_ERRORS = ["no_text", "invalid_input"];
+
+/**
+ * Flask error key of a device rejection. Prefers the Flask body the device
+ * layer attaches ({ error, message, code, ...extra }); otherwise maps the code
+ * (Flask key, Flask CODE or native E_* code).
+ */
+const deviceErrorKey = (outcome) => {
+  const bodyKey = outcome?.body?.error;
+  if (typeof bodyKey === "string" && bodyKey) return bodyKey.toLowerCase();
+  const key = String(outcome?.code || "").trim().toLowerCase().replace(/^e_/, "");
+  return NATIVE_INVALID_INPUT.includes(key) ? "invalid_input" : key || "invalid_input";
+};
+
+/**
+ * Error shaped like aiUpload's HTTP error for the same server response, so a
+ * screen's existing error handling (describeAiError) shows the same UI.
+ * The backend forwards Flask's body as { success: false, ...body, error, code, message }.
+ */
+const deviceUserError = (outcome) => {
+  // eslint-disable-next-line no-unused-vars
+  const { ok, code, message: _m, userError, fallback, status: _s, body: _b, timings, cause, ...extra } = outcome;
+  const body = outcome.body && typeof outcome.body === "object" ? outcome.body : extra;
+  const key = deviceErrorKey(outcome);
+  const status = DEVICE_USER_ERROR_STATUS[key] || outcome.status || 422;
+  const message = body.message || outcome.message || "The uploaded file could not be analysed.";
+  const data = {
+    success: false,
+    ...body, // e.g. detected_species / expected_species, as Flask sends them
+    error: key,
+    code: body.code || key.toUpperCase(),
+    message,
+  };
+  const err = new Error(data.message);
+  err.status = status;
+  err.code = key;
+  err.engine = "device";
+  err.response = { status, data };
+  return err;
+};
+
+const withDeviceTimeout = (promise) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => resolve({ ok: false, fallback: true, code: "device_timeout", message: "On-device analysis took too long." }),
+      DEVICE_TIMEOUT_MS,
+    );
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+
+// The backend could not be reached or failed (offline, timeout, 5xx).
+const isSaveUnavailable = (err) => !err?.response || err.response.status >= 500;
+
+/**
+ * Run an AI task on the phone first, then upload the file + result.
+ *
+ * @param {object} opts
+ * @param {(ondevice) => Promise<object>} opts.runOnDevice  e.g. (od) => od.detectBreed("dog", uri)
+ * @param {() => FormData} opts.buildForm   a fresh form with the file and fields
+ * @param {(FormData) => Promise<{data}>} opts.upload   the existing API call
+ * @param {string} [opts.field]   "device_result" (AI) or "device_ocr" (OCR)
+ * @param {boolean} [opts.sendUserErrors]   OCR: send device rejections to the
+ *   backend, which records them exactly like a server OCR failure
+ * @param {boolean} [opts.keepUnsaved]   AI: if the backend can't be reached,
+ *   still return the phone's result (not saved to history)
+ * @param {{ enqueue: (payload) => { id, status, promise } } | null} [opts.background]
+ *   save in the background instead of waiting for the upload
+ *   (services/scanSync backgroundSaver). Used only when the phone produced the
+ *   result (or an OCR no_text the backend records): it is queued and returned
+ *   at once. The server path, fallbacks and user errors are unchanged.
+ * @param {(stage: "device"|"save"|"server") => void} [opts.onStage]
+ * @returns {Promise<{ response, engine: "device"|"server", deviceResult?, deviceError?, saveError?, save? }>}
+ *   response is null when keepUnsaved kicked in (see saveError) or the save was
+ *   queued (`save`: { id, status: "pending", promise }; deviceError is the OCR
+ *   failure payload when the phone found no text).
+ * @throws the same errors as `upload`, or a device rejection shaped like one.
+ */
+export const runDeviceFirst = async ({
+  runOnDevice,
+  buildForm,
+  upload,
+  field = "device_result",
+  sendUserErrors = false,
+  keepUnsaved = false,
+  background = null,
+  onStage,
+}) => {
+  const viaServer = async () => {
+    onStage?.("server");
+    return { response: await upload(buildForm()), engine: "server" };
+  };
+
+  if (!(await shouldRunOnDevice())) return viaServer();
+
+  onStage?.("device");
+  let outcome;
+  try {
+    outcome = await withDeviceTimeout(Promise.resolve().then(() => runOnDevice(loadOnDevice())));
+  } catch (err) {
+    outcome = { ok: false, fallback: true, code: err?.code || "device_error", message: err?.message };
+  }
+
+  let payload;
+  if (outcome?.ok && outcome.result && typeof outcome.result === "object") {
+    payload = outcome.result;
+    if (__DEV__) console.log(`[ondevice] ${field} ok`, JSON.stringify(outcome.timings || {}));
+  } else if (outcome?.userError) {
+    if (!sendUserErrors) throw deviceUserError(outcome);
+    const key = deviceErrorKey(outcome);
+    if (!OCR_DEVICE_ERRORS.includes(key)) return viaServer();
+    // The backend stores nothing for an unusable file and answers with this
+    // same 400: no need to queue an upload to learn that.
+    if (background && key === "invalid_input") throw deviceUserError(outcome);
+    payload = {
+      error: key,
+      code: key.toUpperCase(),
+      message: outcome.body?.message || outcome.message || "The document could not be read.",
+    };
+  } else {
+    if (__DEV__) {
+      console.log(`[ondevice] falling back to the server (${outcome?.code || "unknown"}): ${outcome?.message || ""}`);
+    }
+    return viaServer();
+  }
+
+  if (background) {
+    let save = null;
+    try {
+      save = background.enqueue(payload);
+    } catch (err) {
+      // Couldn't queue (e.g. signed out meanwhile): save synchronously below.
+      if (__DEV__) console.warn("[ondevice] could not queue the save:", err?.message || err);
+    }
+    if (save) {
+      return {
+        response: null,
+        engine: "device",
+        deviceResult: outcome.ok ? payload : null,
+        deviceError: outcome.ok ? null : payload,
+        save,
+      };
+    }
+  }
+
+  onStage?.("save");
+  const form = buildForm();
+  form.append(field, JSON.stringify(payload));
+  try {
+    return { response: await upload(form), engine: "device", deviceResult: outcome.ok ? payload : null };
+  } catch (err) {
+    const data = err?.response?.data;
+    if (err?.response?.status === 400 && data?.code === "INVALID_DEVICE_RESULT") {
+      // The backend didn't accept the phone's result: let the server analyse it.
+      if (__DEV__) console.warn("[ondevice] backend rejected the device result:", data.message);
+      return viaServer();
+    }
+    if (keepUnsaved && outcome.ok && isSaveUnavailable(err)) {
+      return { response: null, engine: "device", deviceResult: payload, saveError: err };
+    }
+    throw err;
+  }
 };

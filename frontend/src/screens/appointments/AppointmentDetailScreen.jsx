@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, KeyboardAvoidingView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
-import Animated, { FadeInDown, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { appointmentApi } from "../../api/index";
-import { Screen, ScreenHeader, Card, Button, Input, Badge, Chip, EmptyState, FullScreenLoader, FadeInView, useToast } from "../../ui";
+import { Screen, ScreenHeader, Card, Button, Input, Badge, Chip, EmptyState, FullScreenLoader, FadeInView, useToast, enter, fadeIn, timingConfig } from "../../ui";
 import { formatDate, formatTime, relativeLabel, describeDate, isActive, hasStarted, statusFor, toDateString, isSameLocalDay } from "../../utils/appointmentFormat";
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { isIsoDate } from "../../utils/vaccineFormat";
@@ -30,14 +30,14 @@ const STEPS = [
 
 // Requested → Confirmed → Completed, with an animated progress line.
 function StatusTracker({ status }) {
-  const { theme, type, motion } = useTheme();
+  const { theme, type } = useTheme();
   const idx = Math.max(0, STEPS.findIndex((s) => s.key === status));
   const [lineW, setLineW] = useState(0);
   const fill = useSharedValue(0);
 
   useEffect(() => {
-    if (lineW > 0) fill.value = withTiming((lineW * idx) / (STEPS.length - 1), { duration: motion.duration.slow + 240 });
-  }, [lineW, idx, fill, motion.duration.slow]);
+    if (lineW > 0) fill.value = withTiming((lineW * idx) / (STEPS.length - 1), timingConfig(400));
+  }, [lineW, idx, fill]);
 
   const fillStyle = useAnimatedStyle(() => ({ width: fill.value }));
 
@@ -52,7 +52,7 @@ function StatusTracker({ status }) {
         return (
           <View key={s.key} style={styles.stepCol}>
             <Animated.View
-              entering={ZoomIn.delay(120 + i * 140).springify().damping(13)}
+              entering={fadeIn(80 + i * 60)}
               style={[
                 styles.stepDot,
                 reached
@@ -310,7 +310,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
         )}
 
         {isAssignedVet && showForm && (appt.status === "completed" || canComplete) && (
-          <Animated.View entering={FadeInDown.springify().damping(18)}>
+          <Animated.View entering={enter()}>
             <Card style={{ marginTop: space.md }}>
               <CardHeading icon="medkit-outline" title="Record Consultation" />
               <Input label="Diagnosis *" placeholder="e.g. Otitis externa (left ear)" value={form.diagnosis} onChangeText={(v) => setForm((f) => ({ ...f, diagnosis: v }))} multiline numberOfLines={2} autoCapitalize="sentences" />

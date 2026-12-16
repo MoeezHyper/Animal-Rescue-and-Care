@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, Image, Linking, KeyboardAvoidingView, Pressable } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeInDown, FadeOut, LinearTransition, ReduceMotion } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import * as ImagePicker from "expo-image-picker";
 import { useTheme } from "../../context/ThemeContext";
 import { donationApi } from "../../api/index";
@@ -24,6 +24,9 @@ import {
   AnimatedListItem,
   AnimatedPressable,
   usePressScale,
+  enter,
+  exitFade,
+  layoutMove,
 } from "../../ui";
 import ProgressBar from "./ProgressBar";
 import { CoverArt, CategoryPill, ProgressRing } from "./donationUi";
@@ -32,8 +35,9 @@ import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/scre
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { invalidateDonationQueries, qk, TTL } from "../../utils/queryKeys";
 const EMPTY_LIST = [];
-// Sections below the donate CTA slide into place when content above them grows/shrinks.
-const SECTION_LAYOUT = LinearTransition.springify().damping(20).reduceMotion(ReduceMotion.System);
+// Sections below the donate CTA glide into place (eased, no overshoot) when
+// content above them grows/shrinks.
+const SECTION_LAYOUT = layoutMove;
 
 // Params: { campaignId, campaign? (for instant render) }
 export default function CampaignDetailScreen({ navigation, route }) {
@@ -317,8 +321,8 @@ export default function CampaignDetailScreen({ navigation, route }) {
             </View>
             {showSpend && (
               <Animated.View
-                entering={FadeInDown.springify().damping(18).reduceMotion(ReduceMotion.System)}
-                exiting={FadeOut.duration(150).reduceMotion(ReduceMotion.System)}
+                entering={enter()}
+                exiting={exitFade(150)}
               >
                 <Card>
                   <View style={[styles.availPill, { backgroundColor: theme.pastel.mint.bg }]}>

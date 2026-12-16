@@ -13,6 +13,7 @@ anon key cannot read or write any table. Keep it that way: add new tables with
 | `migrations/002_ocr_reports_appointments.sql` | Medical records (OCR), street reports and timeline, vet profiles, availability and appointments. |
 | `migrations/003_vaccination_adoption_donation.sql` | Vaccinations, adoption, donations and fundraising. |
 | `migrations/004_schema_hardening.sql` | Drops unused columns, sets FK `ON DELETE` rules, adds NOT NULL and CHECK constraints, `updated_at` triggers and indexes, and hardens `handle_new_user`. |
+| `migrations/005_notifications.sql` | Notifications inbox: `appointments.cancelled_by` / `cancelled_at`, `fundraising_campaigns.goal_reached_at` (backfilled from completed donations) and the `notification_reads` table (read state synced across devices). |
 
 The migrations are the change history. Every migration is safe to re-run.
 
@@ -24,7 +25,7 @@ The migrations are the change history. Every migration is safe to re-run.
    Sign-up never grants admin.
 
 Do **not** run the migrations after `schema.sql`, because it already includes them.
-Re-running 004 does no harm, though.
+Re-running 004 or 005 does no harm, though.
 
 ## Existing database (upgrade)
 
@@ -33,14 +34,23 @@ Run the migrations that have not been applied yet, **in order**, in the SQL edit
 1. `002_ocr_reports_appointments.sql`
 2. `003_vaccination_adoption_donation.sql`
 3. `004_schema_hardening.sql`
+4. `005_notifications.sql`
 
-004 runs in a single transaction, so if anything fails nothing is applied. It also
+004 and 005 each run in a single transaction, so if anything fails nothing is applied. It also
 never fails because of existing rows:
 - If a column still contains NULLs, it stays nullable.
 - If existing rows break a CHECK, the CHECK is left `NOT VALID`. It still applies to new writes.
 
 Both cases show up as a `NOTICE` in the output. Each migration ends with
 `NOTIFY pgrst, 'reload schema'` so the API picks up the changes immediately.
+
+005 adds only nullable columns and a new table, so it cannot fail on existing
+rows. Its backfill sets `goal_reached_at` for campaigns whose completed
+donations already reach the goal (a `NOTICE` reports how many). The backend
+works before and after 005: until it runs, the inbox keeps the neutral "was
+cancelled" wording, shows no "reached its goal" items, and keeps read state on
+each phone only. After running it, the backend notices the new columns within
+a few minutes; no restart is needed.
 
 ## Tables
 
@@ -54,14 +64,15 @@ Both cases show up as a `NOTICE` in the output. Each migration ends with
 | `report_updates` | Timeline of status changes and notes on a street report. |
 | `vet_profiles` | Public profile for a vet user: clinic, fee, bio. |
 | `vet_availability` | Weekly bookable hours for each vet. |
-| `appointments` | Vet bookings with consultation details. One active booking per vet slot. |
+| `appointments` | Vet bookings with consultation details. One active booking per vet slot. `cancelled_by` / `cancelled_at` record who cancelled. |
 | `vaccinations` | Vaccination history and next due dates per pet. |
 | `adoption_listings` | Animals posted for adoption. |
 | `adoption_requests` | Applications to adopt a listing. One active application per person per listing. |
-| `fundraising_campaigns` | Donation campaigns with a goal amount. |
+| `fundraising_campaigns` | Donation campaigns with a goal amount; `goal_reached_at` is set once when completed donations reach it. |
 | `donations` | Donations in PKR (a NULL campaign means the general fund). Kept when the donor is deleted. |
 | `fund_utilizations` | How campaign money was spent. |
 | `nutrition_logs` | Daily food entries per pet: quantity, calories, macros. |
+| `notification_reads` | Read state of each user's in-app notifications inbox (read item ids, last seen time). Written only by the backend. |
 
 ## Deleting a user
 
@@ -70,7 +81,9 @@ an account in Supabase Auth removes the profile. After that:
 
 - **Removed with the user:** pets (and everything that belongs to those pets),
   AI predictions, uploaded medical records, the user's appointments as owner,
-  adoption listings and applications, vet profile and availability.
+  adoption listings and applications, vet profile and availability, and the
+  notifications read state.
 - **Kept, with the user reference set to NULL:** street reports (reporter or
   assignee), report timeline entries, appointments and vaccinations recorded by a
-  vet, donations, campaigns, fund utilizations, and `adopted_by` on listings.
+  vet, donations, campaigns, fund utilizations, `adopted_by` on listings, and
+  `cancelled_by` on appointments.

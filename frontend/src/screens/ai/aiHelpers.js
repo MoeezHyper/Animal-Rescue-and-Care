@@ -6,6 +6,7 @@ import {
   TIMEOUT_ERROR_MESSAGE,
   isNetworkError,
 } from "../../api/axiosClient";
+import { keepModelsWhile } from "../../hooks/useOnDeviceAi";
 
 // MIME types the backend's multer filter accepts (backend/middleware/upload.js).
 const IMAGE_MIME_BY_EXT = {
@@ -107,9 +108,13 @@ export const pickImageAsset = async (fromCamera = false, options = {}) => {
     }
 
     const pickerOptions = { mediaTypes: ["images"], quality: 0.85, ...options };
-    const res = fromCamera
-      ? await ImagePicker.launchCameraAsync(pickerOptions)
-      : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+    // The picker / camera sends the app to the background: keep the on-device
+    // models loaded so the scan that follows doesn't reload them.
+    const res = await keepModelsWhile(() =>
+      fromCamera
+        ? ImagePicker.launchCameraAsync(pickerOptions)
+        : ImagePicker.launchImageLibraryAsync(pickerOptions),
+    );
 
     if (res.canceled || !res.assets?.[0]) return null;
     return res.assets[0];

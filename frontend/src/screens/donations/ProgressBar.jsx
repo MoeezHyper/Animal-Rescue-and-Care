@@ -5,7 +5,7 @@ import { ProgressBar as BaseProgressBar } from "../../ui";
 
 /**
  * Labelled, animated progress bar for the donation screens (wraps the design-system
- * ProgressBar, which springs to its value on mount and on change).
+ * ProgressBar, which eases to its value on mount and on change).
  * `percent` may exceed 100 — the bar is clamped, the label is not.
  *   <ProgressBar percent={72} label="Rs 7,200 raised" rightLabel="72% of Rs 10,000" />
  *   <ProgressBar percent={40} tone="sky" height={12} showPaw />

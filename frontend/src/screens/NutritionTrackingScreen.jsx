@@ -3,11 +3,7 @@ import { View, Text, StyleSheet, ScrollView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
 import Animated, {
-  Easing,
   FadeIn,
-  FadeInDown,
-  FadeOut,
-  LinearTransition,
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
@@ -38,7 +34,13 @@ import {
   AnimatedListItem,
   AnimatedPressable,
   usePressScale,
+  useEntranceAllowed,
   enteringFor,
+  enter,
+  exitFade,
+  fadeIn,
+  layoutMove,
+  timingConfig,
   SuccessBurst,
   ProgressBar,
   hexToRgba,
@@ -243,10 +245,10 @@ function CalorieRing({ size = 128, stroke = 13, value = 0, ghost = 0, color, gho
   const g = clamp01(ghost);
 
   useEffect(() => {
-    progress.value = withTiming(v, { duration: 900, easing: Easing.out(Easing.cubic) });
+    progress.value = withTiming(v, timingConfig(500));
   }, [v, progress]);
   useEffect(() => {
-    ghostProgress.value = withTiming(g, { duration: 700, easing: Easing.out(Easing.cubic) });
+    ghostProgress.value = withTiming(g, timingConfig(400));
   }, [g, ghostProgress]);
 
   const arcProps = useAnimatedProps(() => ({
@@ -365,7 +367,7 @@ function WeekBar({ entry, target, index, height }) {
   const h = useSharedValue(0);
 
   useEffect(() => {
-    h.value = withDelay(Math.min(index, 7) * 60, withTiming(ratio, { duration: 650, easing: Easing.out(Easing.cubic) }));
+    h.value = withDelay(Math.min(index, 6) * 30, withTiming(ratio, timingConfig(400)));
   }, [ratio, index, h]);
 
   const barStyle = useAnimatedStyle(() => ({ height: Math.max(6, h.value * height) }));
@@ -487,7 +489,7 @@ function PlanTargetCard({ title, subtitle, target, badges, hint, onPress, access
 
       <View style={[styles.targetBanner, { backgroundColor: theme.primaryLight, borderRadius: radius.lg }]}>
         <Text style={[type.overline, { color: theme.primary }]}>Daily energy requirement{' '}</Text>
-        <Animated.Text key={target} entering={FadeInDown.springify().damping(16)} style={[type.display, { color: theme.primary, marginTop: space.xs }]}>
+        <Animated.Text key={target} entering={fadeIn(0, 160)} style={[type.display, { color: theme.primary, marginTop: space.xs }]}>
           {target} <Text style={[type.bodyStrong, { color: theme.primary }]}>kcal / day</Text>{' '}
         </Animated.Text>
       </View>
@@ -509,17 +511,19 @@ function PlanTargetCard({ title, subtitle, target, badges, hint, onPress, access
   );
 }
 
-/** Horizontal pet "pill" with a species bubble, press spring and loading paw. */
+/** Horizontal pet "pill" with a species bubble, press feedback and loading paw. */
 function PetChip({ pet, selected, loading, index, onPress }) {
   const { theme, type, font } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94);
+  const { animatedStyle, handlers } = usePressScale(0.96);
+  const entering = enteringFor(index, { from: 'right' });
+  const enterOk = useEntranceAllowed(!!entering);
   const isGeneric = pet.id === GENERIC_PET_ID;
   const species = pet.species?.toLowerCase();
   const emoji = species === 'cat' ? '🐱' : species === 'dog' ? '🐶' : '🐾';
   const fg = selected ? theme.onPrimary : theme.text;
 
   return (
-    <Animated.View entering={enteringFor(index, { from: 'right' })}>
+    <Animated.View entering={enterOk ? entering : undefined}>
       <AnimatedPressable
         onPress={onPress}
         {...handlers}
@@ -554,7 +558,7 @@ function PetChip({ pet, selected, loading, index, onPress }) {
 /** Big cat/dog choice tile for the generic calculator. */
 function SpeciesTile({ emoji, label, selected, onPress }) {
   const { theme, type, radius } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.95);
+  const { animatedStyle, handlers } = usePressScale(0.96);
   return (
     <AnimatedPressable
       onPress={onPress}
@@ -586,13 +590,15 @@ function SpeciesTile({ emoji, label, selected, onPress }) {
 /** Food choice tile: emoji bubble, name and kcal per 100 g. */
 function FoodTile({ food, selected, index, onPress }) {
   const { theme, type, radius } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.95);
+  const { animatedStyle, handlers } = usePressScale(0.96);
+  const entering = enteringFor(index);
+  const enterOk = useEntranceAllowed(!!entering);
   const custom = !(food.caloriesPer100g > 0);
   const { label, emoji } = splitFoodName(food.name);
   const peach = theme.pastel.peach;
 
   return (
-    <Animated.View entering={enteringFor(index)} style={styles.foodCell}>
+    <Animated.View entering={enterOk ? entering : undefined} style={styles.foodCell}>
       <AnimatedPressable
         onPress={onPress}
         {...handlers}
@@ -1466,7 +1472,7 @@ export default function NutritionTrackingScreen({ navigation }) {
 
                 {/* Breed chips for the chosen species */}
                 {genericSpecies && (
-                  <FadeInView key={genericSpecies} style={{ marginTop: space.lg }}>
+                  <Animated.View key={genericSpecies} entering={fadeIn(0, 160)} style={{ marginTop: space.lg }}>
                     <Text style={[type.smallStrong, { color: theme.text, marginBottom: space.sm }]}>Select Breed:</Text>
                     <View style={styles.wrapRow}>
                       {BREEDS.filter(b => b.type === genericSpecies).map((b) => (
@@ -1487,13 +1493,13 @@ export default function NutritionTrackingScreen({ navigation }) {
                         Avg Wt: {selectedBreed.avgWeight}kg · Factor: {selectedBreed.factor}
                       </Text>
                     ) : null}
-                  </FadeInView>
+                  </Animated.View>
                 )}
               </Card>
 
               {/* Result card */}
               {genericSpecies && selectedBreed && (
-                <FadeInView key={selectedBreed.id} style={{ marginTop: space.md }}>
+                <Animated.View key={selectedBreed.id} entering={fadeIn(0, 160)} style={{ marginTop: space.md }}>
                   <PlanTargetCard
                     title="Temp Auto-Calculated Target"
                     accessibilityLabel={`Generic target: ${dailyCalorieTarget} kcal per day. Open formula and details`}
@@ -1516,7 +1522,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                       })
                     }
                   />
-                </FadeInView>
+                </Animated.View>
               )}
             </View>
           )}
@@ -1548,7 +1554,7 @@ export default function NutritionTrackingScreen({ navigation }) {
                 </View>
 
                 {selectedPopularFood && (
-                  <FadeInView key={selectedPopularFood.name} style={{ marginTop: space.md }}>
+                  <Animated.View key={selectedPopularFood.name} entering={fadeIn(0, 160)} style={{ marginTop: space.md }}>
                     {/* Which food the form below is for — stays visible even if
                         the grid above no longer lists it (e.g. species switched) */}
                     <View
@@ -1629,14 +1635,14 @@ export default function NutritionTrackingScreen({ navigation }) {
                       fullWidth
                       style={{ marginTop: space.md }}
                     />
-                  </FadeInView>
+                  </Animated.View>
                 )}
 
                 {/* Draft Items List - Rendered outside of selectedPopularFood conditional block */}
                 {draftFoods.length > 0 && (
                   <Animated.View
-                    entering={FadeIn.duration(220)}
-                    layout={LinearTransition.springify().damping(18)}
+                    entering={fadeIn(0, 220)}
+                    layout={layoutMove}
                     style={[styles.draftBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}
                   >
                     <View style={styles.rowBetween}>
@@ -1646,9 +1652,9 @@ export default function NutritionTrackingScreen({ navigation }) {
                     {draftFoods.map((item) => (
                       <Animated.View
                         key={item.id}
-                        entering={FadeInDown.springify().damping(18)}
-                        exiting={FadeOut.duration(160)}
-                        layout={LinearTransition.springify().damping(18)}
+                        entering={enter()}
+                        exiting={exitFade()}
+                        layout={layoutMove}
                         style={[styles.draftRow, { backgroundColor: theme.surface, borderRadius: radius.sm }]}
                       >
                         <Text style={styles.draftEmoji}>{foodEmojiFor(item.food_item)}</Text>

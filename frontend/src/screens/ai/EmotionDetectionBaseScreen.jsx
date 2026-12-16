@@ -9,13 +9,15 @@ import {
   createAudioPlayer,
 } from "expo-audio";
 import * as DocumentPicker from "expo-document-picker";
-import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
-import { aiApi } from "../../api/index";
-import { Badge, Button, Card, Screen, ScreenHeader } from "../../ui";
+import { aiApi, runDeviceFirst } from "../../api/index";
+import { Badge, Button, Card, Screen, ScreenHeader, enter, fadeIn } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
 import { invalidateAICache } from "../../utils/petHealthCache";
+import { keepModelsWhile, useOnDevicePrewarm } from "../../hooks/useOnDeviceAi";
+import { backgroundSaver, useScanSaveStatus } from "../../services/scanSync";
 import {
   audioFilePart,
   describeAiError,
@@ -27,12 +29,15 @@ import {
   AnalyzingCard,
   InfoNote,
   MicButton,
+  OnDeviceBadge,
   OrDivider,
   ResultCard,
   ResultHero,
   RoundIconButton,
+  SaveStatusNote,
   ScoreBar,
   TipBox,
+  UnsavedNote,
   Waveform,
   confLabel,
   confTone,
@@ -85,6 +90,11 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [mismatchNote, setMismatchNote] = useState(null);
+  // On-device result the backend couldn't save (offline).
+  const [unsaved, setUnsaved] = useState(false);
+  // On-device result being saved in the background (services/scanSync).
+  const [saveId, setSaveId] = useState(null);
+  const save = useScanSaveStatus(saveId);
   const lastUploadAtRef = useRef(0);
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -102,6 +112,8 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
 
   const config = PET_CONFIG[petType] || PET_CONFIG.cat;
   const petLabel = petType === "dog" ? "dog" : "cat";
+  // Load the models while the screen is open and analyse a clip ahead of the tap.
+  useOnDevicePrewarm({ feature: "emotion", species: petLabel, uri: recordedUri });
 
   const releasePlayer = () => {
     if (soundRef.current) {
@@ -255,10 +267,14 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
 
   const pickAudio = async () => {
     try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: "audio/*",
-        copyToCacheDirectory: true,
-      });
+      // The file picker sends the app to the background: keep the on-device
+      // models loaded for the analysis that follows.
+      const res = await keepModelsWhile(() =>
+        DocumentPicker.getDocumentAsync({
+          type: "audio/*",
+          copyToCacheDirectory: true,
+        }),
+      );
       if (!res.canceled && res.assets?.[0]) {
         const asset = res.assets[0];
         if (asset.size && asset.size > 20 * 1024 * 1024) {
@@ -287,6 +303,8 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
     setLoading(true);
     setResult(null);
     setMismatchNote(null);
+    setUnsaved(false);
+    setSaveId(null);
     try {
       const elapsed = Date.now() - lastUploadAtRef.current;
       const minGapMs = 1200;
@@ -294,20 +312,40 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         await sleep(minGapMs - elapsed);
       }
 
-      const fd = new FormData();
-      fd.append("audio", audioFilePart(uri, name || "recording.m4a", mimeType));
-      if (petId) fd.append("pet_id", petId);
-
-      // aiApi already retries transient network failures.
-      const response = await config.detect(fd);
-      const prediction = extractPrediction(response.data);
+      // On the phone when possible: the result shows at once and the clip +
+      // result are uploaded in the background, so the scan is saved to history
+      // exactly as before. Otherwise the server analyses it (aiApi already
+      // retries transient network failures).
+      const audioPart = audioFilePart(uri, name || "recording.m4a", mimeType);
+      const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
+        runOnDevice: (ondevice) => ondevice.detectEmotion(petLabel, uri),
+        buildForm: () => {
+          const fd = new FormData();
+          fd.append("audio", audioPart);
+          if (petId) fd.append("pet_id", petId);
+          return fd;
+        },
+        upload: config.detect,
+        keepUnsaved: true,
+        background: backgroundSaver({
+          endpoint: `ai/emotion/${petLabel}`,
+          fileField: "audio",
+          file: audioPart,
+          fields: { pet_id: petId },
+          meta: { predictionType: `emotion_${petLabel}` },
+        }),
+      });
+      const prediction = response ? extractPrediction(response.data) : { ...deviceResult, engine: "device" };
       if (!prediction?.emotion) {
         throw new Error("The AI service returned an unexpected response.");
       }
       if (!mountedRef.current) return true;
+      setUnsaved(Boolean(saveError));
+      setSaveId(queued?.id || null);
       setResult(prediction);
       // New scan saved — drop cached history so dashboards show it.
-      invalidateAICache(petId);
+      // (A background save does this itself once it is stored.)
+      if (response) invalidateAICache(petId);
       return true;
     } catch (err) {
       if (!mountedRef.current) return false;
@@ -401,7 +439,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
 
       {/* Recorded audio preview */}
       {recordedUri && !loading && (
-        <Animated.View entering={FadeInDown.springify().damping(16)}>
+        <Animated.View entering={enter()}>
           <Card style={styles.previewCard}>
             <View style={styles.cardTitleRow}>
               <View style={[styles.iconBubble, { backgroundColor: theme.pastel.lavender.bg, borderRadius: radius.md }]}>
@@ -477,6 +515,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
               tone={confTone(confidencePct / 100)}
               icon="pulse"
             />
+            <OnDeviceBadge result={result} />
           </ResultHero>
 
           <ScoreBar
@@ -491,7 +530,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           </Text>
 
           {result.advice ? (
-            <Animated.View entering={FadeIn.delay(300).duration(260)}>
+            <Animated.View entering={fadeIn(160, 220)}>
               <TipBox icon="bulb-outline" tone="butter" style={styles.blockGap}>
                 {result.advice}
               </TipBox>
@@ -516,6 +555,10 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
               ))}
             </View>
           )}
+          {saveId ? (
+            <SaveStatusNote state={save.state} message={save.message} onRetry={save.retry} onDiscard={save.discard} />
+          ) : null}
+          {unsaved ? <UnsavedNote /> : null}
           <InfoNote>
             AI estimate from sound only — always consider your {petLabel}'s body language too.
           </InfoNote>

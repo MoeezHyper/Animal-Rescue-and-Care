@@ -1,0 +1,8 @@
+{
+  "name": "app-updater",
+  "version": "1.0.0",
+  "description": "Local Expo module: self-update install helpers (Android).",
+  "main": "index.ts",
+  "types": "index.ts",
+  "private": true
+}

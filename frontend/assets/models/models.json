@@ -1,0 +1,1275 @@
+{
+ "version": 1,
+ "generatedAt": "2026-12-14T17:12:08+00:00",
+ "generator": "ai-services/mobile_export/export_all.py",
+ "sources": {
+  "yolo": "ai-services/models/*.pt via ultralytics export(format=tflite, half=True, imgsz=(H, W)) per letterbox shape, merged by yolo_shapes.py",
+  "yamnet": "https://tfhub.dev/google/yamnet/1",
+  "audio_head": "ai-services/models/audio_classifier.keras",
+  "rf": "ai-services/models/{cat,dog}_emotion_model.pkl"
+ },
+ "thresholds": {
+  "speciesGate": 0.4,
+  "breedConfidence": 0.5,
+  "breedCandidateConf": 0.15,
+  "mixedBreedTop1Max": 0.6,
+  "mixedBreedTop2Min": 0.25,
+  "mixedBreedIouMin": 0.5,
+  "eyeDiseaseConfidence": 0.4,
+  "minAudioSeconds": 0.5,
+  "maxAudioSeconds": 30.0,
+  "catEmotionSamples": 48000
+ },
+ "models": {
+  "cat_dog_detection": {
+   "file": "cat_dog_detection.tflite",
+   "kind": "yolov8-detect",
+   "inputSize": 640,
+   "inputShape": [
+    1,
+    640,
+    640,
+    3
+   ],
+   "inputLayout": "NHWC float32 RGB 0..1, ultralytics LetterBox(auto=True, stride=32): long side = inputSize, short side padded (114, centred) to the next multiple of 32; run the signature h{H}_w{W} of that shape",
+   "outputShape": [
+    1,
+    6,
+    8400
+   ],
+   "outputLayout": "[1, 4+nc, N]: rows 0-3 = cx, cy, w, h normalised to the input width/height; rows 4.. = per-class scores (already sigmoid); no NMS in the graph; N = (H/8)(W/8) + (H/16)(W/16) + (H/32)(W/32)",
+   "letterbox": "rect",
+   "stride": 32,
+   "signatures": [
+    {
+     "key": "h640_w640",
+     "height": 640,
+     "width": 640,
+     "anchors": 8400
+    },
+    {
+     "key": "h608_w640",
+     "height": 608,
+     "width": 640,
+     "anchors": 7980
+    },
+    {
+     "key": "h640_w608",
+     "height": 640,
+     "width": 608,
+     "anchors": 7980
+    },
+    {
+     "key": "h576_w640",
+     "height": 576,
+     "width": 640,
+     "anchors": 7560
+    },
+    {
+     "key": "h640_w576",
+     "height": 640,
+     "width": 576,
+     "anchors": 7560
+    },
+    {
+     "key": "h544_w640",
+     "height": 544,
+     "width": 640,
+     "anchors": 7140
+    },
+    {
+     "key": "h640_w544",
+     "height": 640,
+     "width": 544,
+     "anchors": 7140
+    },
+    {
+     "key": "h512_w640",
+     "height": 512,
+     "width": 640,
+     "anchors": 6720
+    },
+    {
+     "key": "h640_w512",
+     "height": 640,
+     "width": 512,
+     "anchors": 6720
+    },
+    {
+     "key": "h480_w640",
+     "height": 480,
+     "width": 640,
+     "anchors": 6300
+    },
+    {
+     "key": "h640_w480",
+     "height": 640,
+     "width": 480,
+     "anchors": 6300
+    },
+    {
+     "key": "h448_w640",
+     "height": 448,
+     "width": 640,
+     "anchors": 5880
+    },
+    {
+     "key": "h640_w448",
+     "height": 640,
+     "width": 448,
+     "anchors": 5880
+    },
+    {
+     "key": "h416_w640",
+     "height": 416,
+     "width": 640,
+     "anchors": 5460
+    },
+    {
+     "key": "h640_w416",
+     "height": 640,
+     "width": 416,
+     "anchors": 5460
+    },
+    {
+     "key": "h384_w640",
+     "height": 384,
+     "width": 640,
+     "anchors": 5040
+    },
+    {
+     "key": "h640_w384",
+     "height": 640,
+     "width": 384,
+     "anchors": 5040
+    },
+    {
+     "key": "h352_w640",
+     "height": 352,
+     "width": 640,
+     "anchors": 4620
+    },
+    {
+     "key": "h640_w352",
+     "height": 640,
+     "width": 352,
+     "anchors": 4620
+    },
+    {
+     "key": "h320_w640",
+     "height": 320,
+     "width": 640,
+     "anchors": 4200
+    },
+    {
+     "key": "h640_w320",
+     "height": 640,
+     "width": 320,
+     "anchors": 4200
+    },
+    {
+     "key": "h288_w640",
+     "height": 288,
+     "width": 640,
+     "anchors": 3780
+    },
+    {
+     "key": "h640_w288",
+     "height": 640,
+     "width": 288,
+     "anchors": 3780
+    },
+    {
+     "key": "h256_w640",
+     "height": 256,
+     "width": 640,
+     "anchors": 3360
+    },
+    {
+     "key": "h640_w256",
+     "height": 640,
+     "width": 256,
+     "anchors": 3360
+    },
+    {
+     "key": "h224_w640",
+     "height": 224,
+     "width": 640,
+     "anchors": 2940
+    },
+    {
+     "key": "h640_w224",
+     "height": 640,
+     "width": 224,
+     "anchors": 2940
+    },
+    {
+     "key": "h192_w640",
+     "height": 192,
+     "width": 640,
+     "anchors": 2520
+    },
+    {
+     "key": "h640_w192",
+     "height": 640,
+     "width": 192,
+     "anchors": 2520
+    },
+    {
+     "key": "h160_w640",
+     "height": 160,
+     "width": 640,
+     "anchors": 2100
+    },
+    {
+     "key": "h640_w160",
+     "height": 640,
+     "width": 160,
+     "anchors": 2100
+    },
+    {
+     "key": "h128_w640",
+     "height": 128,
+     "width": 640,
+     "anchors": 1680
+    },
+    {
+     "key": "h640_w128",
+     "height": 640,
+     "width": 128,
+     "anchors": 1680
+    },
+    {
+     "key": "h96_w640",
+     "height": 96,
+     "width": 640,
+     "anchors": 1260
+    },
+    {
+     "key": "h640_w96",
+     "height": 640,
+     "width": 96,
+     "anchors": 1260
+    },
+    {
+     "key": "h64_w640",
+     "height": 64,
+     "width": 640,
+     "anchors": 840
+    },
+    {
+     "key": "h640_w64",
+     "height": 640,
+     "width": 64,
+     "anchors": 840
+    },
+    {
+     "key": "h32_w640",
+     "height": 32,
+     "width": 640,
+     "anchors": 420
+    },
+    {
+     "key": "h640_w32",
+     "height": 640,
+     "width": 32,
+     "anchors": 420
+    }
+   ],
+   "labels": [
+    "Cat",
+    "Dog"
+   ],
+   "predict": {
+    "conf": 0.25,
+    "iou": 0.7,
+    "maxDet": 300,
+    "agnostic": false
+   },
+   "letterboxPad": 114,
+   "weights": "fp16",
+   "bytes": 26721296,
+   "sha256": "3a95b103e0e019abce01b41a2bca010c782e37d9d61e8e18a1bed51da2d25e06",
+   "note": "app.py lower-cases these labels (cat/dog) for the species gate"
+  },
+  "pet_breed": {
+   "file": "pet_breed.tflite",
+   "kind": "yolov8-detect",
+   "inputSize": 640,
+   "inputShape": [
+    1,
+    640,
+    640,
+    3
+   ],
+   "inputLayout": "NHWC float32 RGB 0..1, ultralytics LetterBox(auto=True, stride=32): long side = inputSize, short side padded (114, centred) to the next multiple of 32; run the signature h{H}_w{W} of that shape",
+   "outputShape": [
+    1,
+    27,
+    8400
+   ],
+   "outputLayout": "[1, 4+nc, N]: rows 0-3 = cx, cy, w, h normalised to the input width/height; rows 4.. = per-class scores (already sigmoid); no NMS in the graph; N = (H/8)(W/8) + (H/16)(W/16) + (H/32)(W/32)",
+   "letterbox": "rect",
+   "stride": 32,
+   "signatures": [
+    {
+     "key": "h640_w640",
+     "height": 640,
+     "width": 640,
+     "anchors": 8400
+    },
+    {
+     "key": "h608_w640",
+     "height": 608,
+     "width": 640,
+     "anchors": 7980
+    },
+    {
+     "key": "h640_w608",
+     "height": 640,
+     "width": 608,
+     "anchors": 7980
+    },
+    {
+     "key": "h576_w640",
+     "height": 576,
+     "width": 640,
+     "anchors": 7560
+    },
+    {
+     "key": "h640_w576",
+     "height": 640,
+     "width": 576,
+     "anchors": 7560
+    },
+    {
+     "key": "h544_w640",
+     "height": 544,
+     "width": 640,
+     "anchors": 7140
+    },
+    {
+     "key": "h640_w544",
+     "height": 640,
+     "width": 544,
+     "anchors": 7140
+    },
+    {
+     "key": "h512_w640",
+     "height": 512,
+     "width": 640,
+     "anchors": 6720
+    },
+    {
+     "key": "h640_w512",
+     "height": 640,
+     "width": 512,
+     "anchors": 6720
+    },
+    {
+     "key": "h480_w640",
+     "height": 480,
+     "width": 640,
+     "anchors": 6300
+    },
+    {
+     "key": "h640_w480",
+     "height": 640,
+     "width": 480,
+     "anchors": 6300
+    },
+    {
+     "key": "h448_w640",
+     "height": 448,
+     "width": 640,
+     "anchors": 5880
+    },
+    {
+     "key": "h640_w448",
+     "height": 640,
+     "width": 448,
+     "anchors": 5880
+    },
+    {
+     "key": "h416_w640",
+     "height": 416,
+     "width": 640,
+     "anchors": 5460
+    },
+    {
+     "key": "h640_w416",
+     "height": 640,
+     "width": 416,
+     "anchors": 5460
+    },
+    {
+     "key": "h384_w640",
+     "height": 384,
+     "width": 640,
+     "anchors": 5040
+    },
+    {
+     "key": "h640_w384",
+     "height": 640,
+     "width": 384,
+     "anchors": 5040
+    },
+    {
+     "key": "h352_w640",
+     "height": 352,
+     "width": 640,
+     "anchors": 4620
+    },
+    {
+     "key": "h640_w352",
+     "height": 640,
+     "width": 352,
+     "anchors": 4620
+    },
+    {
+     "key": "h320_w640",
+     "height": 320,
+     "width": 640,
+     "anchors": 4200
+    },
+    {
+     "key": "h640_w320",
+     "height": 640,
+     "width": 320,
+     "anchors": 4200
+    },
+    {
+     "key": "h288_w640",
+     "height": 288,
+     "width": 640,
+     "anchors": 3780
+    },
+    {
+     "key": "h640_w288",
+     "height": 640,
+     "width": 288,
+     "anchors": 3780
+    },
+    {
+     "key": "h256_w640",
+     "height": 256,
+     "width": 640,
+     "anchors": 3360
+    },
+    {
+     "key": "h640_w256",
+     "height": 640,
+     "width": 256,
+     "anchors": 3360
+    },
+    {
+     "key": "h224_w640",
+     "height": 224,
+     "width": 640,
+     "anchors": 2940
+    },
+    {
+     "key": "h640_w224",
+     "height": 640,
+     "width": 224,
+     "anchors": 2940
+    },
+    {
+     "key": "h192_w640",
+     "height": 192,
+     "width": 640,
+     "anchors": 2520
+    },
+    {
+     "key": "h640_w192",
+     "height": 640,
+     "width": 192,
+     "anchors": 2520
+    },
+    {
+     "key": "h160_w640",
+     "height": 160,
+     "width": 640,
+     "anchors": 2100
+    },
+    {
+     "key": "h640_w160",
+     "height": 640,
+     "width": 160,
+     "anchors": 2100
+    },
+    {
+     "key": "h128_w640",
+     "height": 128,
+     "width": 640,
+     "anchors": 1680
+    },
+    {
+     "key": "h640_w128",
+     "height": 640,
+     "width": 128,
+     "anchors": 1680
+    },
+    {
+     "key": "h96_w640",
+     "height": 96,
+     "width": 640,
+     "anchors": 1260
+    },
+    {
+     "key": "h640_w96",
+     "height": 640,
+     "width": 96,
+     "anchors": 1260
+    },
+    {
+     "key": "h64_w640",
+     "height": 64,
+     "width": 640,
+     "anchors": 840
+    },
+    {
+     "key": "h640_w64",
+     "height": 640,
+     "width": 64,
+     "anchors": 840
+    },
+    {
+     "key": "h32_w640",
+     "height": 32,
+     "width": 640,
+     "anchors": 420
+    },
+    {
+     "key": "h640_w32",
+     "height": 640,
+     "width": 32,
+     "anchors": 420
+    }
+   ],
+   "labels": [
+    "cat_bengal",
+    "cat_burmese",
+    "cat_dragon_li",
+    "cat_khao_manee",
+    "cat_persian",
+    "cat_russian_blue",
+    "cat_scottish_fold",
+    "cat_siamese",
+    "cat_singapura",
+    "dog_beagle",
+    "dog_chihuahua",
+    "dog_german_shepherd",
+    "dog_labrador_retriever",
+    "dog_phu_quoc_ridgeback",
+    "dog_pomeranian",
+    "dog_pug",
+    "dog_rottweiler",
+    "dog_sheltie",
+    "dog_shiba",
+    "dog_shih_tzu",
+    "dog_thai_bangkaew",
+    "korat-cat",
+    "siberian-husky"
+   ],
+   "predict": {
+    "conf": 0.15,
+    "iou": 0.7,
+    "maxDet": 300,
+    "agnostic": false
+   },
+   "letterboxPad": 114,
+   "weights": "fp16",
+   "bytes": 26744908,
+   "sha256": "cb012d4250faf6bcdfa9792d1a5b985d721d6e4402d1842a53d8310e5c574d0e"
+  },
+  "dog_eyes_disease": {
+   "file": "dog_eyes_disease.tflite",
+   "kind": "yolov8-detect",
+   "inputSize": 640,
+   "inputShape": [
+    1,
+    640,
+    640,
+    3
+   ],
+   "inputLayout": "NHWC float32 RGB 0..1, ultralytics LetterBox(auto=True, stride=32): long side = inputSize, short side padded (114, centred) to the next multiple of 32; run the signature h{H}_w{W} of that shape",
+   "outputShape": [
+    1,
+    9,
+    8400
+   ],
+   "outputLayout": "[1, 4+nc, N]: rows 0-3 = cx, cy, w, h normalised to the input width/height; rows 4.. = per-class scores (already sigmoid); no NMS in the graph; N = (H/8)(W/8) + (H/16)(W/16) + (H/32)(W/32)",
+   "letterbox": "rect",
+   "stride": 32,
+   "signatures": [
+    {
+     "key": "h640_w640",
+     "height": 640,
+     "width": 640,
+     "anchors": 8400
+    },
+    {
+     "key": "h608_w640",
+     "height": 608,
+     "width": 640,
+     "anchors": 7980
+    },
+    {
+     "key": "h640_w608",
+     "height": 640,
+     "width": 608,
+     "anchors": 7980
+    },
+    {
+     "key": "h576_w640",
+     "height": 576,
+     "width": 640,
+     "anchors": 7560
+    },
+    {
+     "key": "h640_w576",
+     "height": 640,
+     "width": 576,
+     "anchors": 7560
+    },
+    {
+     "key": "h544_w640",
+     "height": 544,
+     "width": 640,
+     "anchors": 7140
+    },
+    {
+     "key": "h640_w544",
+     "height": 640,
+     "width": 544,
+     "anchors": 7140
+    },
+    {
+     "key": "h512_w640",
+     "height": 512,
+     "width": 640,
+     "anchors": 6720
+    },
+    {
+     "key": "h640_w512",
+     "height": 640,
+     "width": 512,
+     "anchors": 6720
+    },
+    {
+     "key": "h480_w640",
+     "height": 480,
+     "width": 640,
+     "anchors": 6300
+    },
+    {
+     "key": "h640_w480",
+     "height": 640,
+     "width": 480,
+     "anchors": 6300
+    },
+    {
+     "key": "h448_w640",
+     "height": 448,
+     "width": 640,
+     "anchors": 5880
+    },
+    {
+     "key": "h640_w448",
+     "height": 640,
+     "width": 448,
+     "anchors": 5880
+    },
+    {
+     "key": "h416_w640",
+     "height": 416,
+     "width": 640,
+     "anchors": 5460
+    },
+    {
+     "key": "h640_w416",
+     "height": 640,
+     "width": 416,
+     "anchors": 5460
+    },
+    {
+     "key": "h384_w640",
+     "height": 384,
+     "width": 640,
+     "anchors": 5040
+    },
+    {
+     "key": "h640_w384",
+     "height": 640,
+     "width": 384,
+     "anchors": 5040
+    },
+    {
+     "key": "h352_w640",
+     "height": 352,
+     "width": 640,
+     "anchors": 4620
+    },
+    {
+     "key": "h640_w352",
+     "height": 640,
+     "width": 352,
+     "anchors": 4620
+    },
+    {
+     "key": "h320_w640",
+     "height": 320,
+     "width": 640,
+     "anchors": 4200
+    },
+    {
+     "key": "h640_w320",
+     "height": 640,
+     "width": 320,
+     "anchors": 4200
+    },
+    {
+     "key": "h288_w640",
+     "height": 288,
+     "width": 640,
+     "anchors": 3780
+    },
+    {
+     "key": "h640_w288",
+     "height": 640,
+     "width": 288,
+     "anchors": 3780
+    },
+    {
+     "key": "h256_w640",
+     "height": 256,
+     "width": 640,
+     "anchors": 3360
+    },
+    {
+     "key": "h640_w256",
+     "height": 640,
+     "width": 256,
+     "anchors": 3360
+    },
+    {
+     "key": "h224_w640",
+     "height": 224,
+     "width": 640,
+     "anchors": 2940
+    },
+    {
+     "key": "h640_w224",
+     "height": 640,
+     "width": 224,
+     "anchors": 2940
+    },
+    {
+     "key": "h192_w640",
+     "height": 192,
+     "width": 640,
+     "anchors": 2520
+    },
+    {
+     "key": "h640_w192",
+     "height": 640,
+     "width": 192,
+     "anchors": 2520
+    },
+    {
+     "key": "h160_w640",
+     "height": 160,
+     "width": 640,
+     "anchors": 2100
+    },
+    {
+     "key": "h640_w160",
+     "height": 640,
+     "width": 160,
+     "anchors": 2100
+    },
+    {
+     "key": "h128_w640",
+     "height": 128,
+     "width": 640,
+     "anchors": 1680
+    },
+    {
+     "key": "h640_w128",
+     "height": 640,
+     "width": 128,
+     "anchors": 1680
+    },
+    {
+     "key": "h96_w640",
+     "height": 96,
+     "width": 640,
+     "anchors": 1260
+    },
+    {
+     "key": "h640_w96",
+     "height": 640,
+     "width": 96,
+     "anchors": 1260
+    },
+    {
+     "key": "h64_w640",
+     "height": 64,
+     "width": 640,
+     "anchors": 840
+    },
+    {
+     "key": "h640_w64",
+     "height": 640,
+     "width": 64,
+     "anchors": 840
+    },
+    {
+     "key": "h32_w640",
+     "height": 32,
+     "width": 640,
+     "anchors": 420
+    },
+    {
+     "key": "h640_w32",
+     "height": 640,
+     "width": 32,
+     "anchors": 420
+    }
+   ],
+   "labels": [
+    "cataract",
+    "cherry eye",
+    "conjunctivitis",
+    "glaucoma",
+    "iris atrophy"
+   ],
+   "predict": {
+    "conf": 0.25,
+    "iou": 0.7,
+    "maxDet": 300,
+    "agnostic": false
+   },
+   "letterboxPad": 114,
+   "weights": "fp16",
+   "bytes": 26731516,
+   "sha256": "21f3f68bf1a6080dcc0bb3ab607378f449b24776bb01670ae4c6dcf2380487a1"
+  },
+  "cat_eyes_disease": {
+   "file": "cat_eyes_disease.tflite",
+   "kind": "yolov8-detect",
+   "inputSize": 768,
+   "inputShape": [
+    1,
+    768,
+    768,
+    3
+   ],
+   "inputLayout": "NHWC float32 RGB 0..1, ultralytics LetterBox(auto=True, stride=32): long side = inputSize, short side padded (114, centred) to the next multiple of 32; run the signature h{H}_w{W} of that shape",
+   "outputShape": [
+    1,
+    10,
+    12096
+   ],
+   "outputLayout": "[1, 4+nc, N]: rows 0-3 = cx, cy, w, h normalised to the input width/height; rows 4.. = per-class scores (already sigmoid); no NMS in the graph; N = (H/8)(W/8) + (H/16)(W/16) + (H/32)(W/32)",
+   "letterbox": "rect",
+   "stride": 32,
+   "signatures": [
+    {
+     "key": "h768_w768",
+     "height": 768,
+     "width": 768,
+     "anchors": 12096
+    },
+    {
+     "key": "h736_w768",
+     "height": 736,
+     "width": 768,
+     "anchors": 11592
+    },
+    {
+     "key": "h768_w736",
+     "height": 768,
+     "width": 736,
+     "anchors": 11592
+    },
+    {
+     "key": "h704_w768",
+     "height": 704,
+     "width": 768,
+     "anchors": 11088
+    },
+    {
+     "key": "h768_w704",
+     "height": 768,
+     "width": 704,
+     "anchors": 11088
+    },
+    {
+     "key": "h672_w768",
+     "height": 672,
+     "width": 768,
+     "anchors": 10584
+    },
+    {
+     "key": "h768_w672",
+     "height": 768,
+     "width": 672,
+     "anchors": 10584
+    },
+    {
+     "key": "h640_w768",
+     "height": 640,
+     "width": 768,
+     "anchors": 10080
+    },
+    {
+     "key": "h768_w640",
+     "height": 768,
+     "width": 640,
+     "anchors": 10080
+    },
+    {
+     "key": "h608_w768",
+     "height": 608,
+     "width": 768,
+     "anchors": 9576
+    },
+    {
+     "key": "h768_w608",
+     "height": 768,
+     "width": 608,
+     "anchors": 9576
+    },
+    {
+     "key": "h576_w768",
+     "height": 576,
+     "width": 768,
+     "anchors": 9072
+    },
+    {
+     "key": "h768_w576",
+     "height": 768,
+     "width": 576,
+     "anchors": 9072
+    },
+    {
+     "key": "h544_w768",
+     "height": 544,
+     "width": 768,
+     "anchors": 8568
+    },
+    {
+     "key": "h768_w544",
+     "height": 768,
+     "width": 544,
+     "anchors": 8568
+    },
+    {
+     "key": "h512_w768",
+     "height": 512,
+     "width": 768,
+     "anchors": 8064
+    },
+    {
+     "key": "h768_w512",
+     "height": 768,
+     "width": 512,
+     "anchors": 8064
+    },
+    {
+     "key": "h480_w768",
+     "height": 480,
+     "width": 768,
+     "anchors": 7560
+    },
+    {
+     "key": "h768_w480",
+     "height": 768,
+     "width": 480,
+     "anchors": 7560
+    },
+    {
+     "key": "h448_w768",
+     "height": 448,
+     "width": 768,
+     "anchors": 7056
+    },
+    {
+     "key": "h768_w448",
+     "height": 768,
+     "width": 448,
+     "anchors": 7056
+    },
+    {
+     "key": "h416_w768",
+     "height": 416,
+     "width": 768,
+     "anchors": 6552
+    },
+    {
+     "key": "h768_w416",
+     "height": 768,
+     "width": 416,
+     "anchors": 6552
+    },
+    {
+     "key": "h384_w768",
+     "height": 384,
+     "width": 768,
+     "anchors": 6048
+    },
+    {
+     "key": "h768_w384",
+     "height": 768,
+     "width": 384,
+     "anchors": 6048
+    },
+    {
+     "key": "h352_w768",
+     "height": 352,
+     "width": 768,
+     "anchors": 5544
+    },
+    {
+     "key": "h768_w352",
+     "height": 768,
+     "width": 352,
+     "anchors": 5544
+    },
+    {
+     "key": "h320_w768",
+     "height": 320,
+     "width": 768,
+     "anchors": 5040
+    },
+    {
+     "key": "h768_w320",
+     "height": 768,
+     "width": 320,
+     "anchors": 5040
+    },
+    {
+     "key": "h288_w768",
+     "height": 288,
+     "width": 768,
+     "anchors": 4536
+    },
+    {
+     "key": "h768_w288",
+     "height": 768,
+     "width": 288,
+     "anchors": 4536
+    },
+    {
+     "key": "h256_w768",
+     "height": 256,
+     "width": 768,
+     "anchors": 4032
+    },
+    {
+     "key": "h768_w256",
+     "height": 768,
+     "width": 256,
+     "anchors": 4032
+    },
+    {
+     "key": "h224_w768",
+     "height": 224,
+     "width": 768,
+     "anchors": 3528
+    },
+    {
+     "key": "h768_w224",
+     "height": 768,
+     "width": 224,
+     "anchors": 3528
+    },
+    {
+     "key": "h192_w768",
+     "height": 192,
+     "width": 768,
+     "anchors": 3024
+    },
+    {
+     "key": "h768_w192",
+     "height": 768,
+     "width": 192,
+     "anchors": 3024
+    },
+    {
+     "key": "h160_w768",
+     "height": 160,
+     "width": 768,
+     "anchors": 2520
+    },
+    {
+     "key": "h768_w160",
+     "height": 768,
+     "width": 160,
+     "anchors": 2520
+    },
+    {
+     "key": "h128_w768",
+     "height": 128,
+     "width": 768,
+     "anchors": 2016
+    },
+    {
+     "key": "h768_w128",
+     "height": 768,
+     "width": 128,
+     "anchors": 2016
+    },
+    {
+     "key": "h96_w768",
+     "height": 96,
+     "width": 768,
+     "anchors": 1512
+    },
+    {
+     "key": "h768_w96",
+     "height": 768,
+     "width": 96,
+     "anchors": 1512
+    },
+    {
+     "key": "h64_w768",
+     "height": 64,
+     "width": 768,
+     "anchors": 1008
+    },
+    {
+     "key": "h768_w64",
+     "height": 768,
+     "width": 64,
+     "anchors": 1008
+    },
+    {
+     "key": "h32_w768",
+     "height": 32,
+     "width": 768,
+     "anchors": 504
+    },
+    {
+     "key": "h768_w32",
+     "height": 768,
+     "width": 32,
+     "anchors": 504
+    }
+   ],
+   "labels": [
+    "Cataracts",
+    "Conjunctivitis",
+    "Corneal_Ulcer",
+    "Glaucoma",
+    "Healthy",
+    "Uveitis"
+   ],
+   "predict": {
+    "conf": 0.25,
+    "iou": 0.7,
+    "maxDet": 300,
+    "agnostic": false
+   },
+   "letterboxPad": 114,
+   "weights": "fp16",
+   "bytes": 12462192,
+   "sha256": "bc4cb222daed729eb0a81bb0e5561ff8bfbf5bf9c62cf63a7eef63028c11beb9"
+  },
+  "yamnet": {
+   "file": "yamnet.tflite",
+   "kind": "yamnet-embedding",
+   "inputShape": [
+    15600
+   ],
+   "sampleRate": 16000,
+   "windowSamples": 15600,
+   "hopSamples": 7680,
+   "framing": "zero-pad the waveform to max(15600, 15600 + k*7680) samples (smallest k), run one window per 7680-sample hop, stack the [1,1024] embeddings, then mean-pool",
+   "outputs": [
+    {
+     "index": 0,
+     "name": "StatefulPartitionedCall:0",
+     "shape": [
+      1,
+      1024
+     ]
+    }
+   ],
+   "embeddingOutputIndex": 0,
+   "embeddingSize": 1024,
+   "weights": "fp32",
+   "builtinOpsOnly": true,
+   "bytes": 12872624,
+   "sha256": "5f08e1b92b82b79bc9291c707d1ea8901e87e402776840071a5e1df75a12edee"
+  },
+  "audio_head": {
+   "file": "audio_head.tflite",
+   "kind": "keras-dense-softmax",
+   "inputShape": [
+    1,
+    1024
+   ],
+   "outputShape": [
+    1,
+    3
+   ],
+   "labels": [
+    "cat",
+    "dog",
+    "none"
+   ],
+   "weights": "fp16",
+   "bytes": 1842612,
+   "sha256": "e3387f89a502c955ac7dfa6e481e7816a200ee90a8bb0f417d536fb16609cabf"
+  },
+  "cat_emotion_rf": {
+   "file": "cat_emotion_rf.json",
+   "kind": "sklearn-random-forest",
+   "format": "sklearn-random-forest/v1",
+   "nFeatures": 1024,
+   "nTrees": 200,
+   "nodes": 11000,
+   "classes": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "labels": [
+    "Angry",
+    "Defense",
+    "Distressed",
+    "Fighting",
+    "Happy"
+   ],
+   "bytes": 251043,
+   "sha256": "ea7dbcf31c0fae534c3e14cd22af399d52a80f7f3f92cfde6ce8d28f04668611"
+  },
+  "dog_emotion_rf": {
+   "file": "dog_emotion_rf.json",
+   "kind": "sklearn-random-forest",
+   "format": "sklearn-random-forest/v1",
+   "nFeatures": 1024,
+   "nTrees": 300,
+   "nodes": 13522,
+   "classes": [
+    "Angry",
+    "Calm",
+    "Distressed",
+    "Neutral"
+   ],
+   "labels": [
+    "Angry",
+    "Calm",
+    "Distressed",
+    "Neutral"
+   ],
+   "bytes": 298217,
+   "sha256": "9049b704b94c0812e2a9f32838c2041a258fc13a00d3ca6c5666b536a44f1ac1"
+  }
+ }
+}

@@ -1,4 +1,4 @@
-// Text field with an animated focus ring, icons, hint and error text.
+// Text field with an animated focus ring, icons, hint and error text (fades in).
 //   <Input label="Pet name" placeholder="e.g. Bella" value={name} onChangeText={setName} />
 //   <Input label="Password" secureTextEntry value={pw} onChangeText={setPw} error={err} />
 //   <Input placeholder="Search vets" leftIcon="search" value={q} onChangeText={setQ} />
@@ -15,9 +15,9 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { enteringFor, exitFade, timing } from './motion';
+import { exitFade, fadeIn, timing } from './motion';
 
-const MSG_IN = enteringFor(0, { from: 'fade' });
+const MSG_IN = fadeIn(0, 160);
 const MSG_OUT = exitFade(120);
 
 export const Input = ({
@@ -47,14 +47,13 @@ export const Input = ({
   const hasError = !!error;
 
   useEffect(() => {
-    focus.value = withTiming(focused ? 1 : 0, timing(motion.duration.base));
-  }, [focused, focus, motion.duration.base]);
+    focus.value = withTiming(focused ? 1 : 0, timing(motion.duration.fast));
+  }, [focused, focus, motion.duration.fast]);
 
   const idle = hasError ? theme.error : theme.border;
   const active = hasError ? theme.error : theme.primary;
   const ringStyle = useAnimatedStyle(() => ({
     borderColor: interpolateColor(focus.value, [0, 1], [idle, active]),
-    transform: [{ scale: 1 + focus.value * 0.005 }],
   }));
   const glowStyle = useAnimatedStyle(() => ({ opacity: focus.value }));
 

@@ -5,7 +5,7 @@
 //   …after a successful save: setBurst((n) => n + 1);
 //   <View><SuccessIcon /><SuccessBurst play={burst} /></View>
 // `play`: a number that increments (each change replays) or a boolean
-// (plays when it turns true). Plays once per trigger, ~0.8 s. With OS Reduce
+// (plays when it turns true). Plays once per trigger, ~0.7 s. With OS Reduce
 // Motion nothing is drawn and `onDone` fires right away.
 // For a whole "saved!" moment use <SuccessCheck /> (check disc + this burst).
 import React, { useEffect, useRef, useState } from 'react';
@@ -23,7 +23,7 @@ import { useTheme } from '../context/ThemeContext';
 import { PawIcon } from './Paw';
 import { timing } from './motion';
 
-const COUNT = 10;
+const COUNT = 8;
 
 function Particle({ progress, index, size, color }) {
   const angle = (index / COUNT) * Math.PI * 2 - Math.PI / 2;
@@ -82,12 +82,12 @@ export function SuccessBurst({ play, size = 140, onDone, style }) {
     if (!active) return undefined;
     progress.value = 0;
     ring.value = 0;
-    progress.value = withTiming(1, timing(760, Easing.out(Easing.cubic)));
+    progress.value = withTiming(1, timing(680, Easing.out(Easing.cubic)));
     ring.value = withTiming(1, timing(520, Easing.out(Easing.quad)));
     const t = setTimeout(() => {
       setActive(0);
       if (doneRef.current) doneRef.current();
-    }, 1200); // generous: particles are already invisible by ~760 ms
+    }, 1200); // generous: particles are already invisible by ~680 ms
     return () => clearTimeout(t);
   }, [active, progress, ring]);
 

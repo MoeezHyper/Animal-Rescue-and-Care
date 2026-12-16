@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, KeyboardAvoidingView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import Animated, { FadeIn, interpolateColor, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, interpolateColor, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { donationApi } from "../../api/index";
@@ -18,6 +18,7 @@ import {
   FadeInView,
   AnimatedPressable,
   usePressScale,
+  timingConfig,
 } from "../../ui";
 import {
   AMOUNT_PRESETS,
@@ -33,6 +34,10 @@ import {
 import { notifyDonationReceived } from "../../utils/donationNotifications";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateDonationQueries } from "../../utils/queryKeys";
+
+// Longest the receipt waits for the confirmation notification (first-time
+// permission prompt included) before it opens anyway with neutral wording.
+const NOTIFY_WAIT_MS = 12000; // permission prompt + presentation check (up to 2 × 3.6 s)
 
 // Params: { campaign: { id, title } | null }  (null → General fund)
 export default function DonateScreen({ navigation, route }) {
@@ -109,12 +114,18 @@ export default function DonateScreen({ navigation, route }) {
       // Campaign totals and "My donations" changed.
       invalidateDonationQueries();
       const { donation, receipt } = res.data;
-      notifyDonationReceived(receipt); // fire-and-forget; never throws
-      if (!mounted.current) return;
       // Clear sensitive fields straight away.
-      setCard((c) => ({ ...c, number: "", cvv: "" }));
+      if (mounted.current) setCard((c) => ({ ...c, number: "", cvv: "" }));
+      // Never throws; true only if a notification was really posted, so the
+      // receipt screen only claims one was sent when it was. Capped so a
+      // permission prompt left open can't hold the receipt back for long.
+      const notified = await Promise.race([
+        notifyDonationReceived(receipt, { userId: user?.id }),
+        new Promise((resolve) => setTimeout(() => resolve(false), NOTIFY_WAIT_MS)),
+      ]);
+      if (!mounted.current) return;
       inFlight.current = false; // let the replace below pass the beforeRemove guard
-      navigation.replace("DonationReceipt", { receipt, donationId: donation?.id, justPaid: true });
+      navigation.replace("DonationReceipt", { receipt, donationId: donation?.id, justPaid: true, notified: notified === true });
     } catch (e) {
       // Keep the key after a network error/timeout: the server may have charged,
       // and a retry with the same key returns that result instead of charging twice.
@@ -170,7 +181,7 @@ export default function DonateScreen({ navigation, route }) {
         />
 
         {/* Recipient */}
-        <FadeInView delay={40}>
+        <FadeInView>
           <Card tint="rose" elevated={false} style={styles.toCard}>
             <View style={[styles.toBubble, { backgroundColor: theme.surface }]}>
               <PawIcon size={26} color={theme.pastel.rose.fg} heart heartColor={theme.surface} />
@@ -183,7 +194,7 @@ export default function DonateScreen({ navigation, route }) {
         </FadeInView>
 
         {/* Test mode — keep clearly visible */}
-        <FadeInView delay={90}>
+        <FadeInView delay={40}>
           <View
             accessibilityRole="alert"
             style={[styles.testBanner, { backgroundColor: theme.warningSoft, borderColor: butter.fg, borderRadius: radius.md }]}
@@ -200,7 +211,7 @@ export default function DonateScreen({ navigation, route }) {
         </FadeInView>
 
         {/* Amount */}
-        <FadeInView delay={140}>
+        <FadeInView delay={80}>
           <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Choose amount</Text>
           <View style={styles.presetRow}>
             {AMOUNT_PRESETS.map((p) => (
@@ -232,7 +243,7 @@ export default function DonateScreen({ navigation, route }) {
         </FadeInView>
 
         {/* Payment method */}
-        <FadeInView delay={190}>
+        <FadeInView delay={120}>
           <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary, marginTop: space.lg }]}>Payment method</Text>
           <SegmentedTabs
             options={Object.entries(METHOD_META).map(([key, m]) => ({ key, label: `${m.emoji} ${m.label}` }))}
@@ -281,10 +292,10 @@ export default function DonateScreen({ navigation, route }) {
   );
 }
 
-// Preset amount tile: fill/border cross-fade when selected, springy press.
+// Preset amount tile: fill/border cross-fade when selected, subtle press.
 function AmountTile({ value, active, onPress }) {
   const { theme, type, radius, motion } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94);
+  const { animatedStyle, handlers } = usePressScale(0.96);
   const on = useSharedValue(active ? 1 : 0);
   useEffect(() => {
     on.value = withTiming(active ? 1 : 0, { duration: motion.duration.base });
@@ -314,13 +325,13 @@ function AmountTile({ value, active, onPress }) {
   );
 }
 
-// Checkbox row with a springy tick.
+// Checkbox row with an eased tick (no overshoot).
 function AnonToggle({ value, onToggle }) {
   const { theme, type, radius, motion } = useTheme();
   const tick = useSharedValue(value ? 1 : 0);
   useEffect(() => {
-    tick.value = value ? withSpring(1, motion.springBouncy) : withTiming(0, { duration: motion.duration.fast });
-  }, [value, tick, motion.springBouncy, motion.duration.fast]);
+    tick.value = value ? withTiming(1, timingConfig(150)) : withTiming(0, { duration: motion.duration.fast });
+  }, [value, tick, motion.duration.fast]);
   const tickStyle = useAnimatedStyle(() => ({ opacity: tick.value, transform: [{ scale: 0.4 + tick.value * 0.6 }] }));
   const { animatedStyle, handlers } = usePressScale(0.98);
   return (

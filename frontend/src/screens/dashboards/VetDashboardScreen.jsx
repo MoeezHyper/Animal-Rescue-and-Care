@@ -21,6 +21,7 @@ import {
   useToast,
 } from '../../ui';
 import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
+import { NotificationBell } from '../../components/NotificationBell';
 import { invalidateAppointmentQueries } from '../../utils/queryKeys';
 
 const QUICK = [
@@ -180,6 +181,7 @@ export default function VetDashboardScreen({ navigation }) {
         subtitle="Here's your clinic at a glance."
         mascot="paw"
         badge={{ icon: 'medkit', label: 'Veterinarian' }}
+        action={<NotificationBell />}
       />
 
       {(!setup.profile || !setup.hours) && (

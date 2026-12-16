@@ -10,7 +10,7 @@ import { StyleSheet, Text } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
-import { AnimatedPressable, popIn, usePressScale } from './motion';
+import { AnimatedPressable, popCute, usePressScale } from './motion';
 
 const SIZES = { sm: 34, md: 42, lg: 52 };
 
@@ -28,7 +28,7 @@ export const IconButton = ({
   hitSlop = 6,
 }) => {
   const { theme, shadow, font } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.88, disabled);
+  const { animatedStyle, handlers } = usePressScale(0.94, disabled);
   const px = typeof size === 'number' ? size : SIZES[size] || SIZES.md;
 
   const V = {
@@ -61,8 +61,8 @@ export const IconButton = ({
     >
       <Icon name={name} size={Math.round(px * 0.48)} color={color || v.fg} />
       {badge ? (
-        // keyed by the count so a new number pops in
-        <Animated.View key={String(badge)} entering={popIn()} style={[styles.badge, { backgroundColor: theme.error, borderColor: theme.surface }]}>
+        // keyed by the count so a new number pops in (gently)
+        <Animated.View key={String(badge)} entering={popCute()} style={[styles.badge, { backgroundColor: theme.error, borderColor: theme.surface }]}>
           <Text style={[styles.badgeText, font.extrabold ? { fontFamily: font.extrabold } : { fontWeight: '800' }]}>
             {badge > 99 ? '99+' : String(badge)}
           </Text>

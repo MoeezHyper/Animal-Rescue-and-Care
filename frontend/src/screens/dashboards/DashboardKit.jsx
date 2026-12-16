@@ -5,15 +5,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import {
   AnimatedPressable,
+  Avatar,
   Badge,
   Mascot,
   PawIcon,
   enteringFor,
+  fadeIn,
   hexToRgba,
+  popCute,
+  useEntranceAllowed,
   usePressScale,
 } from '../../ui';
 import { statusMeta } from '../../utils/vaccineFormat';
@@ -29,7 +33,7 @@ export function greetingFor(date = new Date()) {
 
 // One-off count-up for a number on first mount (later changes snap), the same
 // approach StatCard uses. Non-numbers pass straight through.
-export function useCountUp(target, duration = 700) {
+export function useCountUp(target, duration = 500) {
   const numeric = typeof target === 'number' && Number.isFinite(target);
   const [shown, setShown] = useState(numeric ? 0 : target);
   const done = useRef(!numeric);
@@ -58,15 +62,82 @@ export function useCountUp(target, duration = 700) {
   return shown;
 }
 
+// Mascot that best matches a pet's species (cartoon fallback for a pet with
+// no photo): dog → dog, cat → cat, anything else → the brand paw.
+export function mascotForSpecies(species) {
+  const s = String(species || '').trim().toLowerCase();
+  if (s === 'dog' || s === 'puppy') return 'dog';
+  if (s === 'cat' || s === 'kitten') return 'cat';
+  return 'paw';
+}
+
+// Content of the hero's round bubble: a photo (`avatar.uri`) or a mascot.
+// Keyed by what it shows, so a change (e.g. pets finished loading) cross-fades
+// instead of popping; the very first appearance gets the gentle cute pop.
+// A photo that fails to load (broken/expired URL, offline) falls back to the
+// mascot instead of Avatar's emoji glyph.
+function HeroBubbleContent({ mascot, avatar, firstMount, animate }) {
+  const [failedUri, setFailedUri] = useState(null);
+  const photo = avatar && avatar.uri && avatar.uri !== failedUri ? avatar : null;
+  const contentKey = photo ? `photo:${photo.uri}` : `mascot:${mascot}`;
+  let entering;
+  if (animate) entering = firstMount.current ? (photo ? fadeIn(120) : popCute(120)) : fadeIn(0, 200);
+  return (
+    <Animated.View key={contentKey} entering={entering} style={styles.bubbleContent}>
+      {photo ? (
+        <Avatar
+          uri={photo.uri}
+          name={photo.name}
+          species={photo.species}
+          size={HERO_PHOTO}
+          onError={() => setFailedUri(photo.uri)}
+        />
+      ) : (
+        <Mascot name={mascot} size={HERO_PHOTO} />
+      )}
+    </Animated.View>
+  );
+}
+
+const HERO_PHOTO = 76;
+
 // Green gradient welcome banner: kicker (greeting), big title (name),
 // subtitle, optional role pill, and a mascot in a soft bubble.
-export function DashboardHero({ kicker, title, subtitle, mascot = 'dog', badge, style }) {
+//   avatar        { uri, name, species } shows a round photo in the bubble instead of the mascot
+//   bubblePending keeps the bubble but leaves it empty (data still loading), so nothing jumps
+//   onBubblePress makes the bubble a button (pass bubbleAccessibilityLabel too)
+export function DashboardHero({
+  kicker,
+  title,
+  subtitle,
+  mascot = 'dog',
+  avatar,
+  bubblePending = false,
+  onBubblePress,
+  bubbleAccessibilityLabel,
+  badge,
+  action,
+  style,
+}) {
   const { theme, type, radius, shadow } = useTheme();
   const on = theme.onPrimary;
+  // Fades in once on the screen's first load (no rise, no spring), never on
+  // later re-mounts.
+  const allowed = useEntranceAllowed();
+  const firstMount = useRef(true);
+  useEffect(() => {
+    firstMount.current = false;
+  }, []);
+  const { animatedStyle, handlers } = usePressScale(0.96);
+  const showBubble = !!(mascot || (avatar && avatar.uri) || bubblePending);
+  const bubbleStyle = [styles.mascotBubble, { backgroundColor: hexToRgba(on, 0.18) }];
+  const bubbleInner = bubblePending ? null : (
+    <HeroBubbleContent mascot={mascot || 'paw'} avatar={avatar} firstMount={firstMount} animate={allowed || !firstMount.current} />
+  );
 
   return (
     <Animated.View
-      entering={FadeInDown.springify().damping(18)}
+      entering={allowed ? fadeIn(0) : undefined}
       style={[styles.heroWrap, { borderRadius: radius.xl }, shadow.glow(theme.primary), style]}
     >
       {/* Dark end under the text column (white on primaryDark is ~5:1 in light
@@ -88,7 +159,16 @@ export function DashboardHero({ kicker, title, subtitle, mascot = 'dog', badge, 
 
         <View style={styles.heroRow}>
           <View style={styles.heroTexts}>
-            {kicker ? <Text style={[type.smallStrong, { color: on }]}>{kicker}</Text> : null}
+            {action ? (
+              // Kicker + a small action (e.g. the notifications bell) at the end
+              // of the text column: left of the bubble, never over the title.
+              <View style={styles.kickerRow}>
+                <Text style={[type.smallStrong, styles.kickerText, { color: on }]}>{kicker || ''}</Text>
+                {action}
+              </View>
+            ) : kicker ? (
+              <Text style={[type.smallStrong, { color: on }]}>{kicker}</Text>
+            ) : null}
             <Text style={[type.h1, { color: on }]} numberOfLines={2} accessibilityRole="header">
               {title}
             </Text>
@@ -100,13 +180,19 @@ export function DashboardHero({ kicker, title, subtitle, mascot = 'dog', badge, 
               </View>
             ) : null}
           </View>
-          {mascot ? (
-            <Animated.View
-              entering={ZoomIn.delay(160).springify().damping(14)}
-              style={[styles.mascotBubble, { backgroundColor: hexToRgba(on, 0.18) }]}
+          {showBubble && onBubblePress && !bubblePending ? (
+            <AnimatedPressable
+              onPress={onBubblePress}
+              {...handlers}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel={bubbleAccessibilityLabel}
+              style={[bubbleStyle, animatedStyle]}
             >
-              <Mascot name={mascot} size={76} />
-            </Animated.View>
+              {bubbleInner}
+            </AnimatedPressable>
+          ) : showBubble ? (
+            <View style={bubbleStyle}>{bubbleInner}</View>
           ) : null}
         </View>
       </LinearGradient>
@@ -114,7 +200,7 @@ export function DashboardHero({ kicker, title, subtitle, mascot = 'dog', badge, 
   );
 }
 
-// Quick-action tile: icon in a soft pastel circle + label, springs on press.
+// Quick-action tile: icon in a soft pastel circle + label, dips on press.
 //   layout="grid"  icon above a centred label (3-up grids)
 //   layout="row"   icon left, label (+ caption) right (2-up grids)
 // Put it in a sized wrapper via `style` (e.g. { width: '33.333%', padding: 6 }).
@@ -130,9 +216,12 @@ export function QuickActionTile({
   style,
 }) {
   const { theme, type, radius, shadow } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94);
+  const { animatedStyle, handlers } = usePressScale(0.96);
   const p = theme.pastel[tone] || theme.pastel.mint;
   const Icon = family === 'mci' ? MaterialCommunityIcons : Ionicons;
+  // Fade-in once on the screen's first load (staggered), never on re-mounts.
+  const preset = index == null ? undefined : enteringFor(index, { from: 'fade' });
+  const allowed = useEntranceAllowed(!!preset);
   const row = layout === 'row';
   // On narrow phones a 2-up row tile is ~155dp wide: stack the bubble above
   // the text so labels like "All Appointments" get the full tile width.
@@ -140,7 +229,7 @@ export function QuickActionTile({
   const stacked = row && width < 380;
 
   return (
-    <Animated.View entering={index == null ? undefined : enteringFor(index, { from: 'zoom' })} style={style}>
+    <Animated.View entering={allowed ? preset : undefined} style={style}>
       <AnimatedPressable
         onPress={onPress}
         {...handlers}
@@ -212,6 +301,8 @@ const styles = StyleSheet.create({
   decoB: { position: 'absolute', left: '46%', top: 10, transform: [{ rotate: '18deg' }] },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   heroTexts: { flex: 1 },
+  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  kickerText: { flex: 1 },
   heroBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -222,6 +313,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   mascotBubble: { width: 92, height: 92, borderRadius: 46, alignItems: 'center', justifyContent: 'center' },
+  bubbleContent: { alignItems: 'center', justifyContent: 'center' },
   tileGrid: {
     alignItems: 'center',
     justifyContent: 'center',

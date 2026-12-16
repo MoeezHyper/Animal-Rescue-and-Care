@@ -1,0 +1,8 @@
+{
+  "name": "ondevice-ai",
+  "version": "1.0.0",
+  "description": "Local Expo module: on-device TFLite inference, audio decoding, OCR and PDF page analysis.",
+  "main": "index.ts",
+  "types": "index.ts",
+  "private": true
+}

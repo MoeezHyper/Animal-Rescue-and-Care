@@ -216,7 +216,7 @@ export default function VetProfileScreen({ navigation, route }) {
       </Card>
 
       {!canBook && (
-        <FadeInView delay={200}>
+        <FadeInView delay={160}>
           <View style={[styles.info, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
             <Ionicons name={isSelf ? "eye-outline" : "information-circle-outline"} size={18} color={theme.textSecondary} />
             <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>

@@ -82,7 +82,7 @@ export function PawSpinner({ size = 16, color = '#FFFFFF', style }) {
   const s = useAnimatedStyle(() => ({
     transform: [
       { rotate: `${progress.value * 360}deg` },
-      { scale: interpolate(progress.value, [0, 0.5, 1], [1, 0.82, 1]) },
+      { scale: interpolate(progress.value, [0, 0.5, 1], [1, 0.92, 1]) },
     ],
   }));
   return (

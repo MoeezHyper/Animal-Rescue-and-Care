@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useDeferredValue, useMemo, use
 import { View, Text, StyleSheet, ScrollView, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { nutritionApi } from '../api/index';
 import { getCachedLogs, invalidateCache, setCachedLogs } from '../utils/nutritionCache';
@@ -20,8 +19,10 @@ import {
   SkeletonList,
   PawSpinner,
   AnimatedPressable,
+  AnimatedListItem,
   usePressScale,
-  enteringFor,
+  exitFade,
+  layoutMove,
 } from '../ui';
 
 const SORT_OPTIONS = [
@@ -79,10 +80,10 @@ const prettyDate = (ymd) => {
   return `${DAY_SHORT[date.getDay()]}, ${d} ${MONTH_SHORT[m - 1]}${year}`;
 };
 
-/** Small red "Delete" pill with a press spring; shows a paw spinner while busy. */
+/** Small red "Delete" pill with press feedback; shows a paw spinner while busy. */
 function DeleteChip({ onPress, busy, disabled, foodName }) {
   const { theme, type } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.92, disabled);
+  const { animatedStyle, handlers } = usePressScale(0.96, disabled);
   return (
     <AnimatedPressable
       onPress={onPress}
@@ -429,11 +430,12 @@ export default function NutritionLogsScreen({ navigation, route }) {
         getFilteredAndSortedLogs.map((log, i) => {
           const hasMacros = log.protein_g != null || log.fat_g != null || log.carbs_g != null;
           return (
-            <Animated.View
+            <AnimatedListItem
               key={log.id}
-              entering={hasFilters ? undefined : enteringFor(i)}
-              exiting={animateRemoval ? FadeOut.duration(180) : undefined}
-              layout={animateRemoval ? LinearTransition.springify().damping(18) : undefined}
+              index={i}
+              animate={!hasFilters}
+              exiting={animateRemoval ? exitFade() : undefined}
+              layout={animateRemoval ? layoutMove : undefined}
             >
               <Card style={styles.logCard}>
                 <View style={[styles.logBubble, { backgroundColor: theme.pastel.peach.bg, borderRadius: radius.md }]}>
@@ -480,7 +482,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
                   />
                 </View>
               </Card>
-            </Animated.View>
+            </AnimatedListItem>
           );
         })
       )}

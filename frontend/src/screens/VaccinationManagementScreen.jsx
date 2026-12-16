@@ -21,6 +21,7 @@ import {
   AnimatedPressable, usePressScale,
 } from '../ui';
 import { PetPicker } from '../components/PetPicker';
+import { RemindersOffNote } from '../components/RemindersOffNote';
 import { VaccineStatusBadge, vaccineTone } from '../components/VaccineStatusBadge';
 import { getCachedVaccinations, setCachedVaccinations } from '../utils/petHealthCache';
 import { syncVaccineReminders } from '../utils/vaccineReminders';
@@ -29,14 +30,14 @@ import { errorMessage, useMountedRef } from '../utils/screenHelpers';
 
 // ── Local primitives ─────────────────────────────────────────────────────
 
-// Soft ring that pulses out of an icon bubble a few times, then rests
+// Soft ring that pulses out of an icon bubble twice, then rests
 // (draws the eye to overdue vaccines without an endless loop).
 function AttentionPulse({ color, size }) {
   const reduceMotion = useReducedMotion();
   const t = useSharedValue(0);
   useEffect(() => {
     if (reduceMotion) return;
-    t.value = withDelay(500, withRepeat(withTiming(1, { duration: 1300, easing: Easing.out(Easing.quad) }), 3, false));
+    t.value = withDelay(500, withRepeat(withTiming(1, { duration: 1300, easing: Easing.out(Easing.quad) }), 2, false));
   }, [reduceMotion, t]);
   const ring = useAnimatedStyle(() => ({
     opacity: t.value === 0 ? 0 : 0.5 * (1 - t.value),
@@ -117,7 +118,7 @@ function ScheduleSkeleton() {
 
 export default function VaccinationManagementScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const params = route?.params || {};
 
   const [petId, setPetId] = useState(params.petId || '');
@@ -415,6 +416,9 @@ export default function VaccinationManagementScreen({ navigation, route }) {
         tone="butter"
         subtitle="Shots, schedules and certificates in one cosy place"
       />
+
+      {/* Vets don't get vaccine reminders; everyone else does. */}
+      <RemindersOffNote enabled={role !== 'vet'} channelId="vaccinations" />
 
       {/* Due across all pets */}
       {upcoming.length > 0 && (

@@ -3,13 +3,13 @@ import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable, RefreshControl, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { adoptionApi } from '../../api/index';
 import {
   Screen, BackButton, Card, Button, Badge, Avatar, EmptyState, ErrorState, Skeleton, SkeletonText,
-  Mascot, PawIcon, PawPattern, SuccessBurst, FadeInView,
+  Mascot, PawIcon, PawPattern, SuccessBurst, FadeInView, fadeIn, timingConfig,
 } from '../../ui';
 import {
   LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatAge, formatDate, speciesEmoji, capitalize, roleLabel, callPhone,
@@ -28,7 +28,7 @@ const REQUEST_BADGE_STATUS = { withdrawn: 'closed' };
 function Dot({ active, onPress, label }) {
   const { theme } = useTheme();
   const w = useSharedValue(active ? 20 : 8);
-  useEffect(() => { w.value = withSpring(active ? 20 : 8, { damping: 16, stiffness: 200 }); }, [active, w]);
+  useEffect(() => { w.value = withTiming(active ? 20 : 8, timingConfig(200)); }, [active, w]);
   const style = useAnimatedStyle(() => ({ width: w.value }));
   return (
     <Pressable onPress={onPress} hitSlop={8} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}>
@@ -253,7 +253,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
       contentContainerStyle={{ paddingTop: 0, paddingBottom: applyButton ? space.lg : space.xxxl }}
     >
       {/* Hero photos */}
-      <Animated.View entering={FadeIn.duration(320)} style={{ height: heroHeight }}>
+      <Animated.View entering={fadeIn(0, 240)} style={{ height: heroHeight }}>
         {images.length > 0 ? (
           <ScrollView
             ref={carousel}
@@ -322,7 +322,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
         {/* Profile facts */}
         <View style={styles.factsGrid}>
           {facts.map((f, i) => (
-            <FadeInView key={f.label} index={i} from="zoom" delay={80} style={styles.factCell}>
+            <FadeInView key={f.label} index={i} from="fade" delay={80} style={styles.factCell}>
               <View style={[styles.fact, { backgroundColor: theme.card, borderColor: theme.border, borderRadius: radius.md }]}>
                 <View style={[styles.factIcon, { backgroundColor: theme.primaryLight }]}>
                   {f.emoji ? <Text style={{ fontSize: 14 }}>{f.emoji}</Text> : <Ionicons name={f.icon} size={14} color={theme.primary} />}

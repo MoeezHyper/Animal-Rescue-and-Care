@@ -1,10 +1,10 @@
 import React, { useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeIn, FadeInDown, ZoomIn } from "react-native-reanimated";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
-import { Screen, BackButton, Card, Input, Button, PawIcon } from "../../ui";
+import { Screen, BackButton, Card, Input, Button, PawIcon, enter, popCute } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
 
 // Centred icon bubble + title + subtitle used at the top of this screen.
@@ -13,13 +13,13 @@ function HeroIcon({ icon, tone, badge }) {
   const p = theme.pastel[tone];
   return (
     <Animated.View
-      entering={ZoomIn.springify().damping(13)}
+      entering={popCute()}
       style={[styles.heroBubble, { backgroundColor: p.bg, borderColor: p.border, borderRadius: radius.xxl }]}
     >
       <Ionicons name={icon} size={46} color={p.fg} />
       {badge ? (
         <Animated.View
-          entering={ZoomIn.delay(260).springify().damping(10)}
+          entering={popCute(140)}
           style={[styles.heroBadge, { backgroundColor: theme.surface, borderColor: p.border }]}
         >
           {badge}
@@ -70,13 +70,13 @@ export default function ForgotPasswordScreen({ navigation }) {
             badge={<Ionicons name="checkmark" size={16} color={theme.success} />}
           />
           <Animated.Text
-            entering={FadeInDown.delay(120).springify().damping(18)}
+            entering={enter(40)}
             style={[type.h1, styles.center, { color: theme.text }]}
             accessibilityRole="header"
           >
             Forgot Password
           </Animated.Text>
-          <Animated.View entering={FadeInDown.delay(200).springify().damping(18)} style={styles.stretch}>
+          <Animated.View entering={enter(80)} style={styles.stretch}>
             <Card tint="sky" style={styles.sentCard}>
               <Text style={[type.title, styles.center, { color: theme.pastel.sky.fg }]}>
                 Check your inbox 📬
@@ -104,20 +104,20 @@ export default function ForgotPasswordScreen({ navigation }) {
             badge={<PawIcon size={16} color={theme.primary} />}
           />
           <Animated.Text
-            entering={FadeInDown.delay(120).springify().damping(18)}
+            entering={enter(40)}
             style={[type.h1, styles.center, { color: theme.text }]}
             accessibilityRole="header"
           >
             Forgot Password
           </Animated.Text>
           <Animated.Text
-            entering={FadeInDown.delay(170).springify().damping(18)}
+            entering={enter(80)}
             style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
           >
             Enter your email and we'll send a reset link. It happens to the best of us!
           </Animated.Text>
 
-          <Animated.View entering={FadeInDown.delay(230).springify().damping(18)} style={styles.stretch}>
+          <Animated.View entering={enter(120)} style={styles.stretch}>
             <Card padding={18} style={styles.formCard}>
               <Input
                 label="Email"

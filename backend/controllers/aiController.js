@@ -5,6 +5,8 @@ const cache = require("../utils/cache");
 const { handleError } = require("../utils/http");
 const { isUuid } = require("../utils/validation");
 const flask = require("../services/flaskClient");
+const device = require("../utils/deviceResults");
+const clientScan = require("../utils/clientScan");
 
 const AI_TTL = 60; // 1 minute
 const INFERENCE_TIMEOUT_MS = 60000;
@@ -172,20 +174,84 @@ const extractFlaskError = (err) => {
 };
 
 /**
+ * A result the app already computed on the phone: optional multipart text
+ * field `device_result` (JSON). Returns undefined when absent, otherwise the
+ * validated result marked engine:'device'. Throws DeviceResultError if invalid.
+ */
+const readDeviceResult = (req, validateDevice) => {
+  const raw = device.parseDeviceField(req.body?.device_result, "device_result");
+  return raw === undefined ? undefined : device.markDevice(validateDevice(raw));
+};
+
+/**
  * Shared flow: validate → run inference → store the input file → save history.
  * The file is only uploaded to storage after a successful prediction, so
  * rejected uploads (wrong species, no detection, corrupt file) aren't stored.
+ * With a valid `device_result` the Flask call is skipped and that result is
+ * stored instead; storage, history and afterSave behave exactly the same.
+ * An optional `client_scan_id` (UUID) makes the upload idempotent per user:
+ * re-sending it returns the row saved the first time (utils/clientScan.js).
  */
-const runPrediction = async (req, res, { endpoint, folder, predictionType, fileLabel, afterSave }) => {
+const runPrediction = async (req, res, opts) => {
   try {
     if (!req.file)
       return res
         .status(400)
-        .json({ success: false, message: `${fileLabel} required` });
-
-    const { petId, warning: petWarning } = await resolvePetId(req.body?.pet_id, req.user);
+        .json({ success: false, message: `${opts.fileLabel} required` });
 
     let result;
+    try {
+      result = readDeviceResult(req, opts.validateDevice);
+    } catch (err) {
+      if (err instanceof device.DeviceResultError) {
+        return res.status(400).json(device.invalidDeviceBody("device_result", err));
+      }
+      throw err;
+    }
+
+    let clientScanId;
+    try {
+      clientScanId = clientScan.parseClientScanId(req.body?.client_scan_id);
+    } catch (err) {
+      if (err instanceof clientScan.ClientScanIdError) {
+        return res.status(400).json(clientScan.invalidClientScanBody(err));
+      }
+      throw err;
+    }
+
+    if (!clientScanId) return await predictAndSave(req, res, opts, result, null);
+
+    // A retry of an upload that already went through: answer with the saved
+    // row (no second inference, file upload, history row or breed update).
+    return await clientScan.withScanLock(`ai:${req.user.id}:${clientScanId}`, async () => {
+      const existing = await findPredictionByClientScanId(req.user.id, clientScanId);
+      if (existing) return res.json({ success: true, prediction: existing, duplicate: true });
+      return predictAndSave(req, res, opts, result, clientScanId);
+    });
+  } catch (err) {
+    handleError(res, err, `runPrediction(${opts.predictionType})`);
+  }
+};
+
+/** The user's prediction saved earlier with this client_scan_id, or null. */
+const findPredictionByClientScanId = async (userId, clientScanId) => {
+  const { data, error } = await supabase
+    .from("ai_predictions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("result->>client_scan_id", clientScanId)
+    .order("created_at", { ascending: true })
+    .limit(1);
+  if (error) throw error;
+  return data?.[0] || null;
+};
+
+/** Inference (unless the phone already did it) → store the file → save history. */
+const predictAndSave = async (req, res, { endpoint, folder, predictionType, afterSave }, deviceResult, clientScanId) => {
+  let result = deviceResult;
+  const { petId, warning: petWarning } = await resolvePetId(req.body?.pet_id, req.user);
+
+  if (result === undefined) {
     try {
       result = await callFlaskAI(
         endpoint,
@@ -197,49 +263,49 @@ const runPrediction = async (req, res, { endpoint, folder, predictionType, fileL
       const { status, body } = extractFlaskError(flaskErr);
       return res.status(status).json(body);
     }
-
-    let input_url = null;
-    let uploadWarning = null;
-    try {
-      const uploadResult = await uploadFile(req.file.buffer, folder, req.file.mimetype);
-      input_url = uploadResult.secure_url;
-    } catch (uploadErr) {
-      console.error("AI input upload failed:", uploadErr.message);
-      uploadWarning = "The uploaded file could not be stored.";
-    }
-
-    const confidence = toPercent(result?.confidence);
-
-    const saveResult = await savePrediction({
-      pet_id: petId,
-      user_id: req.user.id,
-      prediction_type: predictionType,
-      input_url,
-      result,
-      confidence,
-    });
-
-    if (afterSave) await afterSave({ result, petId });
-
-    const warnings = [petWarning, uploadWarning].filter(Boolean);
-
-    if (!saveResult.data) {
-      return res.json({
-        success: true,
-        prediction: { result, confidence, input_url, pet_id: petId },
-        warning: [
-          "Prediction generated, but history save is pending profile sync",
-          ...warnings,
-        ].join(" "),
-      });
-    }
-
-    const response = { success: true, prediction: saveResult.data };
-    if (warnings.length) response.warning = warnings.join(" ");
-    res.json(response);
-  } catch (err) {
-    handleError(res, err, `runPrediction(${predictionType})`);
   }
+
+  let input_url = null;
+  let uploadWarning = null;
+  try {
+    const uploadResult = await uploadFile(req.file.buffer, folder, req.file.mimetype);
+    input_url = uploadResult.secure_url;
+  } catch (uploadErr) {
+    console.error("AI input upload failed:", uploadErr.message);
+    uploadWarning = "The uploaded file could not be stored.";
+  }
+
+  const confidence = toPercent(result?.confidence);
+  // Kept with the result so a retried upload finds this row (see clientScan).
+  if (clientScanId && result && typeof result === "object") result = { ...result, client_scan_id: clientScanId };
+
+  const saveResult = await savePrediction({
+    pet_id: petId,
+    user_id: req.user.id,
+    prediction_type: predictionType,
+    input_url,
+    result,
+    confidence,
+  });
+
+  if (afterSave) await afterSave({ result, petId });
+
+  const warnings = [petWarning, uploadWarning].filter(Boolean);
+
+  if (!saveResult.data) {
+    return res.json({
+      success: true,
+      prediction: { result, confidence, input_url, pet_id: petId },
+      warning: [
+        "Prediction generated, but history save is pending profile sync",
+        ...warnings,
+      ].join(" "),
+    });
+  }
+
+  const response = { success: true, prediction: saveResult.data };
+  if (warnings.length) response.warning = warnings.join(" ");
+  return res.json(response);
 };
 
 // ─── Emotion Detection ────────────────────────────────────────────────────────
@@ -249,6 +315,7 @@ const detectEmotionByType = (req, res, petType) =>
     folder: "audio",
     predictionType: petType === "dog" ? "emotion_dog" : "emotion_cat",
     fileLabel: "Audio file",
+    validateDevice: (r) => device.validateEmotion(r, petType),
   });
 
 const detectEmotion = async (req, res) => {
@@ -272,6 +339,7 @@ const detectEyeDiseaseByType = (req, res, petType) =>
     folder: "eye-scans",
     predictionType: `eye_disease_${petType}`,
     fileLabel: "Image",
+    validateDevice: (r) => device.validateEyeDisease(r, petType),
   });
 
 // Flask has no generic eye-disease route, so pick the model from pet_type.
@@ -315,6 +383,7 @@ const detectBreedByType = (req, res, species) =>
     predictionType: species ? `breed_${species}` : "breed",
     fileLabel: "Image",
     afterSave: updatePetBreed(req),
+    validateDevice: (r) => device.validateBreed(r, species || null),
   });
 
 const detectBreed = async (req, res) => {

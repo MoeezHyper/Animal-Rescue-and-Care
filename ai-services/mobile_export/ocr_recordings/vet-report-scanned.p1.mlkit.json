@@ -1,0 +1,862 @@
+{
+ "fixture": "vet-report-scanned.pdf",
+ "engine": "Google ML Kit Text Recognition v2 (com.google.mlkit:text-recognition:16.0.1, bundled), Android emulator Pixel_7a API 35 x86_64",
+ "engineId": "mlkit-text-recognition-v2",
+ "input": "page 1 as rendered by the app pipeline (OndeviceAi.analyzePdf: android.graphics.pdf.PdfRenderer at min(200/72, 2400/max(w,h)) zoom, size rounded like PyMuPDF, white ARGB_8888 bitmap, PNG) then OndeviceAi.recognizeText",
+ "recorded": "OndeviceAi.recognizeText on the Android emulator, 2026-12-14 (lines identical to the earlier capture; full-precision confidences + angle)",
+ "width": 1653,
+ "height": 2339,
+ "lines": [
+  {
+   "text": "Happy Paws Veterinary CIinic",
+   "confidence": 0.88671875,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     58
+    ],
+    [
+     1049,
+     58
+    ],
+    [
+     1049,
+     122
+    ],
+    [
+     83,
+     122
+    ]
+   ]
+  },
+  {
+   "text": "12 Canal Road, Lahore | Tel: 042-3571-2299",
+   "confidence": 0.8838975429534912,
+   "angle": 0,
+   "corners": [
+    [
+     84,
+     141
+    ],
+    [
+     772,
+     141
+    ],
+    [
+     772,
+     177
+    ],
+    [
+     84,
+     177
+    ]
+   ]
+  },
+  {
+   "text": "VETERINARY EXAMINATION REPORT",
+   "confidence": 0.8190104365348816,
+   "angle": 0,
+   "corners": [
+    [
+     80,
+     291
+    ],
+    [
+     992,
+     291
+    ],
+    [
+     992,
+     327
+    ],
+    [
+     80,
+     327
+    ]
+   ]
+  },
+  {
+   "text": "Pet Name:",
+   "confidence": 0.87939453125,
+   "angle": 0.581119954586029,
+   "corners": [
+    [
+     83,
+     393
+    ],
+    [
+     272,
+     394
+    ],
+    [
+     271,
+     424
+    ],
+    [
+     82,
+     423
+    ]
+   ]
+  },
+  {
+   "text": "Species:",
+   "confidence": 0.87158203125,
+   "angle": 0,
+   "corners": [
+    [
+     81,
+     459
+    ],
+    [
+     241,
+     459
+    ],
+    [
+     241,
+     496
+    ],
+    [
+     81,
+     496
+    ]
+   ]
+  },
+  {
+   "text": "Breed:",
+   "confidence": 0.87109375,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     523
+    ],
+    [
+     204,
+     523
+    ],
+    [
+     204,
+     552
+    ],
+    [
+     83,
+     552
+    ]
+   ]
+  },
+  {
+   "text": "Age:",
+   "confidence": 0.8583984375,
+   "angle": 0,
+   "corners": [
+    [
+     79,
+     586
+    ],
+    [
+     166,
+     586
+    ],
+    [
+     166,
+     623
+    ],
+    [
+     79,
+     623
+    ]
+   ]
+  },
+  {
+   "text": "Weight:",
+   "confidence": 0.8498883843421936,
+   "angle": 1.0284533500671387,
+   "corners": [
+    [
+     80,
+     648
+    ],
+    [
+     221,
+     650
+    ],
+    [
+     220,
+     689
+    ],
+    [
+     79,
+     687
+    ]
+   ]
+  },
+  {
+   "text": "Bruno",
+   "confidence": 0.9156249761581421,
+   "angle": 1.3672112226486206,
+   "corners": [
+    [
+     403,
+     393
+    ],
+    [
+     506,
+     395
+    ],
+    [
+     505,
+     425
+    ],
+    [
+     402,
+     423
+    ]
+   ]
+  },
+  {
+   "text": "Dog",
+   "confidence": 0.91796875,
+   "angle": 0,
+   "corners": [
+    [
+     403,
+     459
+    ],
+    [
+     472,
+     459
+    ],
+    [
+     472,
+     496
+    ],
+    [
+     403,
+     496
+    ]
+   ]
+  },
+  {
+   "text": "Golden Retriever",
+   "confidence": 0.9026041626930237,
+   "angle": 0,
+   "corners": [
+    [
+     402,
+     523
+    ],
+    [
+     705,
+     523
+    ],
+    [
+     705,
+     552
+    ],
+    [
+     402,
+     552
+    ]
+   ]
+  },
+  {
+   "text": "4 years",
+   "confidence": 0.8932291865348816,
+   "angle": 1.7836787700653076,
+   "corners": [
+    [
+     401,
+     585
+    ],
+    [
+     529,
+     589
+    ],
+    [
+     527,
+     625
+    ],
+    [
+     399,
+     621
+    ]
+   ]
+  },
+  {
+   "text": "28.5 kg",
+   "confidence": 0.8802083134651184,
+   "angle": 2.6771395206451416,
+   "corners": [
+    [
+     402,
+     646
+    ],
+    [
+     530,
+     652
+    ],
+    [
+     528,
+     688
+    ],
+    [
+     400,
+     682
+    ]
+   ]
+  },
+  {
+   "text": "Medications / Prescription",
+   "confidence": 0.8868815302848816,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     949
+    ],
+    [
+     574,
+     949
+    ],
+    [
+     574,
+     993
+    ],
+    [
+     83,
+     993
+    ]
+   ]
+  },
+  {
+   "text": "- DHPP",
+   "confidence": 0.828125,
+   "angle": -0.9572553634643555,
+   "corners": [
+    [
+     121,
+     1365
+    ],
+    [
+     251,
+     1362
+    ],
+    [
+     251,
+     1394
+    ],
+    [
+     121,
+     1397
+    ]
+   ]
+  },
+  {
+   "text": "Lab Results",
+   "confidence": 0.8960937261581421,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     1461
+    ],
+    [
+     304,
+     1461
+    ],
+    [
+     304,
+     1491
+    ],
+    [
+     83,
+     1491
+    ]
+   ]
+  },
+  {
+   "text": "Symptoms: Itching, ear scratching, mild redness in left ear",
+   "confidence": 0.8669577240943909,
+   "angle": 0,
+   "corners": [
+    [
+     82,
+     788
+    ],
+    [
+     1110,
+     788
+    ],
+    [
+     1110,
+     826
+    ],
+    [
+     82,
+     826
+    ]
+   ]
+  },
+  {
+   "text": "Diagnosis: Otitis externa (left ear), mild dermatitis",
+   "confidence": 0.8670212626457214,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     861
+    ],
+    [
+     956,
+     861
+    ],
+    [
+     956,
+     899
+    ],
+    [
+     83,
+     899
+    ]
+   ]
+  },
+  {
+   "text": "Vaccinations Given",
+   "confidence": 0.915900707244873,
+   "angle": 0,
+   "corners": [
+    [
+     80,
+     1239
+    ],
+    [
+     446,
+     1239
+    ],
+    [
+     446,
+     1268
+    ],
+    [
+     80,
+     1268
+    ]
+   ]
+  },
+  {
+   "text": "1. Amoxicillin 250 mg - twice daily for 7 days",
+   "confidence": 0.8792229890823364,
+   "angle": 0,
+   "corners": [
+    [
+     124,
+     1021
+    ],
+    [
+     908,
+     1021
+    ],
+    [
+     908,
+     1059
+    ],
+    [
+     124,
+     1059
+    ]
+   ]
+  },
+  {
+   "text": "2. Otomax ear drops 5 drops - once daily",
+   "confidence": 0.866943359375,
+   "angle": 0,
+   "corners": [
+    [
+     121,
+     1083
+    ],
+    [
+     848,
+     1083
+    ],
+    [
+     848,
+     1120
+    ],
+    [
+     121,
+     1120
+    ]
+   ]
+  },
+  {
+   "text": "- Rabies (booster)",
+   "confidence": 0.85595703125,
+   "angle": 0.7180081605911255,
+   "corners": [
+    [
+     121,
+     1300
+    ],
+    [
+     441,
+     1304
+    ],
+    [
+     440,
+     1343
+    ],
+    [
+     120,
+     1339
+    ]
+   ]
+  },
+  {
+   "text": "3. Prednisolone 5mg - once a day for 5 days",
+   "confidence": 0.8872932195663452,
+   "angle": 0,
+   "corners": [
+    [
+     122,
+     1144
+    ],
+    [
+     908,
+     1144
+    ],
+    [
+     908,
+     1182
+    ],
+    [
+     122,
+     1182
+    ]
+   ]
+  },
+  {
+   "text": "Hemoglobin: 14.2 g/dL",
+   "confidence": 0.8155838847160339,
+   "angle": 0,
+   "corners": [
+    [
+     123,
+     1528
+    ],
+    [
+     525,
+     1528
+    ],
+    [
+     525,
+     1566
+    ],
+    [
+     123,
+     1566
+    ]
+   ]
+  },
+  {
+   "text": "Owner Name:",
+   "confidence": 0.815234363079071,
+   "angle": 0,
+   "corners": [
+    [
+     881,
+     395
+    ],
+    [
+     1134,
+     395
+    ],
+    [
+     1134,
+     424
+    ],
+    [
+     881,
+     424
+    ]
+   ]
+  },
+  {
+   "text": "WBC: 11.5 x10^9/L",
+   "confidence": 0.80078125,
+   "angle": 0,
+   "corners": [
+    [
+     120,
+     1589
+    ],
+    [
+     459,
+     1589
+    ],
+    [
+     459,
+     1619
+    ],
+    [
+     120,
+     1619
+    ]
+   ]
+  },
+  {
+   "text": "Date of Visit:",
+   "confidence": 0.9010416865348816,
+   "angle": -0.8136210441589355,
+   "corners": [
+    [
+     882,
+     458
+    ],
+    [
+     1118,
+     454
+    ],
+    [
+     1118,
+     487
+    ],
+    [
+     882,
+     491
+    ]
+   ]
+  },
+  {
+   "text": "Veterinarian:",
+   "confidence": 0.8885216116905212,
+   "angle": 0,
+   "corners": [
+    [
+     880,
+     523
+    ],
+    [
+     1121,
+     523
+    ],
+    [
+     1121,
+     552
+    ],
+    [
+     880,
+     552
+    ]
+   ]
+  },
+  {
+   "text": "Temperature: 39.1 C",
+   "confidence": 0.872931957244873,
+   "angle": -0.5337616801261902,
+   "corners": [
+    [
+     121,
+     1650
+    ],
+    [
+     485,
+     1646
+    ],
+    [
+     485,
+     1684
+    ],
+    [
+     121,
+     1688
+    ]
+   ]
+  },
+  {
+   "text": "Sex:",
+   "confidence": 0.8310546875,
+   "angle": 0,
+   "corners": [
+    [
+     881,
+     587
+    ],
+    [
+     961,
+     587
+    ],
+    [
+     961,
+     616
+    ],
+    [
+     881,
+     616
+    ]
+   ]
+  },
+  {
+   "text": "Follow-up Date: 21/03/2026",
+   "confidence": 0.8776041865348816,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     1745
+    ],
+    [
+     589,
+     1745
+    ],
+    [
+     589,
+     1783
+    ],
+    [
+     83,
+     1783
+    ]
+   ]
+  },
+  {
+   "text": "Notes: Keep ears dry. Use e-collar if scratching continues.",
+   "confidence": 0.8642003536224365,
+   "angle": 0,
+   "corners": [
+    [
+     83,
+     1819
+    ],
+    [
+     1111,
+     1819
+    ],
+    [
+     1111,
+     1854
+    ],
+    [
+     83,
+     1854
+    ]
+   ]
+  },
+  {
+   "text": "Signature:",
+   "confidence": 0.8765624761581421,
+   "angle": 0,
+   "corners": [
+    [
+     1016,
+     1977
+    ],
+    [
+     1194,
+     1977
+    ],
+    [
+     1194,
+     2014
+    ],
+    [
+     1016,
+     2014
+    ]
+   ]
+  },
+  {
+   "text": "Ayesha Khan",
+   "confidence": 0.895312488079071,
+   "angle": -0.6353715062141418,
+   "corners": [
+    [
+     1199,
+     394
+    ],
+    [
+     1435,
+     391
+    ],
+    [
+     1435,
+     429
+    ],
+    [
+     1199,
+     432
+    ]
+   ]
+  },
+  {
+   "text": "14/03/2026",
+   "confidence": 0.904296875,
+   "angle": 0,
+   "corners": [
+    [
+     1204,
+     459
+    ],
+    [
+     1400,
+     459
+    ],
+    [
+     1400,
+     488
+    ],
+    [
+     1204,
+     488
+    ]
+   ]
+  },
+  {
+   "text": "Dr. Imran Siddiqui",
+   "confidence": 0.850341796875,
+   "angle": 0.6063473224639893,
+   "corners": [
+    [
+     1202,
+     518
+    ],
+    [
+     1518,
+     521
+    ],
+    [
+     1517,
+     558
+    ],
+    [
+     1201,
+     555
+    ]
+   ]
+  },
+  {
+   "text": "Male",
+   "confidence": 0.9052734375,
+   "angle": 0,
+   "corners": [
+    [
+     1202,
+     587
+    ],
+    [
+     1286,
+     587
+    ],
+    [
+     1286,
+     616
+    ],
+    [
+     1202,
+     616
+    ]
+   ]
+  }
+ ]
+}

@@ -2,10 +2,10 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
-import { Screen, Button, Mascot, PawIcon, enteringFor } from '../../ui';
+import { Screen, Button, Mascot, PawIcon, enteringFor, enter, fadeIn, popCute } from '../../ui';
 
 const FEATURES = [
   { key: 'ai', label: 'AI Health Checks', icon: 'sparkles', tone: 'sky' },
@@ -25,13 +25,13 @@ const HERO_PAWS = [
 
 const HERO = 200;
 
-// Mascot in a soft halo with paws popping in around it (plays once on mount).
+// Mascot in a soft halo (gentle one-time pop) with paws fading in around it.
 function WelcomeHero() {
   const { theme, shadow } = useTheme();
   return (
     <View style={styles.hero}>
       <Animated.View
-        entering={ZoomIn.springify().damping(14).stiffness(140)}
+        entering={popCute()}
         style={[styles.halo, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft }]}
       >
         <View style={[styles.haloInner, { backgroundColor: theme.surface }, shadow.lg]}>
@@ -41,7 +41,7 @@ function WelcomeHero() {
       {HERO_PAWS.map(([top, left, size, rot], i) => (
         <Animated.View
           key={i}
-          entering={ZoomIn.delay(380 + i * 110).springify().damping(12)}
+          entering={fadeIn(200 + i * 40)}
           style={[styles.heroPaw, { top, left }]}
           pointerEvents="none"
         >
@@ -59,7 +59,7 @@ function FeatureTile({ feature, index }) {
   const p = theme.pastel[feature.tone];
   return (
     <Animated.View
-      entering={enteringFor(index, { delay: 420 })}
+      entering={enteringFor(index, { delay: 120 })}
       style={[
         styles.tile,
         { backgroundColor: theme.surface, borderColor: theme.border, borderRadius: radius.lg },
@@ -97,13 +97,13 @@ export default function WelcomeScreen({ navigation }) {
           <WelcomeHero />
 
           <Animated.View
-            entering={FadeInDown.delay(160).springify().damping(18)}
+            entering={enter(40)}
             style={[styles.kicker, { backgroundColor: theme.surface, borderColor: theme.primarySoft, borderRadius: radius.pill }]}
           >
             <Text style={[type.caption, { color: theme.primary }]}>Welcome, friend!{' '}</Text>
           </Animated.View>
 
-          <Animated.View entering={FadeInDown.delay(230).springify().damping(18)} style={styles.titleWrap}>
+          <Animated.View entering={enter(80)} style={styles.titleWrap}>
             <Text
               style={[type.display, styles.center, { color: theme.text }]}
               adjustsFontSizeToFit
@@ -117,7 +117,7 @@ export default function WelcomeScreen({ navigation }) {
           </Animated.View>
 
           <Animated.Text
-            entering={FadeInDown.delay(300).springify().damping(18)}
+            entering={enter(120)}
             style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
           >
             Protecting, healing, and connecting animals with loving homes.
@@ -130,7 +130,7 @@ export default function WelcomeScreen({ navigation }) {
           </View>
         </View>
 
-        <Animated.View entering={FadeInDown.delay(640).springify().damping(18)} style={styles.actions}>
+        <Animated.View entering={enter(160)} style={styles.actions}>
           <Button
             title="Get Started"
             iconRight="arrow-forward"

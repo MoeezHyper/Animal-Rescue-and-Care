@@ -1,0 +1,6 @@
+# Gradle / IDE output produced when the app build compiles this module
+android/build/
+android/.gradle/
+android/.cxx/
+*.iml
+.idea/

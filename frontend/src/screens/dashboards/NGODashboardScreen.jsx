@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Modal, Image, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { reportApi } from '../../api/index';
@@ -29,8 +29,10 @@ import {
   PawSpinner,
   SkeletonList,
   useToast,
+  fadeIn,
 } from '../../ui';
 import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
+import { NotificationBell } from '../../components/NotificationBell';
 import { invalidateReportQueries } from '../../utils/queryKeys';
 
 const STATUS_FILTERS = [
@@ -204,6 +206,7 @@ export default function NGODashboardScreen({ navigation, route }) {
             subtitle="Every rescue starts with you."
             mascot="heart"
             badge={{ icon: isAdmin ? 'shield-checkmark' : 'business', label: isAdmin ? 'Admin · Rescue Coordination' : 'NGO Rescuer' }}
+            action={<NotificationBell />}
           />
         )}
 
@@ -384,7 +387,7 @@ export default function NGODashboardScreen({ navigation, route }) {
           accessible={false}
         >
           <Animated.View
-            entering={ZoomIn.springify().damping(16)}
+            entering={fadeIn(0, 160)}
             style={[styles.assignSheet, { backgroundColor: theme.card, borderRadius: radius.xl }, shadow.lg]}
             onStartShouldSetResponder={() => true}
           >
@@ -399,7 +402,7 @@ export default function NGODashboardScreen({ navigation, route }) {
                 {rescuers.map((n, i) => {
                   const current = assignFor?.assigned_to === n.id;
                   return (
-                    <Animated.View key={n.id} entering={i < 8 ? FadeIn.delay(i * 40) : undefined}>
+                    <Animated.View key={n.id} entering={i < 6 ? fadeIn(i * 30) : undefined}>
                       <Pressable
                         onPress={() => assignTo(n)}
                         accessibilityRole="button"

@@ -5,9 +5,12 @@
 // A vaccine that is already overdue when first seen gets a single nudge at
 // the next 9:00 AM.
 //
-// Same approach as appointmentReminders.js: a map itemId → { at, ids } in
-// AsyncStorage so a resync can cancel reminders for vaccines that were
-// recorded, re-dated or belong to a previous account. Every call is
+// Same approach as appointmentReminders.js: a map
+// itemId → { at, reminders: [{ id, fireAt, content }] } in AsyncStorage so a
+// resync can cancel reminders for vaccines that were recorded, re-dated or
+// belong to a previous account, and re-arm (same deterministic identifier, so
+// it replaces rather than duplicates) any still-future reminder whose Android
+// alarm was dropped by a Force stop / OEM task killer. Every call is
 // best-effort: if notifications are unsupported (web, some Expo Go builds) or
 // permission is denied, it just no-ops.
 
@@ -15,6 +18,8 @@ import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { vaccinationApi } from "../api/index";
 import { supabase } from "../config/supabase";
+import { ensureNotificationPermission } from "./appointmentReminders";
+import { withNavTarget } from "./notificationLogic";
 
 let Notifications = null;
 try {
@@ -28,6 +33,8 @@ const STORAGE_KEY = "vaccine_reminders_v1";
 const CHANNEL_ID = "vaccinations";
 const REMINDER_HOUR = 9;
 const DAYS_BEFORE = 7;
+// Reminders closer than this are not (re-)scheduled: they'd fire immediately.
+const MIN_LEAD_MS = 10 * 1000;
 
 let channelReady = null;
 let queue = Promise.resolve();
@@ -57,17 +64,6 @@ function ensureChannel() {
   return channelReady;
 }
 
-async function hasPermission() {
-  if (!Notifications) return false;
-  return safe(async () => {
-    let perm = await Notifications.getPermissionsAsync();
-    if (perm.granted || perm.ios?.status === 3 /* provisional */) return true;
-    if (perm.canAskAgain === false) return false;
-    perm = await Notifications.requestPermissionsAsync();
-    return Boolean(perm.granted);
-  }, false);
-}
-
 async function readStore() {
   const raw = await safe(() => AsyncStorage.getItem(STORAGE_KEY));
   try {
@@ -82,6 +78,34 @@ const writeStore = (store) => safe(() => AsyncStorage.setItem(STORAGE_KEY, JSON.
 
 const cancelIds = (ids = []) =>
   Promise.all(ids.map((id) => safe(() => Notifications.cancelScheduledNotificationAsync(id))));
+
+/** Every notification id an entry may own (current format + pre-re-arm `ids`). */
+const entryIds = (entry) => [
+  ...(Array.isArray(entry?.reminders) ? entry.reminders.map((r) => r.id) : []),
+  ...(Array.isArray(entry?.ids) ? entry.ids : []),
+];
+
+const cancelEntry = (entry) => cancelIds(entryIds(entry));
+
+/**
+ * Schedule (or re-schedule: same identifier replaces) one stored reminder.
+ * content.data always gets a tap target (stored content from older builds may
+ * have none) and the owning account, so a tap opens the right screen.
+ */
+const arm = (r, userId) =>
+  safe(() =>
+    Notifications.scheduleNotificationAsync({
+      identifier: r.id,
+      content: withNavTarget(r.content, r.id, userId),
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes?.DATE ?? "date",
+        date: new Date(r.fireAt),
+        channelId: CHANNEL_ID,
+      },
+    })
+  );
+
+const isFuture = (r) => r && r.id && r.content && r.fireAt > Date.now() + MIN_LEAD_MS;
 
 /** "2026-12-20" → Date at 9:00 AM device-local time on that day (shifted by `dayOffset`). */
 const atReminderHour = (ymd, dayOffset = 0) => {
@@ -102,7 +126,7 @@ const prettyDate = (ymd) => {
   return d ? d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ymd;
 };
 
-/** Reminders to create for one due item: [{ date, title, body }]. */
+/** Reminders to create for one due item: [{ key, date, title, body }]. */
 function plan(item) {
   const pet = item.pet_name || item.pets?.name || "Your pet";
   const vaccine = item.vaccine_name || "a vaccine";
@@ -112,6 +136,7 @@ function plan(item) {
   if (!dueAt) return out;
   if (dueAt.getTime() < Date.now()) {
     out.push({
+      key: "overdue",
       date: nextReminderHour(),
       title: "💉 Vaccine overdue",
       body: `${pet}'s ${vaccine} was due on ${prettyDate(due)}. Book a vet visit soon.`,
@@ -119,11 +144,13 @@ function plan(item) {
     return out;
   }
   out.push({
+    key: "7d",
     date: atReminderHour(due, -DAYS_BEFORE),
     title: "💉 Vaccine due in 7 days",
     body: `${pet}'s ${vaccine} is due on ${prettyDate(due)}.`,
   });
   out.push({
+    key: "due",
     date: dueAt,
     title: "💉 Vaccine due today",
     body: `${pet}'s ${vaccine} is due today. Don't forget the vet visit!`,
@@ -131,16 +158,26 @@ function plan(item) {
   return out;
 }
 
+async function activeSession(userId) {
+  const session = await safe(async () => (await supabase.auth.getSession())?.data?.session);
+  return Boolean(session && session.user?.id === userId && session.access_token !== retiredToken);
+}
+
+/** True when the item's due time has passed, i.e. plan() gives the one-off overdue nudge. */
+const isOverdue = (item) => {
+  const dueAt = atReminderHour(item.next_due_date);
+  return Boolean(dueAt) && dueAt.getTime() < Date.now();
+};
+
 async function doSync(items, userId) {
   if (!Notifications || !userId) return;
   // Skip if this user is no longer signed in (logout raced an in-flight fetch).
-  const session = await safe(async () => (await supabase.auth.getSession())?.data?.session);
-  if (!session || session.user?.id !== userId || session.access_token === retiredToken) return;
+  if (!(await activeSession(userId))) return;
   const store = await readStore();
 
   // A different account signed in → drop everything the previous one scheduled.
   if (store.userId && userId && store.userId !== userId) {
-    await Promise.all(Object.values(store.map).map((e) => cancelIds(e.ids)));
+    await Promise.all(Object.values(store.map).map(cancelEntry));
     store.map = {};
   }
   store.userId = userId || store.userId;
@@ -151,42 +188,61 @@ async function doSync(items, userId) {
   );
 
   // Cancel reminders for vaccines that were recorded (due date moved) or are gone.
+  // Entries from the old format (random ids, no stored reminders) are rebuilt
+  // below, except an overdue one: its single nudge was already scheduled once.
   for (const [id, entry] of Object.entries(store.map)) {
     const i = wanted.get(id);
-    if (!i || i.next_due_date !== entry.at) {
-      await cancelIds(entry.ids);
+    const legacy = !Array.isArray(entry.reminders);
+    if (!i || i.next_due_date !== entry.at || (legacy && !isOverdue(i))) {
+      await cancelEntry(entry);
       delete store.map[id];
     }
   }
 
+  const kept = Object.values(store.map);
   const toSchedule = [...wanted.values()].filter((i) => !store.map[i.id]);
-  if (toSchedule.length && (await hasPermission())) {
-    await ensureChannel();
+  const fresh = [];
+  if (toSchedule.length && (await ensureNotificationPermission())) {
     for (const item of toSchedule) {
-      const ids = [];
-      for (const r of plan(item)) {
-        if (!r.date || r.date.getTime() <= Date.now() + 10 * 1000) continue;
-        const id = await safe(() =>
-          Notifications.scheduleNotificationAsync({
-            content: {
-              title: r.title,
-              body: r.body,
-              data: { type: "vaccination", petId: item.pet_id, vaccineKey: item.vaccine_key },
-            },
-            trigger: {
-              type: Notifications.SchedulableTriggerInputTypes?.DATE ?? "date",
-              date: r.date,
-              channelId: CHANNEL_ID,
-            },
-          })
-        );
-        if (id) ids.push(id);
-      }
+      const reminders = plan(item)
+        .filter((r) => r.date && r.date.getTime() > Date.now() + MIN_LEAD_MS)
+        .map((r) => ({
+          id: `vacc_${item.id}_${r.key}`,
+          fireAt: r.date.getTime(),
+          content: {
+            title: r.title,
+            body: r.body,
+            data: { type: "vaccination", petId: item.pet_id, vaccineKey: item.vaccine_key },
+          },
+        }));
       // Record even when nothing was scheduled so an overdue nudge isn't repeated every sync.
-      store.map[item.id] = { at: item.next_due_date, ids };
+      store.map[item.id] = { at: item.next_due_date, reminders };
+      fresh.push(...reminders);
     }
   }
+  // Persist before touching the OS so an interrupted sync never leaves alarms
+  // the store doesn't know about (the next sync re-arms anything missing).
   await writeStore(store);
+
+  const toArm = [...fresh, ...kept.flatMap((e) => (Array.isArray(e.reminders) ? e.reminders : []))].filter(isFuture);
+  if (toArm.length) {
+    await ensureChannel();
+    for (const r of toArm) await arm(r, userId);
+  }
+}
+
+/** Re-arm what the store already holds (offline start: no list to reconcile with). */
+async function doRearm(userId) {
+  if (!Notifications || !userId) return;
+  if (!(await activeSession(userId))) return;
+  const store = await readStore();
+  if (store.userId !== userId) return;
+  const toArm = Object.values(store.map)
+    .flatMap((e) => (Array.isArray(e.reminders) ? e.reminders : []))
+    .filter(isFuture);
+  if (!toArm.length) return;
+  await ensureChannel();
+  for (const r of toArm) await arm(r, userId);
 }
 
 /**
@@ -202,7 +258,12 @@ export function syncVaccineReminders(items, userId) {
 export async function refreshVaccineReminders(userId) {
   const res = await safe(() => vaccinationApi.getUpcoming());
   const list = res?.data?.vaccinations;
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) {
+    // Offline / server error: keep what we have, but make sure it is armed.
+    queue = queue.then(() => safe(() => doRearm(userId)));
+    await queue;
+    return [];
+  }
   await syncVaccineReminders(list, userId);
   return list;
 }
@@ -215,7 +276,7 @@ export async function clearVaccineReminders() {
   // Wrapped in safe() so a failure can't leave the queue rejected (that would skip every later sync).
   queue = queue.then(() => safe(async () => {
     const store = await readStore();
-    await Promise.all(Object.values(store.map).map((e) => cancelIds(e.ids)));
+    await Promise.all(Object.values(store.map).map(cancelEntry));
     await writeStore({ userId: null, map: {} });
   }));
   return queue;

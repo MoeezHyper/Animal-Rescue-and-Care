@@ -1,0 +1,47 @@
+// Local Expo module "ondevice-ai" (autolinked from frontend/modules by expo-modules-autolinking).
+// compileSdk / minSdk / Kotlin + Java targets come from expo-module-gradle-plugin, like every
+// SDK 55 module created with `npx create-expo-module --local`.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.ondeviceai'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.ondeviceai"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+  // No `noCompress 'tflite'` needed: the models are Metro assets that expo-asset copies to a
+  // regular file before loadModel() memory-maps them, so APK compression never matters here.
+}
+
+dependencies {
+  // LiteRT (formerly TensorFlow Lite) CPU runtime with the built-in XNNPACK delegate.
+  // Keeps the org.tensorflow.lite.* Java API. Ships arm64-v8a, armeabi-v7a, x86 and x86_64 libs.
+  implementation 'com.google.ai.edge.litert:litert:1.4.0'
+
+  // Bundled ML Kit Text Recognition v2 (Latin). The model ships inside the APK, so it works
+  // offline and without Google Play services (the play-services variant would download it).
+  implementation 'com.google.mlkit:text-recognition:16.0.1'
+
+  // PDF text layer (PDFTextStripper with sortByPosition) + password / corruption detection.
+  // BouncyCastle is only needed for certificate (public-key) encrypted PDFs; excluding it saves
+  // ~5 MB of dex. Such PDFs fail to open here and the app falls back to the server.
+  implementation('com.tom-roush:pdfbox-android:2.0.27.0') {
+    exclude group: 'org.bouncycastle'
+  }
+
+  // EXIF orientation from any InputStream (JPEG, PNG, WebP, HEIF), same as expo-image-picker.
+  implementation 'androidx.exifinterface:exifinterface:1.4.1'
+
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+
+  // JVM parity tests (src/test): pure preprocessing code vs fixtures generated with PIL,
+  // ultralytics/cv2, librosa/soxr and soundfile. Run: ./gradlew :ondevice-ai:testDebugUnitTest
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.json:json:20240303'
+}

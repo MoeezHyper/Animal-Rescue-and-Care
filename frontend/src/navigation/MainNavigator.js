@@ -1,4 +1,5 @@
 import React from "react";
+import { AppState } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createStackNavigator } from "@react-navigation/stack";
 import { Ionicons } from "@expo/vector-icons";
@@ -41,11 +42,11 @@ import AppointmentDetailScreen from "../screens/appointments/AppointmentDetailSc
 import ConsultationHistoryScreen from "../screens/appointments/ConsultationHistoryScreen";
 import VetProfileEditScreen from "../screens/appointments/VetProfileEditScreen";
 import VetAvailabilityScreen from "../screens/appointments/VetAvailabilityScreen";
-import { initAppointmentReminders, refreshAppointmentReminders } from "../utils/appointmentReminders";
+import { initAppointmentReminders } from "../utils/appointmentReminders";
 import VaccinationManagementScreen from "../screens/VaccinationManagementScreen";
 import VaccinationRecordFormScreen from "../screens/vaccinations/VaccinationRecordFormScreen";
 import VaccinationRecordDetailScreen from "../screens/vaccinations/VaccinationRecordDetailScreen";
-import { refreshVaccineReminders } from "../utils/vaccineReminders";
+import { resyncReminders } from "../utils/reminderResync";
 import PetAdoptionScreen from "../screens/PetAdoptionScreen";
 import AdoptionListingDetailScreen from "../screens/adoption/AdoptionListingDetailScreen";
 import PostAdoptionScreen from "../screens/adoption/PostAdoptionScreen";
@@ -59,6 +60,7 @@ import MyDonationsScreen from "../screens/donations/MyDonationsScreen";
 import DonationManageScreen from "../screens/donations/DonationManageScreen";
 import CampaignFormScreen from "../screens/donations/CampaignFormScreen";
 import ProfileScreen from "../screens/ProfileScreen";
+import NotificationsScreen from "../screens/NotificationsScreen";
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
@@ -160,6 +162,7 @@ function HomeStack() {
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
       <Stack.Screen name="PetDetail" component={PetDetailScreen} />
       <Stack.Screen name="AllPredictions" component={AllPredictionsScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
       {role === "admin" && (
         <>
           <Stack.Screen name="HealthOverview" component={HealthOverviewScreen} />
@@ -271,6 +274,15 @@ function HomeStack() {
       <Stack.Screen name="Adoption" component={PetAdoptionScreen} />
       {adoptionScreens(t)}
       {donationScreens(role, t)}
+
+      {/* Debug builds only: on-device AI self-test (opened from Profile).
+          getComponent loads the screen on first visit; release builds drop it. */}
+      {__DEV__ && (
+        <Stack.Screen
+          name="OnDeviceSelfTest"
+          getComponent={() => require("../screens/dev/OnDeviceSelfTestScreen").default}
+        />
+      )}
     </Stack.Navigator>
   );
 }
@@ -282,13 +294,20 @@ export default function MainNavigator() {
   setPetHealthCacheScope(user?.id);
 
   // Appointment reminders: set the notification handler once, then resync
-  // local reminders with the owner's upcoming appointments on sign-in.
+  // local reminders with the owner's upcoming appointments and vaccines on
+  // sign-in, and again whenever the app comes back to the foreground (at most
+  // once every 5 minutes, never while a resync is still running) so changes
+  // made elsewhere (web, vet side) and alarms dropped by a Force stop are
+  // picked up.
   React.useEffect(() => {
     initAppointmentReminders();
-    if (user?.id && role === "user") {
-      refreshAppointmentReminders(user.id);
-      refreshVaccineReminders(user.id);
-    }
+    if (!user?.id || role !== "user") return undefined;
+    const userId = user.id;
+    resyncReminders(userId, { force: true });
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") resyncReminders(userId);
+    });
+    return () => sub.remove();
   }, [user?.id, role]);
 
   // Tabs cross-fade (none with Reduce Motion); inactive tabs are frozen so

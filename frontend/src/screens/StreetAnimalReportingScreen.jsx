@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Alert, Image, Share, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../context/ThemeContext';
 import { reportApi } from '../api/index';
 import {
   Screen, ScreenHeader, SectionTitle, Button, Card, Input, Badge, Chip, EmptyState, ErrorState,
-  Mascot, PawIcon, PawLoader, SkeletonList, SuccessBurst, FadeInView,
+  Mascot, PawIcon, PawLoader, SkeletonList, SuccessBurst, enter, fadeIn, popCute,
 } from '../ui';
 import {
   SPECIES_OPTIONS, URGENCY_OPTIONS, getDeviceLocation, reverseGeocode, showPermissionAlert, timeAgo,
@@ -30,7 +30,7 @@ const URGENCY_HINT = {
 };
 
 // Card for one step of the report form: icon bubble, title and a check that
-// pops in once the step has what it needs.
+// pops in gently once the step has what it needs.
 function FormSection({ step, icon, title, tone = 'mint', done, right, children, index }) {
   const { theme, type, radius } = useTheme();
   const p = theme.pastel[tone] || theme.pastel.mint;
@@ -46,7 +46,7 @@ function FormSection({ step, icon, title, tone = 'mint', done, right, children, 
         </View>
         {right}
         {done ? (
-          <Animated.View entering={ZoomIn.springify().damping(12)} style={[styles.doneDot, { backgroundColor: theme.primary }]}>
+          <Animated.View entering={popCute()} style={[styles.doneDot, { backgroundColor: theme.primary }]}>
             <Ionicons name="checkmark" size={14} color={theme.onPrimary} />
           </Animated.View>
         ) : null}
@@ -270,13 +270,13 @@ export default function StreetAnimalReportingScreen({ navigation }) {
         <View style={styles.successWrap}>
           <View style={styles.burstWrap} collapsable={false}>
             <Animated.View
-              entering={ZoomIn.springify().damping(12)}
+              entering={popCute()}
               style={[styles.successBlob, { backgroundColor: theme.successSoft }]}
             >
               <Mascot name="dog" size={104} />
             </Animated.View>
             <Animated.View
-              entering={ZoomIn.delay(260).springify().damping(10)}
+              entering={popCute(140)}
               style={[styles.successCheck, { backgroundColor: theme.primary, borderColor: theme.background }]}
             >
               <Ionicons name="checkmark" size={20} color={theme.onPrimary} />
@@ -284,14 +284,14 @@ export default function StreetAnimalReportingScreen({ navigation }) {
             <SuccessBurst play={burst} size={200} />
           </View>
 
-          <FadeInView delay={120}>
+          <Animated.View entering={enter(80)}>
             <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">Report Submitted{' '}</Text>
             <Text style={[type.body, styles.center, { color: theme.textSecondary, marginTop: space.xs }]}>
               Thank you! Nearby rescuers have been notified. Save your Report ID to track the rescue.
             </Text>
-          </FadeInView>
+          </Animated.View>
 
-          <FadeInView delay={220} style={styles.fullWidth}>
+          <Animated.View entering={enter(120)} style={styles.fullWidth}>
             <View
               style={[
                 styles.idCard,
@@ -300,7 +300,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
             >
               <Text style={[type.overline, styles.center, { color: theme.textSecondary }]}>Your unique Report ID</Text>
               <Animated.Text
-                entering={ZoomIn.delay(380).springify().damping(13)}
+                entering={popCute(220)}
                 style={[type.display, styles.idText, { color: theme.primary }]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -313,13 +313,13 @@ export default function StreetAnimalReportingScreen({ navigation }) {
                 <Text style={[type.caption, { color: theme.textMuted }]}>Long-press to copy{' '}</Text>
               </View>
             </View>
-          </FadeInView>
+          </Animated.View>
 
-          <FadeInView delay={320} style={[styles.fullWidth, styles.successActions]}>
+          <Animated.View entering={enter(160)} style={[styles.fullWidth, styles.successActions]}>
             <Button title="Share / Copy Report ID" icon="share-social" onPress={() => shareReport(created)} fullWidth />
             <Button title="Track This Report" icon="search" variant="secondary" onPress={() => openDetail(created)} fullWidth />
             <Button title="Done" variant="ghost" onPress={() => { resetForm(); setCreated(null); setMode('list'); }} fullWidth />
-          </FadeInView>
+          </Animated.View>
         </View>
       </Screen>
     );
@@ -342,7 +342,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
 
           <FormSection index={0} step={1} icon="camera" title="Photo" tone="peach" done={!!image}>
             {image ? (
-              <Animated.View key={image.uri} entering={FadeIn.duration(320)}>
+              <Animated.View key={image.uri} entering={fadeIn(0, 220)}>
                 <Image
                   source={{ uri: image.uri }}
                   style={[styles.preview, { borderRadius: radius.md, backgroundColor: theme.skeleton }]}
@@ -383,7 +383,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
               {locStatus === 'locating' ? (
                 <PawLoader size="sm" color={theme.pastel.sky.fg} label="Getting your location…" />
               ) : loc ? (
-                <Animated.View entering={FadeIn.duration(260)} style={styles.locRow}>
+                <Animated.View entering={fadeIn(0, 220)} style={styles.locRow}>
                   <View style={[styles.pin, { backgroundColor: theme.surface }]}>
                     <Ionicons name="navigate" size={20} color={theme.pastel.sky.fg} />
                   </View>

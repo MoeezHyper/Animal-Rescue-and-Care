@@ -5,7 +5,7 @@
 //   <Mascot name="bowl" />                      food bowl (nutrition)
 //   <Mascot name="heart" />                     heart with paw (adoption, donations)
 //   <Mascot name="oops" />                      dizzy dog with a plaster (errors)
-// Idle animation: a gentle float that plays a few times and then rests
+// Idle animation: a gentle float that plays twice and then rests
 // (no endless loops). Disabled when the OS "reduce motion" setting is on,
 // or with `animated={false}`. Animations are cancelled on unmount.
 //   <Mascot name="dog" wiggle={n} />   a quick happy wiggle each time `wiggle` changes
@@ -24,6 +24,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { PawShape } from './Paw';
+import { useLoopActive } from './motion';
 
 const INK = '#3B2F2A';
 const BLUSH = '#F9A8B8';
@@ -166,10 +167,18 @@ export const MASCOT_NAMES = Object.keys(ART);
 
 function Zzz({ size }) {
   const t = useSharedValue(0);
+  // Drifts only while the screen is focused and Reduce Motion is off;
+  // otherwise parked at 0 (invisible).
+  const active = useLoopActive();
   useEffect(() => {
+    if (!active) {
+      cancelAnimation(t);
+      t.value = 0;
+      return undefined;
+    }
     t.value = withRepeat(withTiming(1, { duration: 1800, easing: Easing.out(Easing.quad) }), 4, false);
     return () => cancelAnimation(t);
-  }, [t]);
+  }, [t, active]);
   const s = useAnimatedStyle(() => ({
     opacity: t.value < 0.15 ? t.value / 0.15 : 1 - (t.value - 0.15) / 0.85,
     transform: [{ translateY: -t.value * size * 0.12 }, { translateX: t.value * size * 0.06 }],
@@ -202,7 +211,7 @@ export const Mascot = memo(function Mascot({ name = 'paw', size = 140, animated 
 
   useEffect(() => {
     if (!play) return;
-    // 3 gentle bobs, then rest.
+    // 2 gentle bobs, then rest.
     float.value = withDelay(
       250,
       withRepeat(
@@ -210,7 +219,7 @@ export const Mascot = memo(function Mascot({ name = 'paw', size = 140, animated 
           withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.sin) }),
           withTiming(0, { duration: 1100, easing: Easing.inOut(Easing.sin) }),
         ),
-        3,
+        2,
         false,
       ),
     );
@@ -219,7 +228,7 @@ export const Mascot = memo(function Mascot({ name = 'paw', size = 140, animated 
 
   const bob = useAnimatedStyle(() => ({
     transform: [
-      { translateY: -float.value * size * 0.035 - Math.abs(wig.value) * size * 0.03 },
+      { translateY: -float.value * size * 0.025 - Math.abs(wig.value) * size * 0.03 },
       { rotate: `${(name === 'oops' ? -6 : 0) + float.value * 1.5 + wig.value * 8}deg` },
     ],
   }));

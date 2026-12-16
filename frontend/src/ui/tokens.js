@@ -271,21 +271,30 @@ export function hexToRgba(hex, alpha = 1) {
 // Every Reanimated animation in src/ui respects the OS "Reduce Motion" setting
 // (ReduceMotion.System): timing/spring jump to their end value, layout
 // animations are skipped, loops render a static frame instead.
+// Sleek by default: structural UI (cards, lists, tabs, buttons, sheets,
+// numbers) never overshoots; only the cute moments (success check, mascots,
+// pet hero avatar, badge pops) use the small `springPop` overshoot.
+// Key names are stable (screens read them through useTheme().motion).
 export const MOTION = {
-  duration: { fast: 140, base: 220, slow: 360, enter: 300, exit: 180, countUp: 700 },
-  spring: { damping: 16, stiffness: 190, mass: 0.8 },
-  // Kept for compatibility; prefer `spring` / `springRelease` (less wobble).
-  springBouncy: { damping: 11, stiffness: 170, mass: 0.8 },
-  springGentle: { damping: 20, stiffness: 120, mass: 1 },
-  // Press feedback: quick ease-in on touch, a lightly damped spring back.
-  pressIn: 90,
-  springRelease: { damping: 14, stiffness: 260, mass: 0.7 },
-  // Sliding indicators (SegmentedTabs pill, tab-bar pill): fast, no wobble.
-  springSlide: { damping: 22, stiffness: 260, mass: 0.8 },
-  // Small "pop" (tab paw, success check, toast icon): ~250 ms, one soft overshoot.
-  springPop: { damping: 12, stiffness: 260, mass: 0.7 },
-  pressScale: 0.96,
-  stagger: 45, // ms between list items
-  maxStagger: 8, // items after this index appear without entrance animation
-  maxStaggerDelay: 360, // cap on the per-item stagger part of an entrance delay
+  duration: { fast: 150, base: 200, slow: 280, enter: 220, exit: 160, countUp: 500 },
+  // Structural springs: critically damped, never overshoot.
+  spring: { damping: 26, stiffness: 300, mass: 0.6, overshootClamping: true },
+  springSlide: { damping: 30, stiffness: 320, mass: 0.7, overshootClamping: true },
+  springGentle: { damping: 24, stiffness: 140, mass: 1 },
+  // Legacy: press release is a timing curve now (see usePressScale).
+  springRelease: { damping: 26, stiffness: 300, mass: 0.6, overshootClamping: true },
+  // Cute moments only (success check, pet avatar tap): ~8% overshoot.
+  springPop: { damping: 16, stiffness: 240, mass: 0.7 },
+  // Legacy alias of springPop; do not use in new code.
+  springBouncy: { damping: 16, stiffness: 240, mass: 0.7 },
+  // Press feedback: quick ease into the pressed scale, smooth ease back.
+  pressIn: 80,
+  pressOut: 160,
+  pressScale: 0.97,
+  minPressScale: 0.94, // presses never shrink below this
+  stagger: 30, // ms between list items
+  maxStagger: 6, // items at/after this index appear without entrance animation
+  maxStaggerDelay: 150, // cap on the per-item stagger part of an entrance delay
+  enterDistance: 6, // px an entering card/section rises
+  entranceWindow: 600, // ms after a screen's first entrance during which entrances may play
 };

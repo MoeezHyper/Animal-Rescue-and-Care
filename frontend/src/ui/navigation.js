@@ -5,7 +5,7 @@
 // collapse to a short cross-fade when the OS "Reduce Motion" setting is on.
 //   stacks  → iOS-style slide from the right (swipe-back on iOS)
 //   sheets  → forms slide up from the bottom (swipe-down on iOS)
-//   fade    → results / receipts fade in with a slight scale-up
+//   fade    → results / receipts fade in with a very slight scale-up (0.97 → 1)
 //   tabs    → 150 ms cross-fade between tabs
 // Navigators should use `useTransitionOptions()` (live Reduce Motion); the
 // static exports below are kept for compatibility.
@@ -32,15 +32,15 @@ const SHEET_SPEC = {
   animation: 'spring',
   config: { ...SLIDE_SPEC.config, stiffness: 360, damping: 38 },
 };
-const FADE_OPEN = { animation: 'timing', config: { duration: 260, easing: Easing.out(Easing.cubic) } };
-const FADE_CLOSE = { animation: 'timing', config: { duration: 200, easing: Easing.in(Easing.cubic) } };
+const FADE_OPEN = { animation: 'timing', config: { duration: 220, easing: Easing.out(Easing.cubic) } };
+const FADE_CLOSE = { animation: 'timing', config: { duration: 180, easing: Easing.in(Easing.cubic) } };
 const CROSSFADE = { animation: 'timing', config: { duration: 150, easing: Easing.linear } };
 
 // Fade + slight scale-up (dialogs, receipts, "done" screens).
 const forFadeScale = ({ current }) => ({
   cardStyle: {
     opacity: current.progress.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }),
-    transform: [{ scale: current.progress.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }],
+    transform: [{ scale: current.progress.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) }],
   },
 });
 

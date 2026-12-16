@@ -3,8 +3,9 @@
 //   <StatCard value={12} label="Pending" emoji="⏳" tone="butter" countUp onPress={…} />
 //   <StatCard value="PKR 4,500" label="Raised" icon="cash-outline" tone="peach" />
 // Lay out several in a row: wrap them in <View style={{ flexDirection: 'row', gap: 12 }}>.
-// `countUp` animates numeric values: from 0 on mount, and from the previous
-// number whenever `value` changes (e.g. 0 → 12 once data has loaded). The
+// `countUp` animates numeric values: from 0 on the screen's first load (not on
+// later re-mounts such as tab switches), and from the previous number whenever
+// `value` changes (e.g. 0 → 12 once data has loaded). The
 // tween runs on the UI thread (Reanimated); the label is re-rendered only when
 // the shown number changes, at most ~20 times per tween, inside a tiny child
 // component — so the Card itself never re-renders while counting. With the OS
@@ -12,11 +13,11 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Easing, useAnimatedReaction, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useAnimatedReaction, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../context/ThemeContext';
 import { Card } from './Card';
-import { timing } from './motion';
+import { EASE, timing, useEntranceAllowed } from './motion';
 
 const MAX_STEPS = 20;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -24,8 +25,10 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const CountUpText = memo(function CountUpText({ value, style, duration }) {
   const reduceMotion = useReducedMotion();
   const animate = !reduceMotion;
-  const [shown, setShown] = useState(animate ? 0 : value);
-  const from = useRef(animate ? 0 : value);
+  // Count from 0 only on the screen's first load; a re-mount shows the number.
+  const fromZero = useEntranceAllowed(animate);
+  const [shown, setShown] = useState(fromZero ? 0 : value);
+  const from = useRef(fromZero ? 0 : value);
   const progress = useSharedValue(1);
   const range = useSharedValue({ a: from.current, b: value, step: 1 });
 
@@ -42,7 +45,7 @@ const CountUpText = memo(function CountUpText({ value, style, duration }) {
     const step = Math.max(unit, Math.ceil(Math.abs(value - a) / MAX_STEPS / unit) * unit);
     range.value = { a, b: value, step };
     progress.value = 0;
-    progress.value = withTiming(1, timing(duration, Easing.out(Easing.cubic)));
+    progress.value = withTiming(1, timing(duration, EASE.out));
   }, [value, animate, duration, progress, range]);
 
   useAnimatedReaction(

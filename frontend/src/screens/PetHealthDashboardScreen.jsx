@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -13,10 +13,7 @@ import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import Animated, {
   FadeIn,
-  FadeInDown,
   FadeOut,
-  SlideInDown,
-  SlideOutDown,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
@@ -42,6 +39,10 @@ import {
   SkeletonList,
   StatCard,
   SuccessBurst,
+  enter,
+  exitFade,
+  sheetIn,
+  sheetOut,
   usePressScale,
   useToast,
 } from "../ui";
@@ -55,6 +56,8 @@ import {
 } from "../utils/petHealthCache";
 import { pickImageAsset, imageFilePart, parseResult } from "./ai/aiHelpers";
 import { KEYBOARD_BEHAVIOR } from "../utils/screenHelpers";
+import { scanSync, usePendingPredictions } from "../services/scanSync";
+import { PendingSyncBanner } from "../components/PendingSyncBanner";
 
 const isDogSpecies = (species) => String(species || "").toLowerCase() === "dog";
 
@@ -96,7 +99,7 @@ const AI_TOOLS = [
 function SpeciesTile({ label, emoji, tone, selected, onPress, compact }) {
   const { theme, type, radius, motion } = useTheme();
   const p = theme.pastel[tone];
-  const { animatedStyle, handlers } = usePressScale(0.95);
+  const { animatedStyle, handlers } = usePressScale(0.97);
   const on = useSharedValue(selected ? 1 : 0);
   useEffect(() => {
     on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
@@ -169,7 +172,11 @@ export default function PetHealthDashboardScreen({ navigation, route }) {
   const toast = useToast();
   const [addBurst, setAddBurst] = useState(0);
   const [pets, setPets] = useState([]);
-  const [history, setHistory] = useState([]);
+  const [serverHistory, setHistory] = useState([]);
+  // Scans analysed on the phone whose background save hasn't finished count
+  // too (they are saved as soon as the upload goes through).
+  const pendingScans = usePendingPredictions();
+  const history = useMemo(() => [...pendingScans, ...serverHistory], [pendingScans, serverHistory]);
   const [refreshing, setRefreshing] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -258,6 +265,11 @@ export default function PetHealthDashboardScreen({ navigation, route }) {
     }
     if (mountedRef.current) setInitialLoading(false);
   }, []);
+
+  // A background save finished: its caches were invalidated, reload.
+  useEffect(() => scanSync.subscribe((event) => {
+    if (event.type === "saved" && event.entry?.kind === "ai" && mountedRef.current) load();
+  }), [load]);
 
   // Reload data every time this screen comes into focus (e.g. after AI scan).
   // Cache is invalidated by scan screens when data changes, so cache-first is safe.
@@ -525,6 +537,8 @@ export default function PetHealthDashboardScreen({ navigation, route }) {
               <ErrorState compact message={loadError} onRetry={() => load({ forceRefresh: true })} />
             ) : null}
 
+            <PendingSyncBanner />
+
             {/* My Pets Section */}
             {/* Raised above the following cards so the Add Pet burst isn't covered. */}
             <View style={styles.sectionRow} collapsable={false}>
@@ -547,7 +561,7 @@ export default function PetHealthDashboardScreen({ navigation, route }) {
 
             {/* Add Pet Form */}
             {showAddForm && (
-              <Animated.View entering={FadeInDown.springify().damping(18)} exiting={FadeOut.duration(150)}>
+              <Animated.View entering={enter()} exiting={exitFade()}>
                 <Card style={styles.addFormCard}>
                   <View style={styles.formHeader}>
                     <View style={[styles.formHeaderIcon, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}>
@@ -678,7 +692,7 @@ export default function PetHealthDashboardScreen({ navigation, route }) {
                     </View>
                     {menuOpen && (
                       <Animated.View
-                        entering={FadeInDown.springify().damping(18)}
+                        entering={enter()}
                         style={[styles.menuRow, { borderTopColor: theme.border }]}
                       >
                         <Button
@@ -733,8 +747,8 @@ export default function PetHealthDashboardScreen({ navigation, route }) {
             pointerEvents="box-none"
           >
             <Animated.View
-              entering={SlideInDown.springify().damping(20).stiffness(170)}
-              exiting={SlideOutDown.duration(200)}
+              entering={sheetIn()}
+              exiting={sheetOut()}
               style={[
                 styles.sheet,
                 {

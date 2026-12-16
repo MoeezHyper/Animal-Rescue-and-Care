@@ -9,6 +9,7 @@ import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { FullScreenLoader } from "../ui/PawLoader";
 import { buildNavigationTheme, useTransitionOptions } from "../ui/navigation";
+import { notificationRouter } from "../utils/notificationRouter";
 
 // Auth screens
 import WelcomeScreen from "../screens/auth/WelcomeScreen";
@@ -24,6 +25,16 @@ import MainNavigator from "./MainNavigator";
 
 const Stack = createStackNavigator();
 const navigationRef = createNavigationContainerRef();
+
+// Notification taps navigate only once the signed-in app ("Main") is the
+// focused root route (not while Login / role selection / reset is showing).
+const isMainReady = () => {
+  if (!navigationRef.isReady()) return false;
+  const root = navigationRef.getRootState();
+  return root?.routes?.[root.index]?.name === "Main";
+};
+const navigateFromNotification = (name, params) => navigationRef.navigate(name, params);
+const currentRouteForNotification = () => navigationRef.getCurrentRoute();
 
 const isResetFlowUrl = (url) => {
   if (!url) return false;
@@ -68,6 +79,7 @@ const linking = {
 export default function AppNavigator() {
   const {
     user,
+    role,
     loading,
     isRecoverySession,
     passwordResetCompleted,
@@ -81,6 +93,31 @@ export default function AppNavigator() {
   // Slide / fade presets; collapse to a cross-fade with OS Reduce Motion.
   const transitions = useTransitionOptions(theme);
   const pendingResetUrlRef = useRef(null);
+
+  // Tap-to-open for local notifications (warm taps + the tap that cold-started
+  // the app; each tap is handled once). A tap made while signed out waits
+  // until sign-in (up to 10 min); one for another account is dropped.
+  useEffect(() => {
+    notificationRouter.start();
+    return () => notificationRouter.stop();
+  }, []);
+
+  const signedInUserId =
+    !loading && user && !needsRoleSelection && !inRecoveryFlow ? user.id : null;
+  useEffect(() => {
+    notificationRouter.setContext({
+      userId: signedInUserId,
+      role,
+      isReady: isMainReady,
+      navigate: navigateFromNotification,
+      getCurrentRoute: currentRouteForNotification,
+    });
+    // The root stack is re-keyed on sign-in; if its new state isn't committed
+    // yet, onStateChange / this retry delivers the tap.
+    if (!signedInUserId || !notificationRouter.hasPending()) return undefined;
+    const t = setTimeout(() => notificationRouter.flush(), 400);
+    return () => clearTimeout(t);
+  }, [signedInUserId, role]);
 
   useEffect(() => {
     const routeToResetPassword = (url) => {
@@ -135,6 +172,10 @@ export default function AppNavigator() {
           navigationRef.navigate("ResetPassword");
           pendingResetUrlRef.current = null;
         }
+        notificationRouter.flush();
+      }}
+      onStateChange={() => {
+        if (notificationRouter.hasPending()) notificationRouter.flush();
       }}
     >
       <Stack.Navigator

@@ -24,6 +24,8 @@ export const TTL = {
   reports: 30 * SEC,
   nutritionLogs: 1 * MIN,
   nutritionSummary: 2 * MIN,
+  // In-app inbox; the bell / inbox screen also poll every minute while visible.
+  notifications: 30 * SEC,
 };
 
 export const qk = {
@@ -45,6 +47,7 @@ export const qk = {
   reports: (params) => ['reports', 'list', params],
   nutritionLogs: (petId) => ['nutrition', String(petId), 'logs'],
   nutritionSummary: (petId) => ['nutrition', String(petId), 'summary'],
+  notifications: () => ['notifications'],
 };
 
 // ── Invalidation after mutations ──────────────────────────────────────────────
@@ -53,28 +56,28 @@ export const qk = {
 
 /** Pet added / edited / removed (names & photos appear in most lists). */
 export const invalidatePetQueries = () =>
-  invalidateQueries(['pets'], ['predictions'], ['vaccinations'], ['appointments'], ['nutrition']);
+  invalidateQueries(['pets'], ['predictions'], ['vaccinations'], ['appointments'], ['nutrition'], ['notifications']);
 
 /** New AI scan saved. */
 export const invalidatePredictionQueries = () => invalidateQueries(['predictions']);
 
 /** Vaccination added / edited / removed. */
-export const invalidateVaccinationQueries = () => invalidateQueries(['vaccinations']);
+export const invalidateVaccinationQueries = () => invalidateQueries(['vaccinations'], ['notifications']);
 
 /** Booked, rescheduled, cancelled, confirmed, completed. */
-export const invalidateAppointmentQueries = () => invalidateQueries(['appointments']);
+export const invalidateAppointmentQueries = () => invalidateQueries(['appointments'], ['notifications']);
 
 /** Vet edited their profile or availability (list shows "bookable"). */
 export const invalidateVetQueries = () => invalidateQueries(['vets']);
 
 /** Donation made, campaign created / edited, utilization recorded. */
-export const invalidateDonationQueries = () => invalidateQueries(['campaigns'], ['donations']);
+export const invalidateDonationQueries = () => invalidateQueries(['campaigns'], ['donations'], ['notifications']);
 
 /** Listing posted / edited / deleted, application sent / withdrawn / decided. */
-export const invalidateAdoptionQueries = () => invalidateQueries(['adoptions']);
+export const invalidateAdoptionQueries = () => invalidateQueries(['adoptions'], ['notifications']);
 
 /** Report filed, status changed, assigned, note added. */
-export const invalidateReportQueries = () => invalidateQueries(['reports']);
+export const invalidateReportQueries = () => invalidateQueries(['reports'], ['notifications']);
 
 /** Nutrition log added / deleted. */
 export const invalidateNutritionQueries = (petId) =>

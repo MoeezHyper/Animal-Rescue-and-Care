@@ -3,10 +3,10 @@
 -- =============================================
 -- This file is the whole schema for a FRESH Supabase project: run it once, on
 -- its own, in the Supabase SQL editor. It equals the original schema plus
--- migrations 002, 003 and 004 applied.
+-- migrations 002, 003, 004 and 005 applied.
 --
 -- An EXISTING database must NOT be rebuilt from this file. Upgrade it by
--- running the files in db/migrations/ in order (002 → 003 → 004); they are kept
+-- running the files in db/migrations/ in order (002 → 003 → 004 → 005); they are kept
 -- as the change history and are safe to re-run. See db/README.md.
 --
 -- Access model: the Express backend talks to the database with the
@@ -230,6 +230,9 @@ CREATE TABLE IF NOT EXISTS public.appointments (
   prescription TEXT,
   follow_up_date DATE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- Who cancelled (owner, vet or admin) and when; NULL when not cancelled or not recorded.
+  cancelled_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+  cancelled_at TIMESTAMPTZ,
   CONSTRAINT appointments_duration_positive CHECK (duration_minutes > 0)
 );
 
@@ -319,6 +322,8 @@ CREATE TABLE IF NOT EXISTS public.fundraising_campaigns (
   created_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  -- When the completed donations first reached goal_amount (set once by the backend).
+  goal_reached_at TIMESTAMPTZ,
   CONSTRAINT fundraising_campaigns_title_not_blank CHECK (char_length(btrim(title)) > 0)
 );
 
@@ -380,6 +385,21 @@ CREATE TABLE IF NOT EXISTS public.nutrition_logs (
 );
 
 -- =============================================
+-- NOTIFICATION READ STATE (in-app inbox, one row per user)
+-- =============================================
+-- read_ids: opaque inbox item ids, newest first (the backend keeps 500);
+-- last_seen_at: items at or before it count as read.
+CREATE TABLE IF NOT EXISTS public.notification_reads (
+  user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+  last_seen_at TIMESTAMPTZ,
+  read_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT notification_reads_read_ids_array CHECK (
+    CASE WHEN jsonb_typeof(read_ids) = 'array' THEN jsonb_array_length(read_ids) <= 1000 ELSE FALSE END
+  )
+);
+
+-- =============================================
 -- updated_at TRIGGERS
 -- =============================================
 DO $$
@@ -387,7 +407,8 @@ DECLARE t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'users', 'pets', 'medical_records', 'street_reports', 'appointments', 'vaccinations',
-    'adoption_listings', 'adoption_requests', 'fundraising_campaigns', 'vet_profiles'
+    'adoption_listings', 'adoption_requests', 'fundraising_campaigns', 'vet_profiles',
+    'notification_reads'
   ] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON public.%I', 'trg_' || t || '_updated_at', t);
     EXECUTE format(
@@ -430,6 +451,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_appointments_vet_slot
 CREATE INDEX IF NOT EXISTS idx_appointments_owner ON public.appointments(owner_id, appointment_date);
 CREATE INDEX IF NOT EXISTS idx_appointments_vet ON public.appointments(vet_id, appointment_date);
 CREATE INDEX IF NOT EXISTS idx_appointments_pet ON public.appointments(pet_id, appointment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_appointments_cancelled_by
+  ON public.appointments(cancelled_by) WHERE cancelled_by IS NOT NULL;
 
 -- vaccinations
 CREATE INDEX IF NOT EXISTS idx_vaccinations_pet ON public.vaccinations(pet_id, administered_date DESC);
@@ -479,6 +502,7 @@ ALTER TABLE public.fundraising_campaigns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fund_utilizations     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.donations             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.nutrition_logs        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notification_reads    ENABLE ROW LEVEL SECURITY;
 
 -- =============================================
 -- GRANTS — the backend connects as service_role

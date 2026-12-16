@@ -8,7 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { AnimatedPressable, popIn, timing, usePressScale } from './motion';
+import { AnimatedPressable, fadeIn, timing, usePressScale } from './motion';
 
 export const Chip = ({
   label,
@@ -22,12 +22,12 @@ export const Chip = ({
   accessibilityLabel,
 }) => {
   const { theme, font, motion } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94, disabled);
+  const { animatedStyle, handlers } = usePressScale(0.96, disabled);
   const on = useSharedValue(selected ? 1 : 0);
 
   useEffect(() => {
-    on.value = withTiming(selected ? 1 : 0, timing(motion.duration.base));
-  }, [selected, on, motion.duration.base]);
+    on.value = withTiming(selected ? 1 : 0, timing(motion.duration.fast));
+  }, [selected, on, motion.duration.fast]);
 
   const p = tone && theme.pastel[tone];
   const selBg = p ? p.bg : theme.primaryLight;
@@ -46,7 +46,7 @@ export const Chip = ({
   const content = (
     <View style={styles.row}>
       {selected && !icon ? (
-        <Animated.View entering={popIn()}>
+        <Animated.View entering={fadeIn(0, 120)}>
           <Ionicons name="checkmark" size={small ? 12 : 14} color={fg} />
         </Animated.View>
       ) : null}

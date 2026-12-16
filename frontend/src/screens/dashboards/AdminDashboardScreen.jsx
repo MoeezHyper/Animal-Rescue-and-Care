@@ -18,6 +18,7 @@ import {
   SkeletonList,
 } from "../../ui";
 import { DashboardHero, QuickActionTile, greetingFor } from "./DashboardKit";
+import { NotificationBell } from "../../components/NotificationBell";
 
 const ADMIN_ACTIONS = [
   { icon: "analytics-outline", tone: "sky", label: "Health Overview", caption: "AI health trends", screen: "HealthOverview" },
@@ -97,6 +98,7 @@ export default function AdminDashboardScreen({ navigation }) {
         subtitle="Here's how the rescue network is doing."
         mascot="paw"
         badge={{ icon: "shield-checkmark", label: "Admin" }}
+        action={<NotificationBell />}
       />
 
       {error ? (

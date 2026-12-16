@@ -1,0 +1,52 @@
+{
+ "file": "textlayer-max-2page.pdf",
+ "is_pdf": true,
+ "seconds": 0.0,
+ "payload": {
+  "text": "CITY ANIMAL HOSPITAL\nPatient Record - Page 1 of 2\nPatient: MAX\nSpecies / Breed: Canine / German Shepherd\nAge: 6 years and 4 months\nBody Weight: 72 lbs\nClient: Mr. Usman Ali\nReport Date: Jan 5, 2026\nVeterinarian: Dr. Bilal Ahmed BVSc\nHistory: Limping on right hind leg since last week.\nAssessment: Suspected cranial cruciate ligament strain\nwith mild joint effusion.\n\nPatient Record - Page 2 of 2\nTreatment:\nCarprofen 75 mg BID for 14 days\nGabapentin 100mg q12h\nOmeprazole 10 mg sid\nRecheck: 2026-01-19\nRemarks: Restrict exercise, leash walks only.\nInvoice No: 55821   Total: Rs 4500",
+  "structured": {
+   "pet_name": "Max",
+   "species": "Dog",
+   "breed": "German Shepherd",
+   "age": "6 years 4 months",
+   "weight_kg": 32.66,
+   "weight": "32.66 kg (72 lbs)",
+   "owner_name": "Mr. Usman Ali",
+   "visit_date": "2026-01-05",
+   "vet_name": "Dr. Bilal Ahmed",
+   "symptoms": "Limping on right hind leg since last week",
+   "diagnosis": "Suspected cranial cruciate ligament strain with mild joint effusion. Patient Record - Page 2 of 2",
+   "follow_up_date": "2026-01-19",
+   "notes": "Restrict exercise, leash walks only",
+   "clinic_name": "CITY ANIMAL HOSPITAL",
+   "medications": [
+    {
+     "dosage": "75 mg",
+     "name": "Carprofen",
+     "frequency": "twice daily",
+     "duration": "14 days"
+    },
+    {
+     "dosage": "100mg",
+     "name": "Gabapentin",
+     "frequency": "every 12 hours"
+    },
+    {
+     "dosage": "10 mg",
+     "name": "Omeprazole",
+     "frequency": "once daily"
+    }
+   ]
+  },
+  "summary": "Max (German Shepherd dog, 6 years 4 months, 32.66 kg) was seen by Dr. Bilal Ahmed at CITY ANIMAL HOSPITAL on 5 January 2026. Diagnosis: Suspected cranial cruciate ligament strain with mild joint effusion. Patient Record - Page 2 of 2 (presented with limping on right hind leg since last week). Prescribed Carprofen 75 mg, Gabapentin 100mg, Omeprazole 10 mg. Follow-up is due on 19 January 2026.",
+  "confidence": 1.0,
+  "pages": 2,
+  "page_sources": [
+   "text_layer",
+   "text_layer"
+  ],
+  "truncated_pages": false
+ },
+ "raw_pages": [],
+ "prep_shapes": []
+}

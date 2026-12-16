@@ -1,0 +1,919 @@
+{
+ "file": "vet-report-scanned.pdf",
+ "is_pdf": true,
+ "seconds": 5.97,
+ "payload": {
+  "text": "Happy Paws Veterinary Clinic\n12CanalRoad,Lahore|Tel:042-3571-2299\nVETERINARYEXAMINATIONREPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit: 14/03/2026\nBreed:   GoldenRetriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n- Rabies (booster)\n-DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC:11.5x10^9/L\nTemperature: 39.1 C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+  "structured": {
+   "pet_name": "Bruno",
+   "owner_name": "Ayesha Khan",
+   "species": "Dog",
+   "visit_date": "2026-03-14",
+   "breed": "GoldenRetriever",
+   "vet_name": "Dr. Imran Siddiqui",
+   "age": "4 years",
+   "sex": "Male",
+   "weight_kg": 28.5,
+   "weight": "28.5 kg",
+   "symptoms": "Itching, ear scratching, mild redness in left ear",
+   "diagnosis": "Otitis externa (left ear), mild dermatitis",
+   "follow_up_date": "2026-03-21",
+   "notes": "Keep ears dry. Use e-collar if scratching continues",
+   "clinic_name": "Happy Paws Veterinary Clinic",
+   "medications": [
+    {
+     "dosage": "250 mg",
+     "name": "Amoxicillin",
+     "frequency": "twice daily",
+     "duration": "7 days"
+    },
+    {
+     "dosage": "5 drops",
+     "name": "Otomax ear drops",
+     "frequency": "once daily"
+    },
+    {
+     "dosage": "5mg",
+     "name": "Prednisolone",
+     "frequency": "once daily",
+     "duration": "5 days"
+    }
+   ],
+   "vaccinations": [
+    "Rabies (booster)",
+    "DHPP"
+   ],
+   "lab_results": {
+    "Hemoglobin": "14.2 g/dL",
+    "WBC": "11.5x10^9/L",
+    "Temperature": "39.1 C"
+   }
+  },
+  "summary": "Bruno (GoldenRetriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+  "confidence": 0.9812,
+  "pages": 1,
+  "page_sources": [
+   "ocr"
+  ],
+  "truncated_pages": false
+ },
+ "raw_pages": [
+  {
+   "result": [
+    [
+     [
+      [
+       79.0,
+       58.0
+      ],
+      [
+       1054.0,
+       55.0
+      ],
+      [
+       1054.0,
+       124.0
+      ],
+      [
+       80.0,
+       127.0
+      ]
+     ],
+     "Happy Paws Veterinary Clinic",
+     0.9893245697021484
+    ],
+    [
+     [
+      [
+       82.0,
+       142.0
+      ],
+      [
+       774.0,
+       144.0
+      ],
+      [
+       774.0,
+       181.0
+      ],
+      [
+       81.0,
+       179.0
+      ]
+     ],
+     "12CanalRoad,Lahore|Tel:042-3571-2299",
+     0.9706682562828064
+    ],
+    [
+     [
+      [
+       81.0,
+       291.0
+      ],
+      [
+       993.0,
+       291.0
+      ],
+      [
+       993.0,
+       330.0
+      ],
+      [
+       81.0,
+       330.0
+      ]
+     ],
+     "VETERINARYEXAMINATIONREPORT",
+     0.9902692437171936
+    ],
+    [
+     [
+      [
+       78.0,
+       389.0
+      ],
+      [
+       279.0,
+       393.0
+      ],
+      [
+       279.0,
+       433.0
+      ],
+      [
+       77.0,
+       429.0
+      ]
+     ],
+     "Pet Name:",
+     0.9977768659591675
+    ],
+    [
+     [
+      [
+       398.0,
+       390.0
+      ],
+      [
+       511.0,
+       393.0
+      ],
+      [
+       510.0,
+       435.0
+      ],
+      [
+       397.0,
+       432.0
+      ]
+     ],
+     "Bruno",
+     0.9997804760932922
+    ],
+    [
+     [
+      [
+       880.0,
+       389.0
+      ],
+      [
+       1144.0,
+       393.0
+      ],
+      [
+       1143.0,
+       433.0
+      ],
+      [
+       880.0,
+       429.0
+      ]
+     ],
+     "Owner Name:",
+     0.9984697699546814
+    ],
+    [
+     [
+      [
+       1194.0,
+       393.0
+      ],
+      [
+       1439.0,
+       393.0
+      ],
+      [
+       1439.0,
+       436.0
+      ],
+      [
+       1194.0,
+       436.0
+      ]
+     ],
+     "Ayesha Khan",
+     0.9918615221977234
+    ],
+    [
+     [
+      [
+       79.0,
+       454.0
+      ],
+      [
+       248.0,
+       457.0
+      ],
+      [
+       247.0,
+       504.0
+      ],
+      [
+       78.0,
+       501.0
+      ]
+     ],
+     "Species:",
+     0.9993492960929871
+    ],
+    [
+     [
+      [
+       396.0,
+       452.0
+      ],
+      [
+       481.0,
+       456.0
+      ],
+      [
+       478.0,
+       509.0
+      ],
+      [
+       394.0,
+       505.0
+      ]
+     ],
+     "Dog",
+     0.9998043179512024
+    ],
+    [
+     [
+      [
+       880.0,
+       458.0
+      ],
+      [
+       1123.0,
+       458.0
+      ],
+      [
+       1123.0,
+       494.0
+      ],
+      [
+       880.0,
+       494.0
+      ]
+     ],
+     "Date of Visit:",
+     0.9516860246658325
+    ],
+    [
+     [
+      [
+       1199.0,
+       454.0
+      ],
+      [
+       1403.0,
+       457.0
+      ],
+      [
+       1402.0,
+       494.0
+      ],
+      [
+       1199.0,
+       492.0
+      ]
+     ],
+     "14/03/2026",
+     0.9998874664306641
+    ],
+    [
+     [
+      [
+       77.0,
+       519.0
+      ],
+      [
+       210.0,
+       519.0
+      ],
+      [
+       210.0,
+       560.0
+      ],
+      [
+       77.0,
+       560.0
+      ]
+     ],
+     "Breed:",
+     0.9992125630378723
+    ],
+    [
+     [
+      [
+       402.0,
+       520.0
+      ],
+      [
+       704.0,
+       522.0
+      ],
+      [
+       704.0,
+       559.0
+      ],
+      [
+       401.0,
+       557.0
+      ]
+     ],
+     "GoldenRetriever",
+     0.9786915183067322
+    ],
+    [
+     [
+      [
+       879.0,
+       522.0
+      ],
+      [
+       1125.0,
+       522.0
+      ],
+      [
+       1125.0,
+       558.0
+      ],
+      [
+       879.0,
+       558.0
+      ]
+     ],
+     "Veterinarian:",
+     0.990813672542572
+    ],
+    [
+     [
+      [
+       1199.0,
+       520.0
+      ],
+      [
+       1523.0,
+       522.0
+      ],
+      [
+       1523.0,
+       562.0
+      ],
+      [
+       1199.0,
+       560.0
+      ]
+     ],
+     "Dr. Imran Siddiqui",
+     0.9779213666915894
+    ],
+    [
+     [
+      [
+       76.0,
+       581.0
+      ],
+      [
+       174.0,
+       581.0
+      ],
+      [
+       174.0,
+       637.0
+      ],
+      [
+       76.0,
+       637.0
+      ]
+     ],
+     "Age:",
+     0.9994372129440308
+    ],
+    [
+     [
+      [
+       394.0,
+       582.0
+      ],
+      [
+       535.0,
+       582.0
+      ],
+      [
+       535.0,
+       634.0
+      ],
+      [
+       394.0,
+       634.0
+      ]
+     ],
+     "4 years",
+     0.9958082437515259
+    ],
+    [
+     [
+      [
+       877.0,
+       581.0
+      ],
+      [
+       968.0,
+       584.0
+      ],
+      [
+       967.0,
+       627.0
+      ],
+      [
+       876.0,
+       624.0
+      ]
+     ],
+     "Sex:",
+     0.9987848401069641
+    ],
+    [
+     [
+      [
+       1197.0,
+       583.0
+      ],
+      [
+       1290.0,
+       583.0
+      ],
+      [
+       1290.0,
+       626.0
+      ],
+      [
+       1197.0,
+       626.0
+      ]
+     ],
+     "Male",
+     0.9997609853744507
+    ],
+    [
+     [
+      [
+       77.0,
+       645.0
+      ],
+      [
+       226.0,
+       647.0
+      ],
+      [
+       225.0,
+       695.0
+      ],
+      [
+       76.0,
+       693.0
+      ]
+     ],
+     "Weight:",
+     0.9995682835578918
+    ],
+    [
+     [
+      [
+       397.0,
+       642.0
+      ],
+      [
+       535.0,
+       647.0
+      ],
+      [
+       533.0,
+       696.0
+      ],
+      [
+       395.0,
+       691.0
+      ]
+     ],
+     "28.5 kg",
+     0.9967080354690552
+    ],
+    [
+     [
+      [
+       80.0,
+       786.0
+      ],
+      [
+       1113.0,
+       785.0
+      ],
+      [
+       1113.0,
+       828.0
+      ],
+      [
+       80.0,
+       829.0
+      ]
+     ],
+     "Symptoms: Itching, ear scratching, mild redness in left ear",
+     0.994010865688324
+    ],
+    [
+     [
+      [
+       82.0,
+       858.0
+      ],
+      [
+       959.0,
+       857.0
+      ],
+      [
+       959.0,
+       901.0
+      ],
+      [
+       82.0,
+       902.0
+      ]
+     ],
+     "Diagnosis: Otitis externa (left ear), mild dermatitis",
+     0.9851762056350708
+    ],
+    [
+     [
+      [
+       81.0,
+       947.0
+      ],
+      [
+       576.0,
+       953.0
+      ],
+      [
+       576.0,
+       996.0
+      ],
+      [
+       80.0,
+       990.0
+      ]
+     ],
+     "Medications / Prescription",
+     0.9601609706878662
+    ],
+    [
+     [
+      [
+       119.0,
+       1016.0
+      ],
+      [
+       909.0,
+       1021.0
+      ],
+      [
+       909.0,
+       1064.0
+      ],
+      [
+       119.0,
+       1059.0
+      ]
+     ],
+     "1. Amoxicillin 250 mg - twice daily for 7 days",
+     0.9611616730690002
+    ],
+    [
+     [
+      [
+       117.0,
+       1080.0
+      ],
+      [
+       845.0,
+       1083.0
+      ],
+      [
+       845.0,
+       1122.0
+      ],
+      [
+       117.0,
+       1119.0
+      ]
+     ],
+     "2. Otomax ear drops 5 drops - once daily",
+     0.9683094024658203
+    ],
+    [
+     [
+      [
+       118.0,
+       1141.0
+      ],
+      [
+       908.0,
+       1145.0
+      ],
+      [
+       908.0,
+       1185.0
+      ],
+      [
+       118.0,
+       1181.0
+      ]
+     ],
+     "3. Prednisolone 5mg - once a day for 5 days",
+     0.9808018803596497
+    ],
+    [
+     [
+      [
+       81.0,
+       1237.0
+      ],
+      [
+       446.0,
+       1239.0
+      ],
+      [
+       446.0,
+       1275.0
+      ],
+      [
+       80.0,
+       1273.0
+      ]
+     ],
+     "Vaccinations Given",
+     0.9792746305465698
+    ],
+    [
+     [
+      [
+       118.0,
+       1304.0
+      ],
+      [
+       442.0,
+       1306.0
+      ],
+      [
+       442.0,
+       1345.0
+      ],
+      [
+       118.0,
+       1343.0
+      ]
+     ],
+     "- Rabies (booster)",
+     0.9785584211349487
+    ],
+    [
+     [
+      [
+       117.0,
+       1364.0
+      ],
+      [
+       255.0,
+       1364.0
+      ],
+      [
+       255.0,
+       1402.0
+      ],
+      [
+       117.0,
+       1402.0
+      ]
+     ],
+     "-DHPP",
+     0.9968793988227844
+    ],
+    [
+     [
+      [
+       81.0,
+       1460.0
+      ],
+      [
+       305.0,
+       1460.0
+      ],
+      [
+       305.0,
+       1497.0
+      ],
+      [
+       81.0,
+       1497.0
+      ]
+     ],
+     "Lab Results",
+     0.9884557723999023
+    ],
+    [
+     [
+      [
+       118.0,
+       1525.0
+      ],
+      [
+       525.0,
+       1525.0
+      ],
+      [
+       525.0,
+       1571.0
+      ],
+      [
+       118.0,
+       1571.0
+      ]
+     ],
+     "Hemoglobin: 14.2 g/dL",
+     0.9785566926002502
+    ],
+    [
+     [
+      [
+       119.0,
+       1589.0
+      ],
+      [
+       463.0,
+       1589.0
+      ],
+      [
+       463.0,
+       1625.0
+      ],
+      [
+       119.0,
+       1625.0
+      ]
+     ],
+     "WBC:11.5x10^9/L",
+     0.9584999680519104
+    ],
+    [
+     [
+      [
+       119.0,
+       1647.0
+      ],
+      [
+       490.0,
+       1649.0
+      ],
+      [
+       490.0,
+       1692.0
+      ],
+      [
+       119.0,
+       1690.0
+      ]
+     ],
+     "Temperature: 39.1 C",
+     0.9863455891609192
+    ],
+    [
+     [
+      [
+       81.0,
+       1745.0
+      ],
+      [
+       590.0,
+       1743.0
+      ],
+      [
+       590.0,
+       1783.0
+      ],
+      [
+       82.0,
+       1785.0
+      ]
+     ],
+     "Follow-up Date: 21/03/2026",
+     0.9802325367927551
+    ],
+    [
+     [
+      [
+       81.0,
+       1817.0
+      ],
+      [
+       1111.0,
+       1817.0
+      ],
+      [
+       1111.0,
+       1859.0
+      ],
+      [
+       81.0,
+       1859.0
+      ]
+     ],
+     "Notes: Keep ears dry. Use e-collar if scratching continues.",
+     0.9777547121047974
+    ],
+    [
+     [
+      [
+       1013.0,
+       1973.0
+      ],
+      [
+       1202.0,
+       1976.0
+      ],
+      [
+       1202.0,
+       2023.0
+      ],
+      [
+       1012.0,
+       2020.0
+      ]
+     ],
+     "Signature:",
+     0.9955655932426453
+    ]
+   ],
+   "lines": [
+    "Happy Paws Veterinary Clinic",
+    "12CanalRoad,Lahore|Tel:042-3571-2299",
+    "VETERINARYEXAMINATIONREPORT",
+    "Pet Name:   Bruno   Owner Name: Ayesha Khan",
+    "Species:   Dog   Date of Visit: 14/03/2026",
+    "Breed:   GoldenRetriever   Veterinarian:   Dr. Imran Siddiqui",
+    "Age:   4 years   Sex:   Male",
+    "Weight:   28.5 kg",
+    "Symptoms: Itching, ear scratching, mild redness in left ear",
+    "Diagnosis: Otitis externa (left ear), mild dermatitis",
+    "Medications / Prescription",
+    "1. Amoxicillin 250 mg - twice daily for 7 days",
+    "2. Otomax ear drops 5 drops - once daily",
+    "3. Prednisolone 5mg - once a day for 5 days",
+    "Vaccinations Given",
+    "- Rabies (booster)",
+    "-DHPP",
+    "Lab Results",
+    "Hemoglobin: 14.2 g/dL",
+    "WBC:11.5x10^9/L",
+    "Temperature: 39.1 C",
+    "Follow-up Date: 21/03/2026",
+    "Notes: Keep ears dry. Use e-collar if scratching continues.",
+    "Signature:"
+   ],
+   "confidence": 0.9811561798583196
+  }
+ ],
+ "prep_shapes": [
+  {
+   "in": [
+    1653,
+    2339
+   ],
+   "out_hw": [
+    2339,
+    1653
+   ]
+  }
+ ]
+}

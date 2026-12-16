@@ -19,7 +19,15 @@ export {
   usePressScale,
   enteringFor,
   popIn,
+  popCute,
   exitFade,
+  enter,
+  fadeIn,
+  layoutMove,
+  sheetIn,
+  sheetOut,
+  EASE,
+  useEntranceAllowed,
   useLoopActive,
   timing as timingConfig,
   spring as springConfig,
@@ -27,6 +35,7 @@ export {
   AnimatedListItem,
 } from './motion';
 export { PawIcon, PawPattern } from './Paw';
+export { PetHeroAvatar } from './PetHeroAvatar';
 export { PawLoader, PawSpinner, FullScreenLoader } from './PawLoader';
 export { ProgressBar } from './ProgressBar';
 export { Screen, useScreenPadding } from './Screen';

@@ -1,14 +1,19 @@
 // Rounded surface with a soft shadow.
 //   <Card>…</Card>
-//   <Card onPress={open} accessibilityLabel="Open Bella">…</Card>   (scales on press)
+//   <Card onPress={open} accessibilityLabel="Open Bella">…</Card>   (subtle press dip)
 //   <Card tint="peach">…</Card>                                      (pastel fill)
-//   <Card index={i}>…</Card>                                         (staggered entrance)
+//   <Card index={i}>…</Card>                                         (staggered entrance, once per screen)
 //   <Card elevated={false} padding={12}>…</Card>
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { AnimatedPressable, enteringFor, usePressScale } from './motion';
+import { AnimatedPressable, enteringFor, useEntranceAllowed, usePressScale } from './motion';
+
+// Cards with index < WRAP_LIMIT keep the entering wrapper structure they always
+// had (even when the entrance itself is skipped), so the layout never changes
+// between a first visit and a re-mount.
+const WRAP_LIMIT = 8;
 
 export const Card = ({
   children,
@@ -27,7 +32,7 @@ export const Card = ({
   testID,
 }) => {
   const { theme, radius, shadow, isDark } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.98, disabled);
+  const { animatedStyle, handlers } = usePressScale(0.985, disabled);
   const p = tint && theme.pastel[tint];
 
   const base = [
@@ -42,7 +47,12 @@ export const Card = ({
     padding != null && { padding },
     elevated && !p ? shadow.md : null,
   ];
-  const entering = animated ? enteringFor(index || 0) : undefined;
+  const wrap = !!animated && (Number(index) || 0) < WRAP_LIMIT;
+  // Entrance only during the screen's first moments (no replay on tab
+  // switches, filters or refreshes); see useEntranceAllowed.
+  const preset = wrap ? enteringFor(index || 0) : undefined;
+  const allowed = useEntranceAllowed(!!preset);
+  const entering = allowed ? preset : undefined;
 
   if (onPress || onLongPress) {
     const pressable = (inner) => (
@@ -61,7 +71,7 @@ export const Card = ({
         {children}
       </AnimatedPressable>
     );
-    if (!entering) return pressable([...base, animatedStyle, style]);
+    if (!wrap) return pressable([...base, animatedStyle, style]);
     // The entering animation and the press-scale both drive `transform`, so
     // the entrance runs on a wrapper that takes the outer layout styles.
     const { outer, inner } = splitLayoutStyle(style);
@@ -72,7 +82,7 @@ export const Card = ({
     );
   }
 
-  if (entering) {
+  if (wrap) {
     return (
       <Animated.View entering={entering} style={[...base, style]} testID={testID}>
         {children}

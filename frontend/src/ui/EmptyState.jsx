@@ -5,21 +5,21 @@
 //   <EmptyState emoji="🔍" title="No vets match your search" />
 // mascot: cat | dog | paw | bowl | heart | oops   (see Mascot.jsx)
 // action: { label, onPress, icon?, variant? } or any element.
-// Motion: the blob pops in, the title/message rise in after it, the mascot
-// bobs gently a few times and then rests (static with OS Reduce Motion), and a
-// tap on the mascot makes it wiggle.
+// Motion: the blob pops in gently, the title/message and action fade in after
+// it, the mascot bobs gently twice and then rests (static with OS Reduce
+// Motion), and a tap on the mascot makes it wiggle.
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { Mascot } from './Mascot';
 import { Button } from './Button';
-import { enteringFor, popIn } from './motion';
+import { fadeIn, popCute } from './motion';
 
-const WRAP_IN = enteringFor(0, { from: 'fade' });
-const BLOB_IN = popIn(40);
-const TEXT_IN = enteringFor(0, { delay: 120 });
-const ACTION_IN = enteringFor(0, { delay: 200 });
+const WRAP_IN = fadeIn(0);
+const BLOB_IN = popCute(40);
+const TEXT_IN = fadeIn(100);
+const ACTION_IN = fadeIn(160);
 
 export const EmptyState = ({
   mascot = 'cat',

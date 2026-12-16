@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, TextInput, KeyboardAvoidingView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { vetApi } from "../../api/index";
-import { Screen, ScreenHeader, Card, Button, Badge, Chip, IconButton, EmptyState, FullScreenLoader, FadeInView, PawIcon, useToast } from "../../ui";
+import { Screen, ScreenHeader, Card, Button, Badge, Chip, IconButton, EmptyState, FullScreenLoader, FadeInView, PawIcon, useToast, enter, exitFade } from "../../ui";
 import { DAY_NAMES } from "../../utils/appointmentFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateVetQueries } from "../../utils/queryKeys";
@@ -265,8 +265,8 @@ export default function VetAvailabilityScreen({ navigation }) {
                 return (
                   <Animated.View
                     key={r.key}
-                    entering={FadeInDown.springify().damping(18)}
-                    exiting={FadeOut.duration(160)}
+                    entering={enter()}
+                    exiting={exitFade()}
                     style={[styles.range, { backgroundColor: theme.surfaceAlt, borderColor: theme.border, borderRadius: radius.md }]}
                   >
                     <View style={styles.timeRow}>
@@ -318,7 +318,7 @@ export default function VetAvailabilityScreen({ navigation }) {
               })}
 
               {!!err && (
-                <Animated.View entering={FadeInDown.duration(200)} style={[styles.error, { backgroundColor: theme.errorSoft, borderRadius: radius.sm }]}>
+                <Animated.View entering={enter()} style={[styles.error, { backgroundColor: theme.errorSoft, borderRadius: radius.sm }]}>
                   <Ionicons name="alert-circle" size={16} color={theme.error} />
                   <Text style={[type.caption, styles.flex, { color: theme.error }]}>{err}</Text>
                 </Animated.View>

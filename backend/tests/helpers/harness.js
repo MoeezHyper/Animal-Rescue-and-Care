@@ -1,0 +1,103 @@
+// Test harness: the real Express app with a fake Supabase client and a stub
+// Flask AI service on localhost. Nothing touches a real database or model.
+//
+//   const h = await startHarness();   // in before()
+//   await h.post('/api/ai/breed/dog', form, user);
+//   h.flask.calls                      // requests the stub Flask received
+//   await h.close();                   // in after()
+const http = require('http');
+const path = require('path');
+const { createFake } = require('./fakeSupabase');
+
+const BACKEND = path.resolve(__dirname, '..', '..');
+
+/** Stub Flask: answers each path from `routes` ({ status, body }) and records calls. */
+const startFlaskStub = () =>
+  new Promise((resolve) => {
+    const calls = [];
+    const routes = {};
+    const server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        calls.push({ path: req.url, bytes: Buffer.concat(chunks).length });
+        const route = routes[req.url] || { status: 500, body: { error: 'inference_failed', message: 'no stub', code: 'INFERENCE_FAILED' } };
+        res.writeHead(route.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(route.body));
+      });
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, calls, routes, port: server.address().port }));
+  });
+
+const startHarness = async () => {
+  const flask = await startFlaskStub();
+
+  process.env.NODE_ENV = 'test';
+  process.env.SUPABASE_URL = 'https://fake.supabase.co';
+  process.env.SUPABASE_SERVICE_KEY = 'test-key';
+  process.env.FLASK_AI_URL = `http://127.0.0.1:${flask.port}`;
+
+  // Swap the Supabase client before any controller loads it.
+  const fake = createFake();
+  const supaPath = require.resolve(path.join(BACKEND, 'config', 'supabase.js'));
+  require.cache[supaPath] = { id: supaPath, filename: supaPath, loaded: true, exports: fake.client };
+
+  const app = require(path.join(BACKEND, 'app.js'));
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  /** POST multipart/JSON as `user` (a users row). Returns { status, body }. */
+  const post = async (url, body, user) => {
+    const headers = { Authorization: `Bearer tok-${user.id}` };
+    const init = { method: 'POST', headers };
+    if (body instanceof FormData) init.body = body;
+    else if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(base + url, init);
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+
+  /** GET as `user` (a users row; omit for no token). Returns { status, body }. */
+  const get = async (url, user) => {
+    const headers = user ? { Authorization: `Bearer tok-${user.id}` } : {};
+    const res = await fetch(base + url, { headers });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+
+  /** Any method with an optional JSON body as `user` (omit for no token). Returns { status, body }. */
+  const send = async (method, url, body, user) => {
+    const headers = user ? { Authorization: `Bearer tok-${user.id}` } : {};
+    const init = { method, headers };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(base + url, init);
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  const patch = (url, body, user) => send('PATCH', url, body, user);
+  const put = (url, body, user) => send('PUT', url, body, user);
+
+  const close = async () => {
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => flask.server.close(r));
+  };
+
+  return { fake, flask, post, get, patch, put, send, base, close };
+};
+
+/** FormData with one file part plus text fields. */
+const form = (field, { bytes = Buffer.from('fake-bytes'), type = 'image/jpeg', name = 'upload.jpg' } = {}, fields = {}) => {
+  const fd = new FormData();
+  fd.append(field, new Blob([bytes], { type }), name);
+  for (const [k, v] of Object.entries(fields)) {
+    if (v !== undefined) fd.append(k, typeof v === 'string' ? v : JSON.stringify(v));
+  }
+  return fd;
+};
+
+module.exports = { startHarness, form };

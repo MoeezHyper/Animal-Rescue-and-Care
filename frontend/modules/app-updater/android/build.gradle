@@ -1,0 +1,19 @@
+// Local Expo module "app-updater" (autolinked from frontend/modules by expo-modules-autolinking).
+// compileSdk / minSdk / Kotlin + Java targets come from expo-module-gradle-plugin.
+// No extra dependencies: androidx.core (FileProvider, PackageInfoCompat) and kotlinx-coroutines
+// come from expo-modules-core.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.appupdater'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.appupdater"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

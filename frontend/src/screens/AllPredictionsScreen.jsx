@@ -1,7 +1,7 @@
 import React, { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { View, Text, StyleSheet, Image, FlatList, Platform, RefreshControl } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi } from "../api/index";
 import {
@@ -14,13 +14,15 @@ import {
   ScreenHeader,
   SegmentedTabs,
   SkeletonList,
+  timingConfig,
   useScreenPadding,
 } from "../ui";
 import { getErrorMessage } from "../api/axiosClient";
 import { parseResult, toPercent, parseServerDate } from "./ai/aiHelpers";
-import { ScoreBar, confTone } from "./ai/aiUi";
+import { PendingSyncBadge, ScoreBar, confTone } from "./ai/aiUi";
 import { useCachedQuery } from "../hooks/useCachedQuery";
 import { qk, TTL } from "../utils/queryKeys";
+import { usePendingPredictions } from "../services/scanSync";
 
 const toNumber = (v) => {
   const n = Number(v);
@@ -143,14 +145,19 @@ export default function AllPredictionsScreen({ navigation, route }) {
     () => aiApi.getHistory({ pet_id: petId }).then((res) => res?.data?.predictions || []),
     { ttl: TTL.predictions },
   );
+  // Scans analysed on the phone whose background save hasn't finished yet:
+  // listed first, marked "Waiting to sync", so nothing looks lost.
+  const pendingScans = usePendingPredictions(petId);
   const history = useMemo(
-    () =>
-      (rawHistory || []).map((p) => ({
+    () => [
+      ...pendingScans,
+      ...(rawHistory || []).map((p) => ({
         ...p,
         result: parseResult(p.result),
         confidence: toNumber(p.confidence),
       })),
-    [rawHistory],
+    ],
+    [rawHistory, pendingScans],
   );
   const error = loadError ? getErrorMessage(loadError, "Could not load predictions.") : null;
 
@@ -176,7 +183,7 @@ export default function AllPredictionsScreen({ navigation, route }) {
       items = items.filter((h) => h.prediction_type?.startsWith(filterType));
     }
 
-    // Sort
+    // Sort (scans still waiting to sync always stay on top)
     if (sortBy === "newest") {
       items.sort((a, b) => toTime(b.created_at) - toTime(a.created_at));
     } else if (sortBy === "oldest") {
@@ -185,7 +192,7 @@ export default function AllPredictionsScreen({ navigation, route }) {
       items.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
     }
 
-    return items;
+    return [...items.filter((h) => h.pending), ...items.filter((h) => !h.pending)];
   }, [history, sortBy, filterType]);
 
   // Entrance animation only for the cards of the first populated list. A card
@@ -362,6 +369,7 @@ const PredictionCard = memo(function PredictionCard({
         )}
         <Chevron open={expanded} color={theme.textMuted} />
       </View>
+      {h.pending ? <PendingSyncBadge state={h.syncState} style={styles.pendingBadge} /> : null}
       {expanded && (
         <Animated.View
           entering={FadeIn.duration(220)}
@@ -396,11 +404,11 @@ const PredictionCard = memo(function PredictionCard({
   );
 });
 
-// Chevron that springs between "down" and "up".
+// Chevron that turns between "down" and "up" (smooth, no overshoot).
 function Chevron({ open, color }) {
   const rot = useSharedValue(open ? 1 : 0);
   useEffect(() => {
-    rot.value = withSpring(open ? 1 : 0, { damping: 16, stiffness: 190 });
+    rot.value = withTiming(open ? 1 : 0, timingConfig(200));
   }, [open, rot]);
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.value * 180}deg` }] }));
   return (
@@ -418,6 +426,7 @@ const styles = StyleSheet.create({
   histMain: { flexDirection: "row", alignItems: "center", gap: 12 },
   typeBubble: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
   typeEmoji: { fontSize: 22 },
+  pendingBadge: { marginTop: 8 },
   detailBox: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 12, paddingTop: 12, gap: 8 },
   detailImage: { width: "100%", height: 170, marginBottom: 4 },
   detailRow: { flexDirection: "row", gap: 8 },

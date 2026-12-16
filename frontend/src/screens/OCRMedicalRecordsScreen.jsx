@@ -1,24 +1,28 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
-  Easing, FadeIn, FadeInDown, ZoomIn, cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
+  Easing, FadeIn, cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
-import { ocrApi } from '../api/index';
+import { ocrApi, runDeviceFirst } from '../api/index';
 import {
   Screen, ScreenHeader, SegmentedTabs, Button, Card, Input, Badge, Chip, IconButton, EmptyState, ErrorState,
-  PawSpinner, SkeletonList, Skeleton, AnimatedPressable, usePressScale, hexToRgba,
+  PawSpinner, SkeletonList, Skeleton, AnimatedPressable, usePressScale, hexToRgba, enter, fadeIn, useLoopActive,
 } from '../ui';
 import { PetPicker } from '../components/PetPicker';
 import {
   RECORD_TYPES, OCR_STATUS, recordEmoji, formatDate, groupByMonth, recordDate, isIsoDate,
 } from '../utils/medicalRecords';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { getQueryData } from '../utils/queryCache';
+import { qk } from '../utils/queryKeys';
+import { backgroundSaver, scanSync, toPendingRecord, usePendingScans } from '../services/scanSync';
+import { useOnDevicePrewarm } from '../hooks/useOnDeviceAi';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -59,7 +63,7 @@ function CardTitle({ icon, tone, title, subtitle }) {
 // Big pressable tile used for the three file sources.
 function SourceTile({ icon, label, tone, onPress, disabled }) {
   const { theme, type, radius } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94, disabled);
+  const { animatedStyle, handlers } = usePressScale(0.96, disabled);
   const p = theme.pastel[tone] || theme.pastel.mint;
   return (
     <AnimatedPressable
@@ -83,6 +87,15 @@ function SourceTile({ icon, label, tone, onPress, disabled }) {
   );
 }
 
+// Copy per stage. Server path: uploading → extracting. On-device path: the
+// phone reads the report ('device'), then the file + result are saved ('saving').
+const STAGE_COPY = {
+  uploading: { title: 'Uploading document…', hint: 'Sending your file securely.' },
+  extracting: { title: 'Reading the report…', hint: 'Extracting text and structuring the data. PDFs can take up to a minute.' },
+  device: { title: 'Reading on this device…', hint: 'Extracting text and structuring the data on your phone.' },
+  saving: { title: 'Saving the record…', hint: 'Sending your file and the extracted details securely.' },
+};
+
 // Document preview with a scan beam sweeping over it while the report is
 // being uploaded / read. (Looping is fine here: it is a loader.)
 function ScanningCard({ stage, file }) {
@@ -90,23 +103,37 @@ function ScanningCard({ stage, file }) {
   const sweep = useSharedValue(0);
   const H = 112;
 
+  // Loops only while the screen is focused and Reduce Motion is off (battery).
+  const loopActive = useLoopActive();
+
   useEffect(() => {
+    if (!loopActive) {
+      cancelAnimation(sweep);
+      return undefined;
+    }
     sweep.value = withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.quad) }), -1, true);
     return () => cancelAnimation(sweep);
-  }, [sweep]);
+  }, [sweep, loopActive]);
 
   const beam = useAnimatedStyle(() => ({
     transform: [{ translateY: interpolate(sweep.value, [0, 1], [-18, H - 6]) }],
   }));
 
+  const onDevice = stage === 'device' || stage === 'saving';
   const reading = stage === 'extracting';
-  const steps = [
-    { key: 'uploading', label: 'Upload', done: reading, active: !reading },
-    { key: 'extracting', label: 'Read & structure', done: false, active: reading },
-  ];
+  const steps = onDevice
+    ? [
+      { key: 'device', label: 'Read on this device', done: stage === 'saving', active: stage === 'device' },
+      { key: 'saving', label: 'Save record', done: false, active: stage === 'saving' },
+    ]
+    : [
+      { key: 'uploading', label: 'Upload', done: reading, active: !reading },
+      { key: 'extracting', label: 'Read & structure', done: false, active: reading },
+    ];
+  const copy = STAGE_COPY[stage] || STAGE_COPY.uploading;
 
   return (
-    <Animated.View entering={FadeInDown.springify().damping(18)}>
+    <Animated.View entering={enter()}>
       <Card style={{ borderColor: theme.primary, borderWidth: 1.5 }}>
         <View style={styles.scanRow}>
           <View style={[styles.scanDoc, { height: H, borderRadius: radius.sm, backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -130,17 +157,16 @@ function ScanningCard({ stage, file }) {
             </Animated.View>
           </View>
           <View style={styles.flex}>
-            <Text style={[type.title, { color: theme.text }]}>
-              {stage === 'uploading' ? 'Uploading document…' : 'Reading the report…'}
-            </Text>
-            <Text style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}>
-              {stage === 'uploading' ? 'Sending your file securely.' : 'Extracting text and structuring the data. PDFs can take up to a minute.'}
-            </Text>
+            <Text style={[type.title, { color: theme.text }]}>{copy.title}</Text>
+            <Text style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}>{copy.hint}</Text>
+            {onDevice && (
+              <Badge label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={styles.deviceBadge} />
+            )}
             <View style={styles.stageList}>
               {steps.map((s) => (
                 <View key={s.key} style={styles.stageRow}>
                   {s.done ? (
-                    <Animated.View entering={ZoomIn.springify().damping(12)} style={[styles.stageDot, { backgroundColor: theme.primary }]}>
+                    <Animated.View entering={fadeIn(0, 140)} style={[styles.stageDot, { backgroundColor: theme.primary }]}>
                       <Ionicons name="checkmark" size={11} color={theme.onPrimary} />
                     </Animated.View>
                   ) : s.active ? (
@@ -170,6 +196,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
 
   // ── Upload state ──
   const [file, setFile] = useState(null);
+  // While the Upload tab is open: warm up the text recogniser, and read a picked file ahead of the tap.
+  useOnDevicePrewarm({ feature: 'document', uri: file?.uri, mimeType: file?.type, enabled: tab === 'upload' });
   const [meta, setMeta] = useState({ pet_id: lockedPetId, record_type: 'Checkup', vet_name: '', visit_date: '' });
   const [stage, setStage] = useState(null); // null | 'uploading' | 'extracting'
   const stageTimer = useRef(null);
@@ -197,10 +225,11 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   const animateCards = tabAnim.current.animate;
   useEffect(() => { visitedTabs.current.add(tab); }, [tab]);
 
-  const loadRecords = useCallback(async (isRefresh = false) => {
+  // silent: reload in place (a background save just finished).
+  const loadRecords = useCallback(async (isRefresh = false, silent = false) => {
     const id = ++listReq.current; // a newer request (e.g. filter changed) wins
-    if (isRefresh) setRefreshing(true); else setLoadingList(true);
-    setListError(null);
+    if (isRefresh) setRefreshing(true); else if (!silent) setLoadingList(true);
+    if (!silent) setListError(null);
     try {
       const res = await ocrApi.list(filterPet ? { pet_id: filterPet } : undefined);
       if (mounted.current && id === listReq.current) setRecords(res.data.records || []);
@@ -218,6 +247,14 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   useFocusEffect(useCallback(() => {
     if (tab === 'history') loadRecords();
   }, [tab, loadRecords]));
+
+  // Reports saved in the background: listed at the top as "Waiting to sync"
+  // until their upload completes, then reloaded as normal records.
+  const pendingEntries = usePendingScans({ kind: 'ocr', petId: filterPet || undefined });
+  const pendingRecords = useMemo(() => pendingEntries.map(toPendingRecord), [pendingEntries]);
+  useEffect(() => scanSync.subscribe((event) => {
+    if (event.type === 'saved' && event.entry?.kind === 'ocr' && mounted.current && tab === 'history') loadRecords(false, true);
+  }), [tab, loadRecords, mounted]);
 
   // ── File selection ──
   const acceptAsset = (asset, kind) => {
@@ -288,12 +325,68 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
     }
     uploading.current = true;
     setStage('uploading');
-    stageTimer.current = setTimeout(() => setStage('extracting'), 2500);
+    // Server path: show "Upload" then "Read & structure" after a moment.
+    const showStage = (next) => {
+      clearTimeout(stageTimer.current);
+      if (!mounted.current) return;
+      if (next === 'server') {
+        setStage('uploading');
+        stageTimer.current = setTimeout(() => setStage('extracting'), 2500);
+      } else {
+        setStage(next === 'device' ? 'device' : 'saving');
+      }
+    };
     try {
-      const formData = new FormData();
-      formData.append('document', { uri: file.uri, type: file.type, name: file.name });
-      Object.entries(meta).forEach(([k, v]) => { if (v) formData.append(k, v); });
-      const res = await ocrApi.upload(formData);
+      // Read the report on the phone when possible: the extracted details show
+      // at once and the file + text (device_ocr) are uploaded in the background,
+      // so the record is saved and prefilled exactly as before. Otherwise the
+      // server reads it as usual.
+      const fields = {};
+      Object.entries(meta).forEach(([k, v]) => { if (v) fields[k] = v; });
+      const petName = meta.pet_id
+        ? (lockedPetId && meta.pet_id === lockedPetId && params.petName)
+          || (getQueryData(qk.pets()) || []).find((p) => p.id === meta.pet_id)?.name
+          || null
+        : null;
+      const { response: res, save, deviceError } = await runDeviceFirst({
+        runOnDevice: (ondevice) => ondevice.extractDocument(file.uri, file.type),
+        buildForm: () => {
+          const formData = new FormData();
+          formData.append('document', { uri: file.uri, type: file.type, name: file.name });
+          Object.entries(fields).forEach(([k, v]) => formData.append(k, v));
+          return formData;
+        },
+        upload: ocrApi.upload,
+        field: 'device_ocr',
+        sendUserErrors: true,
+        onStage: showStage,
+        background: backgroundSaver({
+          endpoint: 'ocr/upload',
+          kind: 'ocr',
+          fileField: 'document',
+          file: { uri: file.uri, type: file.type, name: file.name, size: file.size },
+          fields,
+          resultField: 'device_ocr',
+          meta: { petName },
+        }),
+      });
+      if (save) {
+        // Shown at once from the phone's result; MedicalRecordDetail swaps in
+        // the saved record (and enables editing) when the upload completes.
+        const entry = scanSync.get(save.id);
+        if (!mounted.current) return undefined;
+        setFile(null);
+        setMeta((m) => ({ ...m, vet_name: '', visit_date: '' }));
+        if (deviceError) {
+          Alert.alert('Text not extracted', `${deviceError.message || 'OCR failed.'}\n\nThe document will still be saved to your records. Once it's saved you can retry OCR or fill in the details by hand.`);
+        }
+        navigation.navigate('MedicalRecordDetail', {
+          pendingScanId: save.id,
+          record: entry ? toPendingRecord(entry) : undefined,
+          justUploaded: true,
+        });
+        return undefined;
+      }
       const { record, ocr } = res.data;
       // The user left the screen while uploading: the record is saved, don't pull them back.
       if (!mounted.current) return undefined;
@@ -490,9 +583,67 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
     );
   };
 
+  const confirmDiscard = (record) => {
+    Alert.alert('Discard this scan?', "This report hasn't been saved yet. It will be removed from this device and won't be added to your records.", [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => scanSync.discard(record.scanId) },
+    ]);
+  };
+
+  // A report read on this phone that is still being uploaded.
+  const renderPendingRecord = (record, index) => {
+    const p = theme.pastel[toneForType(record.record_type)];
+    const state = record.syncState;
+    const label = state === 'failed' ? 'NOT SAVED' : state === 'offline' || state === 'auth' ? 'WAITING TO SYNC' : 'SAVING…';
+    return (
+      <Card
+        key={`pending-${record.scanId}`}
+        index={index}
+        animated={animateCards}
+        onPress={() => navigation.navigate('MedicalRecordDetail', { pendingScanId: record.scanId, record })}
+        accessibilityLabel={`Open ${record.record_type || 'medical record'}, waiting to sync`}
+      >
+        <View style={styles.recordHeader}>
+          <View style={[styles.recordIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+            <Text style={styles.recordEmoji}>{recordEmoji(record.record_type)}</Text>
+          </View>
+          <View style={styles.flex}>
+            <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{record.record_type || 'Medical record'}</Text>
+            <View style={styles.recordMeta}>
+              <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
+              <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+                {formatDate(recordDate(record))}{!record.visit_date ? ' (scanned)' : ''}
+                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : record.pet_id ? '' : '  ·  General'}
+              </Text>
+            </View>
+          </View>
+          {state !== 'saving' ? (
+            <IconButton
+              name="trash-outline"
+              variant="danger"
+              size="sm"
+              accessibilityLabel={`Discard unsaved ${record.record_type || 'medical record'}`}
+              onPress={() => confirmDiscard(record)}
+            />
+          ) : null}
+        </View>
+        {record.summary ? (
+          <Text style={[type.small, styles.recordSummary, { color: theme.text }]} numberOfLines={3}>{record.summary}</Text>
+        ) : null}
+        <Badge
+          label={label}
+          status={state === 'failed' ? 'failed' : 'pending'}
+          icon={state === 'failed' ? 'alert-circle-outline' : 'cloud-upload-outline'}
+          size="sm"
+          style={{ marginTop: space.sm }}
+        />
+      </Card>
+    );
+  };
+
   const renderHistory = () => {
     const groups = groupByMonth(records);
-    let n = 0; // running index across groups, for the entrance stagger
+    let n = pendingRecords.length; // running index across groups, for the entrance stagger
     return (
       <>
         {!lockedPetId && (
@@ -505,9 +656,22 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             <Skeleton width={160} height={12} style={{ marginVertical: space.sm }} />
             <SkeletonList count={3} />
           </View>
-        ) : listError ? (
+        ) : null}
+        {pendingRecords.length > 0 && !(loadingList && !refreshing) ? (
+          <View>
+            <View style={styles.groupHeader}>
+              <View style={[styles.timelineDot, { backgroundColor: theme.warning, borderColor: theme.warningSoft }]} />
+              <Text style={[type.title, { color: theme.text }]}>Waiting to sync{' '}</Text>
+              <Badge label={String(pendingRecords.length)} size="sm" />
+            </View>
+            <View style={[styles.timeline, { borderLeftColor: theme.border }]}>
+              {pendingRecords.map((r, i) => renderPendingRecord(r, i))}
+            </View>
+          </View>
+        ) : null}
+        {loadingList && !refreshing ? null : listError ? (
           <ErrorState message={listError} onRetry={() => loadRecords()} />
-        ) : records.length === 0 ? (
+        ) : records.length === 0 && pendingRecords.length > 0 ? null : records.length === 0 ? (
           <EmptyState
             mascot="paw"
             tone="sky"
@@ -589,6 +753,7 @@ const styles = StyleSheet.create({
   scanRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   scanDoc: { width: 84, borderWidth: 1, overflow: 'hidden' },
   scanLines: { flex: 1, padding: 10, gap: 7 },
+  deviceBadge: { alignSelf: 'flex-start', marginTop: 6 },
   docLine: { height: 6, borderRadius: 3 },
   beamWrap: { position: 'absolute', left: 0, right: 0, top: 0, height: 24 },
   beamTrail: { flex: 1 },

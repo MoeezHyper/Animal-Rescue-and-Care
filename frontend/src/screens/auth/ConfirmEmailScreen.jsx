@@ -1,10 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { Screen, BackButton, Card, Button, PawIcon, enteringFor } from '../../ui';
+import { Screen, BackButton, Card, Button, PawIcon, enteringFor, enter, popCute } from '../../ui';
 import { getErrorMessage } from '../../api/axiosClient';
 
 const STEPS = [
@@ -47,12 +47,12 @@ export default function ConfirmEmailScreen({ route, navigation }) {
       <View style={styles.main}>
         {/* Envelope with a paw "stamp" */}
         <Animated.View
-          entering={ZoomIn.springify().damping(13)}
+          entering={popCute()}
           style={[styles.envelope, { backgroundColor: sky.bg, borderColor: sky.border, borderRadius: radius.xxl }]}
         >
           <Ionicons name="mail-outline" size={52} color={sky.fg} />
           <Animated.View
-            entering={ZoomIn.delay(300).springify().damping(9)}
+            entering={popCute(140)}
             style={[styles.stamp, { backgroundColor: theme.surface, borderColor: sky.border }]}
           >
             <PawIcon size={18} color={theme.primary} heart />
@@ -60,14 +60,14 @@ export default function ConfirmEmailScreen({ route, navigation }) {
         </Animated.View>
 
         <Animated.Text
-          entering={FadeInDown.delay(120).springify().damping(18)}
+          entering={enter(40)}
           style={[type.h1, styles.center, { color: theme.text }]}
           accessibilityRole="header"
         >
           Check your email
         </Animated.Text>
         <Animated.Text
-          entering={FadeInDown.delay(170).springify().damping(18)}
+          entering={enter(80)}
           style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
         >
           We've sent a verification link to
@@ -75,7 +75,7 @@ export default function ConfirmEmailScreen({ route, navigation }) {
 
         {email ? (
           <Animated.View
-            entering={FadeInDown.delay(220).springify().damping(18)}
+            entering={enter(120)}
             style={[styles.emailPill, { backgroundColor: theme.surface, borderColor: theme.border, borderRadius: radius.pill }]}
           >
             <Ionicons name="at" size={15} color={theme.primary} />
@@ -92,7 +92,7 @@ export default function ConfirmEmailScreen({ route, navigation }) {
 
         <Card padding={16} style={styles.steps}>
           {STEPS.map((s, i) => (
-            <Animated.View key={s.key} entering={enteringFor(i, { delay: 280 })} style={[styles.step, i > 0 && styles.stepGap]}>
+            <Animated.View key={s.key} entering={enteringFor(i, { delay: 120 })} style={[styles.step, i > 0 && styles.stepGap]}>
               <View style={[styles.stepIcon, { backgroundColor: theme.primaryLight, borderRadius: radius.sm }]}>
                 <Ionicons name={s.icon} size={17} color={theme.primary} />
               </View>
@@ -102,14 +102,14 @@ export default function ConfirmEmailScreen({ route, navigation }) {
         </Card>
 
         <Animated.Text
-          entering={FadeInDown.delay(380).springify().damping(18)}
+          entering={enter(160)}
           style={[type.caption, styles.center, styles.tip, { color: theme.textSecondary }]}
         >
           Can't find it? Peek in your spam folder 🐾
         </Animated.Text>
       </View>
 
-      <Animated.View entering={FadeInDown.delay(420).springify().damping(18)} style={styles.actions}>
+      <Animated.View entering={enter(160)} style={styles.actions}>
         {email ? (
           <Button
             title="Resend Email"

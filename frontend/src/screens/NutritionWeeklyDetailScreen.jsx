@@ -3,8 +3,6 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
 import Animated, {
-  Easing,
-  FadeIn,
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
@@ -12,7 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { Screen, ScreenHeader, SectionTitle, Card, Badge, ProgressBar, EmptyState, FadeInView } from '../ui';
+import { Screen, ScreenHeader, SectionTitle, Card, Badge, ProgressBar, EmptyState, FadeInView, fadeIn, timingConfig } from '../ui';
 
 // ── Display helpers ──────────────────────────────────────────────────────
 
@@ -49,7 +47,7 @@ function ProgressRing({ size = 120, stroke = 12, value = 0, color, trackColor, c
   const v = clamp01(value);
 
   useEffect(() => {
-    progress.value = withDelay(150, withTiming(v, { duration: 950, easing: Easing.out(Easing.cubic) }));
+    progress.value = withDelay(80, withTiming(v, timingConfig(500)));
   }, [v, progress]);
 
   const arcProps = useAnimatedProps(() => ({
@@ -92,7 +90,7 @@ function WeekBar({ entry, target, index, height }) {
   const h = useSharedValue(0);
 
   useEffect(() => {
-    h.value = withDelay(200 + Math.min(index, 7) * 70, withTiming(ratio, { duration: 700, easing: Easing.out(Easing.cubic) }));
+    h.value = withDelay(80 + Math.min(index, 6) * 30, withTiming(ratio, timingConfig(400)));
   }, [ratio, index, h]);
 
   const barStyle = useAnimatedStyle(() => ({ height: Math.max(6, h.value * height) }));
@@ -264,7 +262,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
           {/* 7-Day Insight Banner */}
           {insight7Day && (
             <Animated.View
-              entering={FadeIn.delay(250).duration(260)}
+              entering={fadeIn(120, 220)}
               style={[styles.insightBanner, { backgroundColor: insightPastel.bg, borderColor: insightPastel.border, borderRadius: radius.md }]}
             >
               <View style={[styles.insightIconBox, { backgroundColor: theme.surface }]}>

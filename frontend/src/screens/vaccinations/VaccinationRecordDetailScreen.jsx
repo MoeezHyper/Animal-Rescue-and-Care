@@ -3,14 +3,14 @@ import { View, Text, StyleSheet, Alert, Image, Modal, Linking, Pressable } from 
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { vaccinationApi } from '../../api/index';
 import {
   Screen, ScreenHeader, Card, Button, Badge, SectionTitle, Divider, EmptyState, ErrorState, IconButton,
-  Skeleton, SkeletonText, FadeInView, AnimatedPressable, usePressScale,
+  Skeleton, SkeletonText, FadeInView, AnimatedPressable, usePressScale, fadeIn,
 } from '../../ui';
 import { invalidateVaccinationsCache } from '../../utils/petHealthCache';
 import { refreshVaccineReminders } from '../../utils/vaccineReminders';
@@ -318,7 +318,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
           accessibilityRole="button"
           accessibilityLabel="Close certificate viewer"
         >
-          <Animated.View entering={ZoomIn.springify().damping(18)} style={styles.viewerImgWrap}>
+          <Animated.View entering={fadeIn(0, 200)} style={styles.viewerImgWrap}>
             <Image source={{ uri: record.certificate_url }} style={styles.viewerImg} resizeMode="contain" />
           </Animated.View>
           <Text style={[type.caption, styles.viewerHint]}>Tap anywhere to close{' '}</Text>

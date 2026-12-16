@@ -10,6 +10,7 @@ import {
 } from '../ui';
 import { DAY_SHORT, formatDate, formatTime, relativeLabel, isActive, hasStarted, statusFor } from '../utils/appointmentFormat';
 import { syncAppointmentReminders } from '../utils/appointmentReminders';
+import { RemindersOffNote } from '../components/RemindersOffNote';
 import { errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
 import { useStaleErrorToast } from '../hooks/useStaleErrorToast';
@@ -195,6 +196,9 @@ export default function VetAppointmentsScreen({ navigation, route }) {
         subtitle={isVet ? 'Your patients for the days ahead' : 'Check-ups and care for your furry family'}
         back={!inTab}
       />
+
+      {/* Owners get local reminders for their bookings (vets don't). */}
+      <RemindersOffNote enabled={!isVet} channelId="appointments" />
 
       {isVet ? (
         <FadeInView index={1}>

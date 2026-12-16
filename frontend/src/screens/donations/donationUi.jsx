@@ -113,15 +113,15 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
  * Children render in the centre.
  */
 export function ProgressRing({ percent = 0, size = 104, stroke = 11, color, trackColor, children }) {
-  const { theme, motion } = useTheme();
+  const { theme } = useTheme();
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const target = Math.max(0, Math.min(100, Number(percent) || 0)) / 100;
   const progress = useSharedValue(0);
 
   useEffect(() => {
-    progress.value = withTiming(target, { duration: motion.duration.slow * 3, easing: Easing.out(Easing.cubic) });
-  }, [target, progress, motion.duration.slow]);
+    progress.value = withTiming(target, { duration: 500, easing: Easing.out(Easing.cubic) });
+  }, [target, progress]);
 
   // Hide the round cap at 0 % (it would otherwise show as a lone dot).
   const animatedProps = useAnimatedProps(() => ({

@@ -299,64 +299,76 @@ const getSuggestion = async (req, res) => {
 
 // ── GET /api/vaccinations/upcoming — the caller's own pets: overdue, due within
 //    30 days, and core vaccines never started (age known) ─────────────────────
+/**
+ * Due / overdue / soon vaccinations across the user's pets (3-minute cache).
+ * Returns { vaccinations, summary, today, cached } (no `today` for a user
+ * without pets, as before; `cached` is true on a cache hit). Shared with the
+ * notifications feed; treat the arrays as read-only (they are cached).
+ */
+const loadUpcomingVaccinations = async (userId) => {
+  const cacheKey = upcomingKey(userId);
+  const cached = cache.get(cacheKey);
+  if (cached) return { ...cached, cached: true };
+
+  const { data: pets, error: petsError } = await supabase.from('pets').select(PET_SELECT).eq('owner_id', userId);
+  if (petsError) throw petsError;
+  const empty = { vaccinations: [], summary: { overdue: 0, due_soon: 0, upcoming: 0, not_started: 0 } };
+  if (!pets?.length) {
+    // Cached too (createPet invalidates it), so pet-less users don't query on every visit.
+    cache.set(cacheKey, empty, VACC_TTL);
+    return { ...empty, cached: false };
+  }
+
+  const { data: records, error } = await supabase.from('vaccinations')
+    .select('*').in('pet_id', pets.map((p) => p.id));
+  if (error) throw error;
+
+  const today = todayInKarachi();
+  const byPet = new Map(pets.map((p) => [p.id, []]));
+  (records || []).forEach((r) => byPet.get(r.pet_id)?.push(r));
+
+  const list = [];
+  for (const pet of pets) {
+    const sched = computeSchedule(pet, byPet.get(pet.id), { today });
+    for (const item of sched.items) {
+      const dated = item.next_due_date && item.days_until <= UPCOMING_DAYS;
+      const startNow = item.status === 'not_started' && item.core && sched.age_known;
+      if (!dated && !startNow) continue;
+      list.push({
+        id: `${pet.id}:${item.vaccine_key}`,
+        record_id: item.last_record?.id || null,
+        pet_id: pet.id,
+        pet_name: pet.name,
+        pets: { name: pet.name },
+        vaccine_key: item.vaccine_key,
+        vaccine_name: item.vaccine_name,
+        core: item.core,
+        status: item.status,
+        next_due_date: item.next_due_date,
+        days_until: item.days_until,
+        last_given: item.last_given,
+        dose_label: item.dose_label,
+        note: item.note,
+      });
+    }
+  }
+  const rank = { overdue: 0, due_soon: 1, upcoming: 2, not_started: 3 };
+  list.sort((a, b) => (rank[a.status] - rank[b.status])
+    || String(a.next_due_date || '9999').localeCompare(String(b.next_due_date || '9999'))
+    || a.pet_name.localeCompare(b.pet_name));
+
+  const summary = { overdue: 0, due_soon: 0, upcoming: 0, not_started: 0 };
+  list.forEach((i) => { summary[i.status] = (summary[i.status] || 0) + 1; });
+
+  const payload = { vaccinations: list, summary, today };
+  cache.set(cacheKey, payload, VACC_TTL);
+  return { ...payload, cached: false };
+};
+
 const getUpcomingVaccinations = async (req, res) => {
   try {
-    const cacheKey = upcomingKey(req.user.id);
-    const cached = cache.get(cacheKey);
-    if (cached) return res.json({ success: true, ...cached, cached: true });
-
-    const { data: pets, error: petsError } = await supabase.from('pets').select(PET_SELECT).eq('owner_id', req.user.id);
-    if (petsError) throw petsError;
-    const empty = { vaccinations: [], summary: { overdue: 0, due_soon: 0, upcoming: 0, not_started: 0 } };
-    if (!pets?.length) {
-      // Cached too (createPet invalidates it), so pet-less users don't query on every visit.
-      cache.set(cacheKey, empty, VACC_TTL);
-      return res.json({ success: true, ...empty });
-    }
-
-    const { data: records, error } = await supabase.from('vaccinations')
-      .select('*').in('pet_id', pets.map((p) => p.id));
-    if (error) throw error;
-
-    const today = todayInKarachi();
-    const byPet = new Map(pets.map((p) => [p.id, []]));
-    (records || []).forEach((r) => byPet.get(r.pet_id)?.push(r));
-
-    const list = [];
-    for (const pet of pets) {
-      const sched = computeSchedule(pet, byPet.get(pet.id), { today });
-      for (const item of sched.items) {
-        const dated = item.next_due_date && item.days_until <= UPCOMING_DAYS;
-        const startNow = item.status === 'not_started' && item.core && sched.age_known;
-        if (!dated && !startNow) continue;
-        list.push({
-          id: `${pet.id}:${item.vaccine_key}`,
-          record_id: item.last_record?.id || null,
-          pet_id: pet.id,
-          pet_name: pet.name,
-          pets: { name: pet.name },
-          vaccine_key: item.vaccine_key,
-          vaccine_name: item.vaccine_name,
-          core: item.core,
-          status: item.status,
-          next_due_date: item.next_due_date,
-          days_until: item.days_until,
-          last_given: item.last_given,
-          dose_label: item.dose_label,
-          note: item.note,
-        });
-      }
-    }
-    const rank = { overdue: 0, due_soon: 1, upcoming: 2, not_started: 3 };
-    list.sort((a, b) => (rank[a.status] - rank[b.status])
-      || String(a.next_due_date || '9999').localeCompare(String(b.next_due_date || '9999'))
-      || a.pet_name.localeCompare(b.pet_name));
-
-    const summary = { overdue: 0, due_soon: 0, upcoming: 0, not_started: 0 };
-    list.forEach((i) => { summary[i.status] = (summary[i.status] || 0) + 1; });
-
-    const payload = { vaccinations: list, summary, today };
-    cache.set(cacheKey, payload, VACC_TTL);
+    const { cached, ...payload } = await loadUpcomingVaccinations(req.user.id);
+    if (cached) return res.json({ success: true, ...payload, cached: true });
     res.json({ success: true, ...payload });
   } catch (err) {
     handleError(res, err);
@@ -372,5 +384,6 @@ module.exports = {
   getSchedule,
   getSuggestion,
   getUpcomingVaccinations,
+  loadUpcomingVaccinations,
   _internal: { cleanFields, storagePathFromUrl, ValidationError },
 };

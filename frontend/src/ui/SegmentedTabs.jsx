@@ -8,12 +8,12 @@
 // options may also be plain strings: ['Upcoming', 'Past'] (key === label).
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { spring } from './motion';
+import { EASE, timing } from './motion';
 
 export function SegmentedTabs({ options = [], value, onChange, style }) {
-  const { theme, type, radius, shadow, motion, font } = useTheme();
+  const { theme, type, radius, shadow, font } = useTheme();
   const items = options.map((o) => (typeof o === 'string' ? { key: o, label: o } : o));
   const [w, setW] = useState(0);
   const idx = Math.max(0, items.findIndex((o) => o.key === value));
@@ -25,16 +25,17 @@ export function SegmentedTabs({ options = [], value, onChange, style }) {
 
   useEffect(() => {
     if (segW <= 0) return;
-    // First placement (and re-layouts, e.g. rotation) jump; tab changes slide.
+    // First placement (and re-layouts, e.g. rotation) jump; tab changes glide
+    // (eased, no overshoot).
     const target = idx * segW;
     if (!placed.current || lastW.current !== segW) {
       placed.current = true;
       x.value = target;
     } else {
-      x.value = withSpring(target, spring(motion.springSlide));
+      x.value = withTiming(target, timing(220, EASE.out));
     }
     lastW.current = segW;
-  }, [idx, segW, x, motion.springSlide]);
+  }, [idx, segW, x]);
 
   // transform only (no width/left animation) so it stays on the UI thread
   const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));

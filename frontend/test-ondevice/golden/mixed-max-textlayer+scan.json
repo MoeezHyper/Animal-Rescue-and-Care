@@ -1,0 +1,255 @@
+{
+ "file": "mixed-max-textlayer+scan.pdf",
+ "is_pdf": true,
+ "seconds": 2.45,
+ "payload": {
+  "text": "CITY ANIMAL HOSPITAL\nPatient Record - Page 1 of 2\nPatient: MAX\nSpecies / Breed: Canine / German Shepherd\nAge: 6 years and 4 months\nBody Weight: 72 lbs\nClient: Mr. Usman Ali\nReport Date: Jan 5, 2026\nVeterinarian: Dr. Bilal Ahmed BVSc\nHistory: Limping on right hind leg since last week.\nAssessment: Suspected cranial cruciate ligament strain\nwith mild joint effusion.\n\nPatent Record - Page 2 of 2\nTreatment:\nCarprofen 75 mg BiD for 14 days\nGabapentin 100mg q12h\nOmeprazole 10 mg sid\nRecheck: 2026-01-19\nRemarks: Restrict exercise, leash walks only.\nInvoice No: 55821 Total: Rs 4500",
+  "structured": {
+   "pet_name": "Max",
+   "species": "Dog",
+   "breed": "German Shepherd",
+   "age": "6 years 4 months",
+   "weight_kg": 32.66,
+   "weight": "32.66 kg (72 lbs)",
+   "owner_name": "Mr. Usman Ali",
+   "visit_date": "2026-01-05",
+   "vet_name": "Dr. Bilal Ahmed",
+   "symptoms": "Limping on right hind leg since last week",
+   "diagnosis": "Suspected cranial cruciate ligament strain with mild joint effusion. Patent Record - Page 2 of 2",
+   "follow_up_date": "2026-01-19",
+   "notes": "Restrict exercise, leash walks only",
+   "clinic_name": "CITY ANIMAL HOSPITAL",
+   "medications": [
+    {
+     "dosage": "75 mg",
+     "name": "Carprofen",
+     "frequency": "twice daily",
+     "duration": "14 days"
+    },
+    {
+     "dosage": "100mg",
+     "name": "Gabapentin",
+     "frequency": "every 12 hours"
+    },
+    {
+     "dosage": "10 mg",
+     "name": "Omeprazole",
+     "frequency": "once daily"
+    }
+   ]
+  },
+  "summary": "Max (German Shepherd dog, 6 years 4 months, 32.66 kg) was seen by Dr. Bilal Ahmed at CITY ANIMAL HOSPITAL on 5 January 2026. Diagnosis: Suspected cranial cruciate ligament strain with mild joint effusion. Patent Record - Page 2 of 2 (presented with limping on right hind leg since last week). Prescribed Carprofen 75 mg, Gabapentin 100mg, Omeprazole 10 mg. Follow-up is due on 19 January 2026.",
+  "confidence": 0.9909,
+  "pages": 2,
+  "page_sources": [
+   "text_layer",
+   "ocr"
+  ],
+  "truncated_pages": false
+ },
+ "raw_pages": [
+  {
+   "result": [
+    [
+     [
+      [
+       138.0,
+       142.0
+      ],
+      [
+       492.0,
+       142.0
+      ],
+      [
+       492.0,
+       178.0
+      ],
+      [
+       138.0,
+       178.0
+      ]
+     ],
+     "Patent Record - Page 2 of 2",
+     0.9649940133094788
+    ],
+    [
+     [
+      [
+       137.0,
+       193.0
+      ],
+      [
+       289.0,
+       195.0
+      ],
+      [
+       289.0,
+       229.0
+      ],
+      [
+       137.0,
+       227.0
+      ]
+     ],
+     "Treatment:",
+     0.9910956621170044
+    ],
+    [
+     [
+      [
+       140.0,
+       249.0
+      ],
+      [
+       588.0,
+       251.0
+      ],
+      [
+       588.0,
+       287.0
+      ],
+      [
+       140.0,
+       285.0
+      ]
+     ],
+     "Carprofen 75 mg BiD for 14 days",
+     0.9436601996421814
+    ],
+    [
+     [
+      [
+       138.0,
+       301.0
+      ],
+      [
+       477.0,
+       303.0
+      ],
+      [
+       477.0,
+       348.0
+      ],
+      [
+       138.0,
+       345.0
+      ]
+     ],
+     "Gabapentin 100mg q12h",
+     0.9608429670333862
+    ],
+    [
+     [
+      [
+       137.0,
+       357.0
+      ],
+      [
+       449.0,
+       361.0
+      ],
+      [
+       449.0,
+       401.0
+      ],
+      [
+       137.0,
+       397.0
+      ]
+     ],
+     "Omeprazole 10 mg sid",
+     0.9824205636978149
+    ],
+    [
+     [
+      [
+       140.0,
+       415.0
+      ],
+      [
+       433.0,
+       418.0
+      ],
+      [
+       433.0,
+       452.0
+      ],
+      [
+       140.0,
+       450.0
+      ]
+     ],
+     "Recheck: 2026-01-19",
+     0.9965198636054993
+    ],
+    [
+     [
+      [
+       139.0,
+       472.0
+      ],
+      [
+       750.0,
+       475.0
+      ],
+      [
+       750.0,
+       508.0
+      ],
+      [
+       139.0,
+       505.0
+      ]
+     ],
+     "Remarks: Restrict exercise, leash walks only.",
+     0.9896559715270996
+    ],
+    [
+     [
+      [
+       140.0,
+       528.0
+      ],
+      [
+       610.0,
+       529.0
+      ],
+      [
+       610.0,
+       560.0
+      ],
+      [
+       140.0,
+       559.0
+      ]
+     ],
+     "Invoice No: 55821 Total: Rs 4500",
+     0.9811431169509888
+    ]
+   ],
+   "lines": [
+    "Patent Record - Page 2 of 2",
+    "Treatment:",
+    "Carprofen 75 mg BiD for 14 days",
+    "Gabapentin 100mg q12h",
+    "Omeprazole 10 mg sid",
+    "Recheck: 2026-01-19",
+    "Remarks: Restrict exercise, leash walks only.",
+    "Invoice No: 55821 Total: Rs 4500"
+   ],
+   "confidence": 0.9751724420524225
+  }
+ ],
+ "prep_shapes": [
+  {
+   "in": [
+    1653,
+    2339
+   ],
+   "out_hw": [
+    2339,
+    1653
+   ]
+  }
+ ]
+}

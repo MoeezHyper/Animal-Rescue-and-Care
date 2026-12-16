@@ -10,7 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { reportApi } from '../api/index';
 import {
   Screen, BackButton, Button, Card, Badge, EmptyState, ErrorState, PawIcon, Skeleton, SkeletonCard,
-  enteringFor, FadeInView, useToast, AnimatedPressable, usePressScale, timingConfig,
+  FadeInView, useToast, AnimatedPressable, usePressScale, timingConfig, fadeIn,
 } from '../ui';
 import ReportActionModal from '../components/ReportActionModal';
 import {
@@ -78,9 +78,10 @@ function shortCondition(text) {
   return first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first;
 }
 
-// One dot of the stepper. Fill colour and a small "pop" are driven by the
-// shared progress value, so the stepper animates on mount and whenever the
-// status changes.
+// One dot of the stepper. Its fill colour cross-fades as the shared progress
+// value reaches it (no scale pop: structural UI never overshoots), so the
+// stepper animates on mount and whenever the status changes. With Reduce
+// Motion the progress timing jumps straight to its end value.
 function StepDot({ progress, index, status, done }) {
   const { theme } = useTheme();
   const off = theme.surface;
@@ -88,11 +89,9 @@ function StepDot({ progress, index, status, done }) {
   const on = theme.primary;
   const style = useAnimatedStyle(() => {
     const t = interpolate(progress.value, [index - 0.45, index], [0, 1], Extrapolation.CLAMP);
-    const pop = interpolate(progress.value, [index - 0.2, index, index + 0.35], [1, 1.22, 1], Extrapolation.CLAMP);
     return {
       backgroundColor: interpolateColor(t, [0, 1], [off, on]),
       borderColor: interpolateColor(t, [0, 1], [offBorder, on]),
-      transform: [{ scale: pop }],
     };
   });
   return (
@@ -127,7 +126,7 @@ function StatusStepper({ report }) {
   useEffect(() => {
     progress.value = withDelay(
       motion.duration.base,
-      withTiming(current, { duration: 420 + Math.max(0, current) * 220, reduceMotion: ReduceMotion.System }),
+      withTiming(current, { duration: Math.min(700, 360 + Math.max(0, current) * 160), reduceMotion: ReduceMotion.System }),
     );
   }, [current, progress, motion.duration.base]);
 
@@ -391,7 +390,7 @@ export default function ReportDetailScreen({ route, navigation }) {
 
         {!!error && <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />}
 
-        <Animated.View entering={FadeIn.duration(360).delay(80)} style={[styles.photoWrap, { borderRadius: radius.lg }]}>
+        <Animated.View entering={fadeIn(60, 240)} style={[styles.photoWrap, { borderRadius: radius.lg }]}>
           {report.image_url ? (
             <Image
               source={{ uri: report.image_url }}
@@ -452,8 +451,8 @@ export default function ReportDetailScreen({ route, navigation }) {
         )}
 
         {/* Details: collapsed by default, opened on demand. */}
-        <Animated.View
-          entering={enteringFor(2)}
+        <FadeInView
+          index={2}
           layout={SECTION_LAYOUT}
           style={[
             styles.group,
@@ -536,9 +535,11 @@ export default function ReportDetailScreen({ route, navigation }) {
             {timeline.map((t, i) => {
               const tone = t.status ? theme.status[t.status] || { bg: theme.primaryLight, fg: theme.primary } : null;
               return (
-                <Animated.View
+                <FadeInView
                   key={t.id || `${t.created_at}-${i}`}
-                  entering={enteringFor(i, { from: 'right', delay: 120 })}
+                  index={i}
+                  from="fade"
+                  delay={120}
                   style={styles.tlRow}
                 >
                   <View style={styles.tlRail}>
@@ -574,11 +575,11 @@ export default function ReportDetailScreen({ route, navigation }) {
                       </Text>
                     )}
                   </View>
-                </Animated.View>
+                </FadeInView>
               );
             })}
           </Collapsible>
-        </Animated.View>
+        </FadeInView>
       </Screen>
 
       <ReportActionModal

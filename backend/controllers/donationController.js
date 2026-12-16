@@ -6,6 +6,7 @@ const { HttpError, fail, handleError } = require('../utils/http');
 const { isUuid, isValidDate: isValidIsoDate, cleanText } = require('../utils/validation');
 const cache = require('../utils/cache');
 const { TTL, keys, invalidateDonations } = require('../utils/cacheKeys');
+const { markGoalReached } = require('../utils/campaignGoal');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module 12 — Donation & Fundraising Management
@@ -369,6 +370,8 @@ const processDonationInner = async (user, body) => {
       .select(DONATION_SELECT)
       .single();
     if (!error) {
+      // Inbox "reached its goal" (migration 005; a no-op before it). Never fails the donation.
+      if (data.campaign_id) await markGoalReached(data.campaign_id);
       return {
         status: 201,
         body: {
@@ -654,6 +657,11 @@ const updateCampaign = async (req, res) => {
     // The previous image is replaced: remove it from storage (best effort).
     if (fields.image_url && campaign.image_url && campaign.image_url !== fields.image_url) {
       removeStoredFile(campaign.image_url, { prefix: 'campaigns/', label: 'Campaign image' });
+    }
+    // A lower goal may already be met by the donations so far.
+    if (fields.goal_amount !== undefined && !data.goal_reached_at) {
+      const reachedAt = await markGoalReached(id);
+      if (reachedAt) data.goal_reached_at = reachedAt;
     }
     invalidateDonations();
     res.json({ success: true, campaign: { ...decorateCampaign(data, totals.get(id)), can_manage: true } });

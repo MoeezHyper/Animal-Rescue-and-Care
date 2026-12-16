@@ -6,6 +6,8 @@ const { canAccessPet, requirePetAccess, pick } = require('../utils/access');
 const { handleError } = require('../utils/http');
 const { isUuid, isValidDate, cleanText } = require('../utils/validation');
 const flask = require('../services/flaskClient');
+const device = require('../utils/deviceResults');
+const clientScan = require('../utils/clientScan');
 
 const OCR_TIMEOUT_MS = 120000; // multi-page PDFs can take a while on CPU
 const DOWNLOAD_TIMEOUT_MS = 30000;
@@ -65,6 +67,9 @@ const runOcr = async (buffer, mimetype, filename) => {
   };
 };
 
+// OCR done on the phone is marked engine:'device' (server OCR carries no engine key).
+const engineMark = (ocr) => (ocr.engine ? { engine: ocr.engine } : {});
+
 /** Map an OCR result to the medical_records columns it fills. */
 const ocrFields = (ocr) => {
   if (!ocr.ok) return { ocr_status: 'failed' };
@@ -73,7 +78,7 @@ const ocrFields = (ocr) => {
     extracted_text: ocr.data.text || '',
     structured_data: {
       ...structured,
-      _meta: { confidence: ocr.data.confidence ?? null, pages: ocr.data.pages ?? null },
+      _meta: { confidence: ocr.data.confidence ?? null, pages: ocr.data.pages ?? null, ...engineMark(ocr) },
     },
     summary: ocr.data.summary || null,
     ocr_status: 'completed',
@@ -81,7 +86,7 @@ const ocrFields = (ocr) => {
 };
 
 const ocrInfo = (ocr) => (ocr.ok
-  ? { status: 'completed', confidence: ocr.data.confidence ?? null, pages: ocr.data.pages ?? null }
+  ? { status: 'completed', confidence: ocr.data.confidence ?? null, pages: ocr.data.pages ?? null, ...engineMark(ocr) }
   : { status: 'failed', error: ocr.error, code: ocr.code, message: ocr.message });
 
 /** Prefill vet_name / visit_date from structured data when the user left them blank. */
@@ -131,51 +136,128 @@ const loadRecord = async (id, user, res, { write = false } = {}) => {
   return record;
 };
 
+/**
+ * OCR the app already ran on the phone: optional multipart text field
+ * `device_ocr` (JSON) holding the /ocr/extract payload, or a device failure
+ * { error: 'no_text' | 'invalid_input', message }. Returns undefined when
+ * absent, otherwise the same { ok, ... } shape runOcr() returns.
+ * Throws DeviceResultError when invalid.
+ */
+const readDeviceOcr = (req) => {
+  const raw = device.parseDeviceField(req.body?.device_ocr, 'device_ocr');
+  if (raw === undefined) return undefined;
+  const ocr = device.validateOcr(raw);
+  return ocr.ok ? { ok: true, data: ocr.data, engine: device.DEVICE_ENGINE } : ocr;
+};
+
+/** OCR info for a record saved earlier (a duplicate upload answers with this). */
+const ocrInfoFromRecord = (record) => {
+  if (record.ocr_status === 'failed') return { status: 'failed' };
+  const meta = record.structured_data?._meta || {};
+  return {
+    status: 'completed',
+    confidence: meta.confidence ?? null,
+    pages: meta.pages ?? null,
+    ...(meta.engine ? { engine: meta.engine } : {}),
+  };
+};
+
+/** The user's record uploaded earlier with this client_scan_id, or null. */
+const findRecordByClientScanId = async (userId, clientScanId) => {
+  const { data, error } = await supabase.from('medical_records')
+    .select(RECORD_SELECT)
+    .eq('user_id', userId)
+    .eq('structured_data->_meta->>client_scan_id', clientScanId)
+    .order('created_at', { ascending: true })
+    .limit(1);
+  if (error) throw error;
+  return data?.[0] || null;
+};
+
 // POST /api/ocr/upload — upload a vet report (image/PDF), OCR it, save the record.
+// With `device_ocr` the Flask call is skipped and the phone's OCR is stored.
+// An optional `client_scan_id` (UUID) makes the upload idempotent per user:
+// re-sending it returns the record saved the first time (utils/clientScan.js).
 const uploadRecord = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: 'No file uploaded' });
 
-    const pet_id = normalizeId(req.body?.pet_id);
-    if (pet_id && !(await requirePetAccess(pet_id, req.user, res))) return;
-
-    const visitDateInput = cleanText(req.body.visit_date, 10);
-    if (visitDateInput && !isValidDate(visitDateInput)) {
-      return res.status(400).json({ success: false, message: 'visit_date must be YYYY-MM-DD' });
+    let deviceOcr;
+    try {
+      deviceOcr = readDeviceOcr(req);
+    } catch (err) {
+      if (err instanceof device.DeviceResultError) {
+        return res.status(400).json(device.invalidDeviceBody('device_ocr', err));
+      }
+      throw err;
     }
 
-    // OCR first, so an unreadable/corrupt file is rejected without being stored.
-    const ocr = await runOcr(req.file.buffer, req.file.mimetype, req.file.originalname);
-    if (!ocr.ok && INVALID_FILE_ERRORS.includes(ocr.error)) {
-      return res.status(ocr.status === 413 ? 413 : 400).json({
-        success: false, error: ocr.error, code: ocr.code, message: ocr.message,
-      });
+    let clientScanId;
+    try {
+      clientScanId = clientScan.parseClientScanId(req.body?.client_scan_id);
+    } catch (err) {
+      if (err instanceof clientScan.ClientScanIdError) {
+        return res.status(400).json(clientScan.invalidClientScanBody(err));
+      }
+      throw err;
     }
-    if (!ocr.ok) console.warn('OCR failed, saving record for retry:', ocr.code, ocr.message);
 
-    const cloudResult = await uploadFile(req.file.buffer, 'medical-records', req.file.mimetype);
-
-    const row = prefill({
-      pet_id,
-      user_id: req.user.id,
-      record_type: cleanText(req.body.record_type, 100) || 'Other',
-      document_url: cloudResult.secure_url,
-      file_type: req.file.mimetype,
-      vet_name: cleanText(req.body.vet_name),
-      visit_date: visitDateInput,
-      ...ocrFields(ocr),
-    }, ocr.ok ? ocr.data.structured : null);
-
-    const { data, error } = await supabase.from('medical_records')
-      .insert(row).select(RECORD_SELECT).single();
-    if (error) {
-      removeStoredFile(row.document_url, { prefix: 'medical-records/', label: 'Medical record file' });
-      throw error;
-    }
-    res.status(201).json({ success: true, record: data, ocr: ocrInfo(ocr) });
+    if (!clientScanId) return await saveUploadedRecord(req, res, deviceOcr, null);
+    return await clientScan.withScanLock(`ocr:${req.user.id}:${clientScanId}`, async () => {
+      const existing = await findRecordByClientScanId(req.user.id, clientScanId);
+      if (existing) {
+        return res.status(200).json({ success: true, record: existing, ocr: ocrInfoFromRecord(existing), duplicate: true });
+      }
+      return saveUploadedRecord(req, res, deviceOcr, clientScanId);
+    });
   } catch (err) {
     handleError(res, err, 'uploadRecord');
   }
+};
+
+const saveUploadedRecord = async (req, res, deviceOcr, clientScanId) => {
+  const pet_id = normalizeId(req.body?.pet_id);
+  if (pet_id && !(await requirePetAccess(pet_id, req.user, res))) return undefined;
+
+  const visitDateInput = cleanText(req.body.visit_date, 10);
+  if (visitDateInput && !isValidDate(visitDateInput)) {
+    return res.status(400).json({ success: false, message: 'visit_date must be YYYY-MM-DD' });
+  }
+
+  // OCR first, so an unreadable/corrupt file is rejected without being stored.
+  const ocr = deviceOcr || await runOcr(req.file.buffer, req.file.mimetype, req.file.originalname);
+  if (!ocr.ok && INVALID_FILE_ERRORS.includes(ocr.error)) {
+    return res.status(ocr.status === 413 ? 413 : 400).json({
+      success: false, error: ocr.error, code: ocr.code, message: ocr.message,
+    });
+  }
+  if (!ocr.ok) console.warn('OCR failed, saving record for retry:', ocr.code, ocr.message);
+
+  const cloudResult = await uploadFile(req.file.buffer, 'medical-records', req.file.mimetype);
+
+  const row = prefill({
+    pet_id,
+    user_id: req.user.id,
+    record_type: cleanText(req.body.record_type, 100) || 'Other',
+    document_url: cloudResult.secure_url,
+    file_type: req.file.mimetype,
+    vet_name: cleanText(req.body.vet_name),
+    visit_date: visitDateInput,
+    ...ocrFields(ocr),
+  }, ocr.ok ? ocr.data.structured : null);
+  if (clientScanId) {
+    // Kept with the OCR metadata so a retried upload finds this record.
+    const structured = row.structured_data || {};
+    row.structured_data = { ...structured, _meta: { ...(structured._meta || {}), client_scan_id: clientScanId } };
+  }
+
+  const { data, error } = await supabase.from('medical_records')
+    .insert(row).select(RECORD_SELECT).single();
+  if (error) {
+    removeStoredFile(row.document_url, { prefix: 'medical-records/', label: 'Medical record file' });
+    throw error;
+  }
+  return res.status(201).json({ success: true, record: data, ocr: ocrInfo(ocr) });
 };
 
 // GET /api/ocr?pet_id= — my records (uploaded by me or for my pets), newest visit first.
@@ -314,6 +396,11 @@ const reprocessRecord = async (req, res) => {
 
     const ocr = await runOcr(buffer, mimetype, `document.${ext}`);
     const updates = { ...ocrFields(ocr), updated_at: new Date().toISOString() };
+    // Keep the upload's client_scan_id (idempotent retries) across a re-scan.
+    const keptScanId = record.structured_data?._meta?.client_scan_id;
+    if (keptScanId && updates.structured_data) {
+      updates.structured_data._meta = { ...updates.structured_data._meta, client_scan_id: keptScanId };
+    }
     if (!ocr.ok) {
       // Keep whatever the user entered by hand; only flag the failure.
       if (record.ocr_status === 'manual') delete updates.ocr_status;
@@ -353,5 +440,5 @@ module.exports = {
   reprocessRecord,
   deleteRecord,
   // exported for tests
-  _internal: { runOcr, prefill, isValidDate, storagePathFromUrl, isOwnStorageUrl },
+  _internal: { runOcr, prefill, isValidDate, storagePathFromUrl, isOwnStorageUrl, ocrFields, ocrInfo, ocrInfoFromRecord },
 };

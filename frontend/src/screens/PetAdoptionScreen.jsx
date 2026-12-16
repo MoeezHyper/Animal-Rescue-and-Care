@@ -3,13 +3,13 @@ import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, FadeOutUp, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeOutUp } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { adoptionApi } from '../api/index';
 import {
   Screen, ScreenHeader, SegmentedTabs, Card, Button, Badge, Input, Chip, Avatar, EmptyState, ErrorState,
-  Skeleton, SkeletonList, PawIcon, PawSpinner, Mascot, AnimatedPressable, usePressScale,
+  Skeleton, SkeletonList, PawIcon, PawSpinner, Mascot, AnimatedPressable, usePressScale, enter, layoutMove,
 } from '../ui';
 import {
   SPECIES_OPTIONS, SIZE_OPTIONS, GENDER_OPTIONS, LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS,
@@ -17,8 +17,24 @@ import {
 } from '../utils/adoption';
 import { errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
+import { serializeKey } from '../utils/queryCache';
 import { invalidateAdoptionQueries, qk, TTL } from '../utils/queryKeys';
 const EMPTY_LIST = [];
+
+// True once the query's current key has come back fresh from the server while
+// this screen is open. Until then an empty list keeps the skeleton (a stale
+// copy from storage may be about to be replaced); after that, focus /
+// invalidation refetches run in the background and an empty result stays on
+// the empty state instead of flipping back to the skeleton.
+function useSettledKey(q, key, ttl) {
+  const settled = useRef(new Set());
+  const keyStr = key == null ? null : serializeKey(key);
+  if (keyStr == null) return false;
+  if (q.hasData && !q.isPreviousData && !q.fetching && Date.now() - q.updatedAt < ttl) {
+    settled.current.add(keyStr);
+  }
+  return settled.current.has(keyStr);
+}
 
 const PAGE_SIZE = 10;
 const POST_ROLES = ['user', 'ngo', 'admin'];
@@ -169,6 +185,9 @@ export default function PetAdoptionScreen({ navigation, route }) {
   }, [firstPage, more.rows]);
   const total = more.total ?? firstPage?.total ?? 0;
   const loading = browseQ.loading || browseQ.fetching;
+  // Per search/filter combination (see useSettledKey).
+  const browseSettled = useSettledKey(browseQ, qk.adoptionBrowse(browseParams), TTL.adoptions);
+  const showBrowseSkeleton = listings.length === 0 && !browseQ.error && !browseSettled;
   const error = browseQ.error ? errorMessage(browseQ.error, 'Could not load pets.') : '';
 
   const loadMore = async () => {
@@ -203,8 +222,12 @@ export default function PetAdoptionScreen({ navigation, route }) {
   );
   const mine = mineQ.data || EMPTY_LIST;
   const apps = appsQ.data || EMPTY_LIST;
-  const loadingMine = mineQ.loading || mineQ.fetching;
-  const loadingApps = appsQ.loading || appsQ.fetching;
+  // Same rule as Browse: a background refetch of an empty list keeps the empty
+  // state instead of flashing the skeleton (see useSettledKey).
+  const mineSettled = useSettledKey(mineQ, canPost && tab === 'mine' ? qk.myAdoptionListings() : null, TTL.adoptions);
+  const appsSettled = useSettledKey(appsQ, canApply && tab === 'applications' ? qk.myAdoptionRequests() : null, TTL.adoptions);
+  const loadingMine = canPost && !mineQ.error && !mineSettled;
+  const loadingApps = canApply && !appsQ.error && !appsSettled;
   // A failed refresh keeps the previous list; the error shows with a retry.
   const mineError = mineQ.error ? errorMessage(mineQ.error, 'Could not load your listings.') : '';
   const appsError = appsQ.error ? errorMessage(appsQ.error, 'Could not load your applications.') : '';
@@ -386,7 +409,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
       </ScrollView>
 
       {showFilters && (
-        <Animated.View entering={FadeInDown.duration(220)} exiting={FadeOutUp.duration(160)}>
+        <Animated.View entering={enter()} exiting={FadeOutUp.duration(160)}>
           <Card elevated={false} style={{ backgroundColor: theme.surfaceAlt, marginTop: 0, marginBottom: space.md }}>
             <Text style={[type.overline, { color: theme.textSecondary, marginBottom: space.sm }]}>Size</Text>
             <View style={styles.chipWrap}>
@@ -404,8 +427,8 @@ export default function PetAdoptionScreen({ navigation, route }) {
         </Animated.View>
       )}
 
-      <Animated.View layout={LinearTransition.duration(200)}>
-        {loading && listings.length === 0 ? (
+      <Animated.View layout={layoutMove}>
+        {showBrowseSkeleton ? (
           <View accessibilityLabel="Loading pets" accessibilityRole="progressbar">
             <ListingSkeleton />
             <ListingSkeleton />

@@ -32,7 +32,9 @@ const initialsOf = (name) =>
     .map((w) => w[0].toUpperCase())
     .join('');
 
-export const Avatar = ({ uri, name, emoji, species, size = 44, tone, ring = false, style, accessibilityLabel }) => {
+// `onError` (optional) is called once when the photo fails to load (the
+// avatar then falls back to emoji/initials as usual).
+export const Avatar = ({ uri, name, emoji, species, size = 44, tone, ring = false, style, accessibilityLabel, onError }) => {
   const { theme, pastelFor, font } = useTheme();
   const [failed, setFailed] = useState(false);
   const p = theme.pastel[tone || pastelFor(name || species || emoji)];
@@ -54,7 +56,10 @@ export const Avatar = ({ uri, name, emoji, species, size = 44, tone, ring = fals
       {showImage ? (
         <Image
           source={{ uri }}
-          onError={() => setFailed(true)}
+          onError={() => {
+            setFailed(true);
+            if (onError) onError();
+          }}
           style={{ width: size, height: size, borderRadius: size / 2 }}
         />
       ) : glyph ? (

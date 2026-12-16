@@ -12,6 +12,7 @@ const TTL = {
   ADOPTION_LIST: 60, // public adoption listings
   ADMIN: 30, // admin health overview
   RESCUERS: 60, // NGO users a report can be assigned to
+  NOTIFICATIONS: 15, // one user's in-app notifications feed (bounds staleness; not invalidated)
 };
 
 const keys = {
@@ -28,6 +29,7 @@ const keys = {
   adoptionList: (params) => `adoptions:list:${JSON.stringify(params)}`,
   adminOverview: () => 'admin:health_overview',
   rescuers: () => 'reports:rescuers',
+  notifications: (userId, role, sinceKey, limit) => `notif:${userId}:${role}:${sinceKey || 'default'}:${limit}`,
 };
 
 /** A user's cached auth profile (role changes must take effect at once). */

@@ -1,0 +1,4313 @@
+{
+ "version": 1,
+ "generatedAt": "2026-12-14T17:13:59+00:00",
+ "generator": "ai-services/mobile_export/make_expected.py",
+ "appPySha256": "688ee17c6f98add93bd91768be6eae085121d572f58e9cdb75e85f26cea7579b",
+ "modelsJsonSha256": "08538a0d8a15d11c6e41f161df04533dd62ff091eed89cdba9779393c0d592bf",
+ "resultShape": {
+  "ok": "{ ok: true, result: <Flask endpoint JSON>, engine: \"device\", timings }",
+  "error": "{ ok: false, code, message, userError, fallback } - expected also carries the full Flask error body (`body`) and HTTP `status` for reference"
+ },
+ "references": {
+  "server": "image + audio cases: expected = the server response (ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests))",
+  "device-recording": "document cases: expected = recorded ML Kit / PdfBox output through app.py's parser"
+ },
+ "defaults": {
+  "scoreAbs": 0.02,
+  "ocrConfidenceAbs": 0.05,
+  "cerMax": 0.02
+ },
+ "summary": {
+  "cases": 35,
+  "fragile": [],
+  "deviceReferenceDiffersFromServer": [],
+  "maxDeviceReferenceScoreDelta": 0.0044,
+  "serverOutcomeDiffers": []
+ },
+ "cases": [
+  {
+   "id": "detectBreed:dog:dog_stray",
+   "fixture": "dog_stray",
+   "file": "dog_stray.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": "dog"
+   },
+   "endpoint": "/predict/breed/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "breed": "Shiba",
+     "confidence": 0.6848,
+     "species": "Dog",
+     "top_breeds": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6848,
+       "species": "Dog"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6848
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "breed": "Shiba",
+     "confidence": 0.6845,
+     "species": "Dog",
+     "top_breeds": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6845,
+       "species": "Dog"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6845
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Dog",
+        0.8807
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "dog_shiba",
+        0.6845
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Shiba",
+    "serverTop": "Shiba",
+    "maxScoreDelta": 0.0003,
+    "hostMs": {
+     "server": 505.2,
+     "deviceReference": 400.1
+    }
+   },
+   "tolerance": {
+    "compare": "labels exact, scores within scoreAbs; top_breeds entries below topBreedsMinConfidence are optional on either side",
+    "exact": [
+     "breed",
+     "species",
+     "is_mixed",
+     "mixed_breeds",
+     "mixed_label"
+    ],
+    "scoreAbs": 0.02,
+    "topBreedsMinConfidence": 0.25
+   },
+   "margin": {
+    "best_minus_threshold": 0.1848,
+    "top1_minus_top2": 0.6848
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:any:dog_stray",
+   "fixture": "dog_stray",
+   "file": "dog_stray.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": null
+   },
+   "endpoint": "/predict/breed",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "breed": "Shiba",
+     "confidence": 0.6848,
+     "species": "Dog",
+     "top_breeds": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6848,
+       "species": "Dog"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6848
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "breed": "Shiba",
+     "confidence": 0.6845,
+     "species": "Dog",
+     "top_breeds": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6845,
+       "species": "Dog"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.6845
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Dog",
+        0.8807
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "dog_shiba",
+        0.6845
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Shiba",
+    "serverTop": "Shiba",
+    "maxScoreDelta": 0.0003,
+    "hostMs": {
+     "server": 215.5,
+     "deviceReference": 206.5
+    }
+   },
+   "tolerance": {
+    "compare": "labels exact, scores within scoreAbs; top_breeds entries below topBreedsMinConfidence are optional on either side",
+    "exact": [
+     "breed",
+     "species",
+     "is_mixed",
+     "mixed_breeds",
+     "mixed_label"
+    ],
+    "scoreAbs": 0.02,
+    "topBreedsMinConfidence": 0.25
+   },
+   "margin": {
+    "best_minus_threshold": 0.1848,
+    "top1_minus_top2": 0.6848
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:cat:dog_stray",
+   "fixture": "dog_stray",
+   "file": "dog_stray.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": "cat"
+   },
+   "endpoint": "/predict/breed/cat",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "SPECIES_MISMATCH",
+    "message": "This image appears to be a dog. Please upload a cat photo in the cat section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "SPECIES_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "error": "species_mismatch",
+     "expected_species": "cat",
+     "message": "This image appears to be a dog. Please upload a cat photo in the cat section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "SPECIES_MISMATCH",
+    "message": "This image appears to be a dog. Please upload a cat photo in the cat section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "SPECIES_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "error": "species_mismatch",
+     "expected_species": "cat",
+     "message": "This image appears to be a dog. Please upload a cat photo in the cat section."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Dog",
+        0.8807
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "dog_shiba",
+        0.6845
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "SPECIES_MISMATCH",
+    "serverTop": "SPECIES_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 206.0,
+     "deviceReference": 215.6
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:cat:dog_stray",
+   "fixture": "dog_stray",
+   "file": "dog_stray.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "cat"
+   },
+   "endpoint": "/predict/eye-disease/cat",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "detection_confidence": 0.8807,
+     "error": "image_mismatch",
+     "expected_species": "cat",
+     "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "detection_confidence": 0.8807,
+     "error": "image_mismatch",
+     "expected_species": "cat",
+     "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Dog",
+        0.8807
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "IMAGE_MISMATCH",
+    "serverTop": "IMAGE_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 142.4,
+     "deviceReference": 129.4
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:dog:dog_shiba",
+   "fixture": "dog_shiba",
+   "file": "dog_shiba.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": "dog"
+   },
+   "endpoint": "/predict/breed/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "breed": "Shiba",
+     "confidence": 0.8475,
+     "species": "Dog",
+     "top_breeds": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.8475,
+       "species": "Dog"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.8475
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "breed": "Shiba",
+     "confidence": 0.8474,
+     "species": "Dog",
+     "top_breeds": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.8474,
+       "species": "Dog"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Shiba",
+       "confidence": 0.8474
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Dog",
+        0.9063
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "dog_shiba",
+        0.8474
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Shiba",
+    "serverTop": "Shiba",
+    "maxScoreDelta": 0.0001,
+    "hostMs": {
+     "server": 199.4,
+     "deviceReference": 205.1
+    }
+   },
+   "tolerance": {
+    "compare": "labels exact, scores within scoreAbs; top_breeds entries below topBreedsMinConfidence are optional on either side",
+    "exact": [
+     "breed",
+     "species",
+     "is_mixed",
+     "mixed_breeds",
+     "mixed_label"
+    ],
+    "scoreAbs": 0.02,
+    "topBreedsMinConfidence": 0.25
+   },
+   "margin": {
+    "best_minus_threshold": 0.3475,
+    "top1_minus_top2": 0.8475
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:dog:dog_shiba",
+   "fixture": "dog_shiba",
+   "file": "dog_shiba.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "dog"
+   },
+   "endpoint": "/predict/eye-disease/dog",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "NO_DETECTION",
+    "message": "No eye condition was detected with enough confidence. If this is a clear, well-lit close-up of the eye, no visible disease signs were found - consult a vet if symptoms persist.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "best_guess": "cataract",
+     "code": "NO_DETECTION",
+     "confidence": 0.2954,
+     "details": null,
+     "error": "no_detection",
+     "message": "No eye condition was detected with enough confidence. If this is a clear, well-lit close-up of the eye, no visible disease signs were found - consult a vet if symptoms persist."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "NO_DETECTION",
+    "message": "No eye condition was detected with enough confidence. If this is a clear, well-lit close-up of the eye, no visible disease signs were found - consult a vet if symptoms persist.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "best_guess": "cataract",
+     "code": "NO_DETECTION",
+     "confidence": 0.2954,
+     "details": null,
+     "error": "no_detection",
+     "message": "No eye condition was detected with enough confidence. If this is a clear, well-lit close-up of the eye, no visible disease signs were found - consult a vet if symptoms persist."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Dog",
+        0.9063
+       ]
+      ]
+     },
+     {
+      "model": "dog_eyes_disease",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "cataract",
+        0.2954
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "NO_DETECTION",
+    "serverTop": "NO_DETECTION",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 286.2,
+     "deviceReference": 302.2
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "threshold_minus_best": 0.1046
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:cat:cat_kitten",
+   "fixture": "cat_kitten",
+   "file": "cat_kitten.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "cat"
+   },
+   "endpoint": "/predict/eye-disease/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "disease": "Healthy",
+     "confidence": 0.8506,
+     "all_diseases": {
+      "Healthy": 0.8506,
+      "Cataracts": 0.0,
+      "Conjunctivitis": 0.0,
+      "Corneal_Ulcer": 0.0,
+      "Glaucoma": 0.0,
+      "Uveitis": 0.0
+     },
+     "severity": "Normal",
+     "recommendation": "No issues detected. Keep up regular vet check-ups.",
+     "pet_type": "cat"
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "disease": "Healthy",
+     "confidence": 0.8503,
+     "all_diseases": {
+      "Healthy": 0.8503,
+      "Cataracts": 0.0,
+      "Conjunctivitis": 0.0,
+      "Corneal_Ulcer": 0.0,
+      "Glaucoma": 0.0,
+      "Uveitis": 0.0
+     },
+     "severity": "Normal",
+     "recommendation": "No issues detected. Keep up regular vet check-ups.",
+     "pet_type": "cat"
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 11,
+      "inputHeight": 448,
+      "inputWidth": 640,
+      "signature": "h448_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 426,
+      "detections": [
+       [
+        "Cat",
+        0.9017
+       ]
+      ]
+     },
+     {
+      "model": "cat_eyes_disease",
+      "conf": 0.25,
+      "ratio": 1.2,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 512,
+      "inputWidth": 768,
+      "signature": "h512_w768",
+      "resizedWidth": 768,
+      "resizedHeight": 511,
+      "detections": [
+       [
+        "Healthy",
+        0.8503
+       ],
+       [
+        "Healthy",
+        0.5586
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0022
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Healthy",
+    "serverTop": "Healthy",
+    "maxScoreDelta": 0.0003,
+    "hostMs": {
+     "server": 218.0,
+     "deviceReference": 285.0
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_diseases score within scoreAbs",
+    "exact": [
+     "disease",
+     "severity",
+     "recommendation",
+     "pet_type"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "best_minus_threshold": 0.4506,
+    "top1_minus_top2": 0.8506
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:cat:cat_kitten",
+   "fixture": "cat_kitten",
+   "file": "cat_kitten.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": "cat"
+   },
+   "endpoint": "/predict/breed/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "breed": "Dragon Li",
+     "confidence": 0.4589,
+     "species": "Cat",
+     "top_breeds": [
+      {
+       "breed": "Dragon Li",
+       "confidence": 0.4589,
+       "species": "Cat"
+      },
+      {
+       "breed": "Bengal",
+       "confidence": 0.3763,
+       "species": "Cat"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Dragon Li",
+       "confidence": 0.4589
+      },
+      {
+       "breed": "Bengal",
+       "confidence": 0.3763
+      }
+     ],
+     "is_mixed": true,
+     "mixed_breeds": [
+      "Dragon Li",
+      "Bengal"
+     ],
+     "mixed_label": "Dragon Li / Bengal mix"
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "breed": "Dragon Li",
+     "confidence": 0.4605,
+     "species": "Cat",
+     "top_breeds": [
+      {
+       "breed": "Dragon Li",
+       "confidence": 0.4605,
+       "species": "Cat"
+      },
+      {
+       "breed": "Bengal",
+       "confidence": 0.3719,
+       "species": "Cat"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Dragon Li",
+       "confidence": 0.4605
+      },
+      {
+       "breed": "Bengal",
+       "confidence": 0.3719
+      }
+     ],
+     "is_mixed": true,
+     "mixed_breeds": [
+      "Dragon Li",
+      "Bengal"
+     ],
+     "mixed_label": "Dragon Li / Bengal mix"
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 11,
+      "inputHeight": 448,
+      "inputWidth": 640,
+      "signature": "h448_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 426,
+      "detections": [
+       [
+        "Cat",
+        0.9017
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 11,
+      "inputHeight": 448,
+      "inputWidth": 640,
+      "signature": "h448_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 426,
+      "detections": [
+       [
+        "cat_dragon_li",
+        0.4605
+       ],
+       [
+        "cat_bengal",
+        0.3719
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Dragon Li",
+    "serverTop": "Dragon Li",
+    "maxScoreDelta": 0.0044,
+    "hostMs": {
+     "server": 219.0,
+     "deviceReference": 294.8
+    }
+   },
+   "tolerance": {
+    "compare": "labels exact, scores within scoreAbs; top_breeds entries below topBreedsMinConfidence are optional on either side",
+    "exact": [
+     "breed",
+     "species",
+     "is_mixed",
+     "mixed_breeds",
+     "mixed_label"
+    ],
+    "scoreAbs": 0.02,
+    "topBreedsMinConfidence": 0.25
+   },
+   "margin": {
+    "best_minus_threshold": -0.0411,
+    "top1_minus_top2": 0.0826
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:dog:cat_kitten",
+   "fixture": "cat_kitten",
+   "file": "cat_kitten.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": "dog"
+   },
+   "endpoint": "/predict/breed/dog",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "SPECIES_MISMATCH",
+    "message": "This image appears to be a cat. Please upload a dog photo in the dog section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "SPECIES_MISMATCH",
+     "details": null,
+     "detected_species": "cat",
+     "error": "species_mismatch",
+     "expected_species": "dog",
+     "message": "This image appears to be a cat. Please upload a dog photo in the dog section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "SPECIES_MISMATCH",
+    "message": "This image appears to be a cat. Please upload a dog photo in the dog section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "SPECIES_MISMATCH",
+     "details": null,
+     "detected_species": "cat",
+     "error": "species_mismatch",
+     "expected_species": "dog",
+     "message": "This image appears to be a cat. Please upload a dog photo in the dog section."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 11,
+      "inputHeight": 448,
+      "inputWidth": 640,
+      "signature": "h448_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 426,
+      "detections": [
+       [
+        "Cat",
+        0.9017
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 11,
+      "inputHeight": 448,
+      "inputWidth": 640,
+      "signature": "h448_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 426,
+      "detections": [
+       [
+        "cat_dragon_li",
+        0.4605
+       ],
+       [
+        "cat_bengal",
+        0.3719
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "SPECIES_MISMATCH",
+    "serverTop": "SPECIES_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 191.1,
+     "deviceReference": 188.7
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:cat:cat_siamese_exif",
+   "fixture": "cat_siamese_exif",
+   "file": "cat_siamese_exif6.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": "cat"
+   },
+   "endpoint": "/predict/breed/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "breed": "Siamese",
+     "confidence": 0.8444,
+     "species": "Cat",
+     "top_breeds": [
+      {
+       "breed": "Siamese",
+       "confidence": 0.8444,
+       "species": "Cat"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Siamese",
+       "confidence": 0.8444
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "breed": "Siamese",
+     "confidence": 0.8446,
+     "species": "Cat",
+     "top_breeds": [
+      {
+       "breed": "Siamese",
+       "confidence": 0.8446,
+       "species": "Cat"
+      }
+     ],
+     "top_predictions": [
+      {
+       "breed": "Siamese",
+       "confidence": 0.8446
+      }
+     ],
+     "is_mixed": false,
+     "mixed_breeds": [],
+     "mixed_label": null
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Cat",
+        0.9359
+       ]
+      ]
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "cat_siamese",
+        0.8446
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Siamese",
+    "serverTop": "Siamese",
+    "maxScoreDelta": 0.0002,
+    "hostMs": {
+     "server": 208.6,
+     "deviceReference": 201.7
+    }
+   },
+   "tolerance": {
+    "compare": "labels exact, scores within scoreAbs; top_breeds entries below topBreedsMinConfidence are optional on either side",
+    "exact": [
+     "breed",
+     "species",
+     "is_mixed",
+     "mixed_breeds",
+     "mixed_label"
+    ],
+    "scoreAbs": 0.02,
+    "topBreedsMinConfidence": 0.25
+   },
+   "margin": {
+    "best_minus_threshold": 0.3444,
+    "top1_minus_top2": 0.8444
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:cat:cat_siamese_exif",
+   "fixture": "cat_siamese_exif",
+   "file": "cat_siamese_exif6.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "cat"
+   },
+   "endpoint": "/predict/eye-disease/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "disease": "Conjunctivitis",
+     "confidence": 0.8401,
+     "all_diseases": {
+      "Conjunctivitis": 0.8401,
+      "Cataracts": 0.0,
+      "Corneal_Ulcer": 0.0,
+      "Glaucoma": 0.0,
+      "Healthy": 0.0,
+      "Uveitis": 0.0
+     },
+     "severity": "Mild",
+     "recommendation": "Consult a vet for antibiotic eye drops. Keep the eye clean.",
+     "pet_type": "cat"
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "disease": "Conjunctivitis",
+     "confidence": 0.8401,
+     "all_diseases": {
+      "Conjunctivitis": 0.8401,
+      "Cataracts": 0.0,
+      "Corneal_Ulcer": 0.0,
+      "Glaucoma": 0.0,
+      "Healthy": 0.0,
+      "Uveitis": 0.0
+     },
+     "severity": "Mild",
+     "recommendation": "Consult a vet for antibiotic eye drops. Keep the eye clean.",
+     "pet_type": "cat"
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Cat",
+        0.9359
+       ]
+      ]
+     },
+     {
+      "model": "cat_eyes_disease",
+      "conf": 0.25,
+      "ratio": 1.2,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 576,
+      "inputWidth": 768,
+      "signature": "h576_w768",
+      "resizedWidth": 768,
+      "resizedHeight": 576,
+      "detections": [
+       [
+        "Conjunctivitis",
+        0.8401
+       ],
+       [
+        "Conjunctivitis",
+        0.8263
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0007
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Conjunctivitis",
+    "serverTop": "Conjunctivitis",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 188.6,
+     "deviceReference": 200.5
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_diseases score within scoreAbs",
+    "exact": [
+     "disease",
+     "severity",
+     "recommendation",
+     "pet_type"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "best_minus_threshold": 0.4401,
+    "top1_minus_top2": 0.8401
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:dog:dog_eye_cataract",
+   "fixture": "dog_eye_cataract",
+   "file": "dog_eye_cataract.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "dog"
+   },
+   "endpoint": "/predict/eye-disease/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "disease": "Cataract",
+     "confidence": 0.8492,
+     "all_diseases": {
+      "cataract": 0.8492,
+      "cherry eye": 0.3113,
+      "conjunctivitis": 0.0,
+      "glaucoma": 0.0,
+      "iris atrophy": 0.0
+     },
+     "severity": "Moderate",
+     "recommendation": "Veterinary surgical evaluation recommended. Monitor vision closely.",
+     "pet_type": "dog"
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "disease": "Cataract",
+     "confidence": 0.8492,
+     "all_diseases": {
+      "cataract": 0.8492,
+      "cherry eye": 0.3127,
+      "conjunctivitis": 0.0,
+      "glaucoma": 0.0,
+      "iris atrophy": 0.0
+     },
+     "severity": "Moderate",
+     "recommendation": "Veterinary surgical evaluation recommended. Monitor vision closely.",
+     "pet_type": "dog"
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 10,
+      "padY": 0,
+      "inputHeight": 640,
+      "inputWidth": 512,
+      "signature": "h640_w512",
+      "resizedWidth": 492,
+      "resizedHeight": 640,
+      "detections": [
+       [
+        "Dog",
+        0.8586
+       ]
+      ]
+     },
+     {
+      "model": "dog_eyes_disease",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 10,
+      "padY": 0,
+      "inputHeight": 640,
+      "inputWidth": 512,
+      "signature": "h640_w512",
+      "resizedWidth": 492,
+      "resizedHeight": 640,
+      "detections": [
+       [
+        "cataract",
+        0.8492
+       ],
+       [
+        "cherry eye",
+        0.3127
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Cataract",
+    "serverTop": "Cataract",
+    "maxScoreDelta": 0.0014,
+    "hostMs": {
+     "server": 244.5,
+     "deviceReference": 419.2
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_diseases score within scoreAbs",
+    "exact": [
+     "disease",
+     "severity",
+     "recommendation",
+     "pet_type"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "best_minus_threshold": 0.4492,
+    "top1_minus_top2": 0.5379
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:cat:dog_eye_cataract",
+   "fixture": "dog_eye_cataract",
+   "file": "dog_eye_cataract.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "cat"
+   },
+   "endpoint": "/predict/eye-disease/cat",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "detection_confidence": 0.8585,
+     "error": "image_mismatch",
+     "expected_species": "cat",
+     "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "detection_confidence": 0.8586,
+     "error": "image_mismatch",
+     "expected_species": "cat",
+     "message": "This looks like a dog image. Please upload a photo of your cat's eye in the cat section."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 10,
+      "padY": 0,
+      "inputHeight": 640,
+      "inputWidth": 512,
+      "signature": "h640_w512",
+      "resizedWidth": 492,
+      "resizedHeight": 640,
+      "detections": [
+       [
+        "Dog",
+        0.8586
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "IMAGE_MISMATCH",
+    "serverTop": "IMAGE_MISMATCH",
+    "maxScoreDelta": 0.0001,
+    "hostMs": {
+     "server": 137.2,
+     "deviceReference": 112.0
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:cat:cat_eye_conjunctivitis",
+   "fixture": "cat_eye_conjunctivitis",
+   "file": "cat_eye_conjunctivitis.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "cat"
+   },
+   "endpoint": "/predict/eye-disease/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "disease": "Conjunctivitis",
+     "confidence": 0.884,
+     "all_diseases": {
+      "Conjunctivitis": 0.884,
+      "Cataracts": 0.0,
+      "Corneal_Ulcer": 0.0,
+      "Glaucoma": 0.0,
+      "Healthy": 0.0,
+      "Uveitis": 0.0
+     },
+     "severity": "Mild",
+     "recommendation": "Consult a vet for antibiotic eye drops. Keep the eye clean.",
+     "pet_type": "cat"
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "disease": "Conjunctivitis",
+     "confidence": 0.8841,
+     "all_diseases": {
+      "Conjunctivitis": 0.8841,
+      "Cataracts": 0.0,
+      "Corneal_Ulcer": 0.0,
+      "Glaucoma": 0.0,
+      "Healthy": 0.0,
+      "Uveitis": 0.0
+     },
+     "severity": "Mild",
+     "recommendation": "Consult a vet for antibiotic eye drops. Keep the eye clean.",
+     "pet_type": "cat"
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Cat",
+        0.9064
+       ]
+      ]
+     },
+     {
+      "model": "cat_eyes_disease",
+      "conf": 0.25,
+      "ratio": 1.2,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 576,
+      "inputWidth": 768,
+      "signature": "h576_w768",
+      "resizedWidth": 768,
+      "resizedHeight": 576,
+      "detections": [
+       [
+        "Conjunctivitis",
+        0.8841
+       ],
+       [
+        "Conjunctivitis",
+        0.7244
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0033
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Conjunctivitis",
+    "serverTop": "Conjunctivitis",
+    "maxScoreDelta": 0.0001,
+    "hostMs": {
+     "server": 191.7,
+     "deviceReference": 160.2
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_diseases score within scoreAbs",
+    "exact": [
+     "disease",
+     "severity",
+     "recommendation",
+     "pet_type"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "best_minus_threshold": 0.484,
+    "top1_minus_top2": 0.884
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:dog:cat_eye_conjunctivitis",
+   "fixture": "cat_eye_conjunctivitis",
+   "file": "cat_eye_conjunctivitis.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "dog"
+   },
+   "endpoint": "/predict/eye-disease/dog",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "This looks like a cat image. Please upload a photo of your dog's eye in the dog section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "cat",
+     "detection_confidence": 0.9064,
+     "error": "image_mismatch",
+     "expected_species": "dog",
+     "message": "This looks like a cat image. Please upload a photo of your dog's eye in the dog section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "This looks like a cat image. Please upload a photo of your dog's eye in the dog section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "cat",
+     "detection_confidence": 0.9064,
+     "error": "image_mismatch",
+     "expected_species": "dog",
+     "message": "This looks like a cat image. Please upload a photo of your dog's eye in the dog section."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 480,
+      "inputWidth": 640,
+      "signature": "h480_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 480,
+      "detections": [
+       [
+        "Cat",
+        0.9064
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "IMAGE_MISMATCH",
+    "serverTop": "IMAGE_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 111.9,
+     "deviceReference": 118.1
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectBreed:any:nonpet_teapot",
+   "fixture": "nonpet_teapot",
+   "file": "nonpet_teapot.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectBreed",
+    "species": null
+   },
+   "endpoint": "/predict/breed",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "No cat or dog was found in this image. Please upload a clear photo of your pet.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "image_mismatch",
+     "expected_species": null,
+     "message": "No cat or dog was found in this image. Please upload a clear photo of your pet."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "No cat or dog was found in this image. Please upload a clear photo of your pet.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "image_mismatch",
+     "expected_species": null,
+     "message": "No cat or dog was found in this image. Please upload a clear photo of your pet."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 640,
+      "inputWidth": 640,
+      "signature": "h640_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 640,
+      "detections": []
+     },
+     {
+      "model": "pet_breed",
+      "conf": 0.15,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 640,
+      "inputWidth": 640,
+      "signature": "h640_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 640,
+      "detections": [
+       [
+        "cat_bengal",
+        0.1554
+       ]
+      ]
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "IMAGE_MISMATCH",
+    "serverTop": "IMAGE_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 299.7,
+     "deviceReference": 479.3
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectEyeDisease:dog:nonpet_teapot",
+   "fixture": "nonpet_teapot",
+   "file": "nonpet_teapot.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "detectEyeDisease",
+    "species": "dog"
+   },
+   "endpoint": "/predict/eye-disease/dog",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "No cat or dog was found in this image. Please upload a clear photo of your dog's eye.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "image_mismatch",
+     "expected_species": "dog",
+     "message": "No cat or dog was found in this image. Please upload a clear photo of your dog's eye."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "IMAGE_MISMATCH",
+    "message": "No cat or dog was found in this image. Please upload a clear photo of your dog's eye.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "code": "IMAGE_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "image_mismatch",
+     "expected_species": "dog",
+     "message": "No cat or dog was found in this image. Please upload a clear photo of your dog's eye."
+    }
+   },
+   "debug": {
+    "yolo": [
+     {
+      "model": "cat_dog_detection",
+      "conf": 0.25,
+      "ratio": 1.0,
+      "padX": 0,
+      "padY": 0,
+      "inputHeight": 640,
+      "inputWidth": 640,
+      "signature": "h640_w640",
+      "resizedWidth": 640,
+      "resizedHeight": 640,
+      "detections": []
+     }
+    ]
+   },
+   "sensitivity": {
+    "probe": "cv2 JPEG q90 + INTER_AREA letterbox",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "IMAGE_MISMATCH",
+    "serverTop": "IMAGE_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 149.5,
+     "deviceReference": 155.1
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {},
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:cat_meow.wav",
+   "fixture": "cat_meow.wav",
+   "file": "cat_meow.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Happy",
+     "confidence": 0.73,
+     "all_emotions": {
+      "Angry": 0.01,
+      "Defense": 0.03,
+      "Distressed": 0.13,
+      "Fighting": 0.1,
+      "Happy": 0.73
+     },
+     "pet_type": "cat",
+     "advice": "Your cat sounds happy. Continue positive interaction and enrichment.",
+     "audio_duration_seconds": 0.79
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Happy",
+     "confidence": 0.73,
+     "all_emotions": {
+      "Angry": 0.01,
+      "Defense": 0.03,
+      "Distressed": 0.13,
+      "Fighting": 0.1,
+      "Happy": 0.73
+     },
+     "pet_type": "cat",
+     "advice": "Your cat sounds happy. Continue positive interaction and enrichment.",
+     "audio_duration_seconds": 0.79
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.005
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Happy",
+    "serverTop": "Happy",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 4528.3,
+     "deviceReference": 16.8
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.02,
+    "durationAbs": 0.02
+   },
+   "margin": {
+    "top1_minus_top2": 0.6
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:cat_meow.m4a",
+   "fixture": "cat_meow.m4a",
+   "file": "cat_meow.m4a",
+   "mimeType": "audio/mp4",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Happy",
+     "confidence": 0.725,
+     "all_emotions": {
+      "Angry": 0.01,
+      "Defense": 0.03,
+      "Distressed": 0.14,
+      "Fighting": 0.095,
+      "Happy": 0.725
+     },
+     "pet_type": "cat",
+     "advice": "Your cat sounds happy. Continue positive interaction and enrichment.",
+     "audio_duration_seconds": 0.79
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Happy",
+     "confidence": 0.725,
+     "all_emotions": {
+      "Angry": 0.01,
+      "Defense": 0.03,
+      "Distressed": 0.14,
+      "Fighting": 0.095,
+      "Happy": 0.725
+     },
+     "pet_type": "cat",
+     "advice": "Your cat sounds happy. Continue positive interaction and enrichment.",
+     "audio_duration_seconds": 0.79
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.005
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Happy",
+    "serverTop": "Happy",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 169.5,
+     "deviceReference": 86.6
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.02,
+    "durationAbs": 0.06
+   },
+   "margin": {
+    "top1_minus_top2": 0.585
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:dog:cat_meow.wav",
+   "fixture": "cat_meow.wav",
+   "file": "cat_meow.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "dog"
+   },
+   "endpoint": "/predict/emotion/dog",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio sounds like a cat, not a dog. Please upload the correct audio for this section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 1.0,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "cat",
+     "error": "audio_mismatch",
+     "expected_species": "dog",
+     "message": "The uploaded audio sounds like a cat, not a dog. Please upload the correct audio for this section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio sounds like a cat, not a dog. Please upload the correct audio for this section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 1.0,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "cat",
+     "error": "audio_mismatch",
+     "expected_species": "dog",
+     "message": "The uploaded audio sounds like a cat, not a dog. Please upload the correct audio for this section."
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "AUDIO_MISMATCH",
+    "serverTop": "AUDIO_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 44.0,
+     "deviceReference": 3.8
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "classifier_confidence_minus_half": 0.5
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:cat_meow_socks.wav",
+   "fixture": "cat_meow_socks.wav",
+   "file": "cat_meow_socks.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Distressed",
+     "confidence": 0.45,
+     "all_emotions": {
+      "Angry": 0.21,
+      "Defense": 0.015,
+      "Distressed": 0.45,
+      "Fighting": 0.225,
+      "Happy": 0.1
+     },
+     "pet_type": "cat",
+     "advice": "Your cat may be distressed. Check for discomfort, provide a quiet area, and monitor closely.",
+     "audio_duration_seconds": 4.71
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Distressed",
+     "confidence": 0.45,
+     "all_emotions": {
+      "Angry": 0.21,
+      "Defense": 0.015,
+      "Distressed": 0.45,
+      "Fighting": 0.225,
+      "Happy": 0.1
+     },
+     "pet_type": "cat",
+     "advice": "Your cat may be distressed. Check for discomfort, provide a quiet area, and monitor closely.",
+     "audio_duration_seconds": 4.71
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.02
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Distressed",
+    "serverTop": "Distressed",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 51.3,
+     "deviceReference": 31.2
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.04,
+    "durationAbs": 0.02
+   },
+   "margin": {
+    "top1_minus_top2": 0.225
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:cat_meow_socks.m4a",
+   "fixture": "cat_meow_socks.m4a",
+   "file": "cat_meow_socks.m4a",
+   "mimeType": "audio/mp4",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Distressed",
+     "confidence": 0.465,
+     "all_emotions": {
+      "Angry": 0.215,
+      "Defense": 0.015,
+      "Distressed": 0.465,
+      "Fighting": 0.205,
+      "Happy": 0.1
+     },
+     "pet_type": "cat",
+     "advice": "Your cat may be distressed. Check for discomfort, provide a quiet area, and monitor closely.",
+     "audio_duration_seconds": 4.71
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Distressed",
+     "confidence": 0.465,
+     "all_emotions": {
+      "Angry": 0.215,
+      "Defense": 0.015,
+      "Distressed": 0.465,
+      "Fighting": 0.205,
+      "Happy": 0.1
+     },
+     "pet_type": "cat",
+     "advice": "Your cat may be distressed. Check for discomfort, provide a quiet area, and monitor closely.",
+     "audio_duration_seconds": 4.71
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.005
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Distressed",
+    "serverTop": "Distressed",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 122.3,
+     "deviceReference": 118.1
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.02,
+    "durationAbs": 0.06
+   },
+   "margin": {
+    "top1_minus_top2": 0.25
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:dog:dog_bark.wav",
+   "fixture": "dog_bark.wav",
+   "file": "dog_bark.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "dog"
+   },
+   "endpoint": "/predict/emotion/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Neutral",
+     "confidence": 0.536667,
+     "all_emotions": {
+      "Angry": 0.41,
+      "Calm": 0.03,
+      "Distressed": 0.023333,
+      "Neutral": 0.536667
+     },
+     "pet_type": "dog",
+     "advice": "Your dog seems neutral. Continue observing body language and maintain a reassuring environment.",
+     "audio_duration_seconds": 2.61
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Neutral",
+     "confidence": 0.536667,
+     "all_emotions": {
+      "Angry": 0.41,
+      "Calm": 0.03,
+      "Distressed": 0.023333,
+      "Neutral": 0.536667
+     },
+     "pet_type": "dog",
+     "advice": "Your dog seems neutral. Continue observing body language and maintain a reassuring environment.",
+     "audio_duration_seconds": 2.61
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0033
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Neutral",
+    "serverTop": "Neutral",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 181.0,
+     "deviceReference": 27.5
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.02,
+    "durationAbs": 0.02
+   },
+   "margin": {
+    "top1_minus_top2": 0.1267
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:dog:dog_bark.m4a",
+   "fixture": "dog_bark.m4a",
+   "file": "dog_bark.m4a",
+   "mimeType": "audio/mp4",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "dog"
+   },
+   "endpoint": "/predict/emotion/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Neutral",
+     "confidence": 0.513333,
+     "all_emotions": {
+      "Angry": 0.423333,
+      "Calm": 0.023333,
+      "Distressed": 0.04,
+      "Neutral": 0.513333
+     },
+     "pet_type": "dog",
+     "advice": "Your dog seems neutral. Continue observing body language and maintain a reassuring environment.",
+     "audio_duration_seconds": 2.61
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Neutral",
+     "confidence": 0.513333,
+     "all_emotions": {
+      "Angry": 0.423333,
+      "Calm": 0.023333,
+      "Distressed": 0.04,
+      "Neutral": 0.513333
+     },
+     "pet_type": "dog",
+     "advice": "Your dog seems neutral. Continue observing body language and maintain a reassuring environment.",
+     "audio_duration_seconds": 2.61
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0067
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Neutral",
+    "serverTop": "Neutral",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 160.9,
+     "deviceReference": 98.1
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.02,
+    "durationAbs": 0.06
+   },
+   "margin": {
+    "top1_minus_top2": 0.09
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:dog_bark.wav",
+   "fixture": "dog_bark.wav",
+   "file": "dog_bark.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio sounds like a dog, not a cat. Please upload the correct audio for this section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 0.999938,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "error": "audio_mismatch",
+     "expected_species": "cat",
+     "message": "The uploaded audio sounds like a dog, not a cat. Please upload the correct audio for this section."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio sounds like a dog, not a cat. Please upload the correct audio for this section.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 0.999938,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "dog",
+     "error": "audio_mismatch",
+     "expected_species": "cat",
+     "message": "The uploaded audio sounds like a dog, not a cat. Please upload the correct audio for this section."
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "AUDIO_MISMATCH",
+    "serverTop": "AUDIO_MISMATCH",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 21.3,
+     "deviceReference": 10.3
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "classifier_confidence_minus_half": 0.4999
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:dog:dog_bark_perro.wav",
+   "fixture": "dog_bark_perro.wav",
+   "file": "dog_bark_perro.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "dog"
+   },
+   "endpoint": "/predict/emotion/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Angry",
+     "confidence": 0.48,
+     "all_emotions": {
+      "Angry": 0.48,
+      "Calm": 0.05,
+      "Distressed": 0.13,
+      "Neutral": 0.34
+     },
+     "pet_type": "dog",
+     "advice": "Your dog may be agitated. Reduce triggers and avoid direct confrontation until calm.",
+     "audio_duration_seconds": 4.99
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Angry",
+     "confidence": 0.48,
+     "all_emotions": {
+      "Angry": 0.48,
+      "Calm": 0.05,
+      "Distressed": 0.13,
+      "Neutral": 0.34
+     },
+     "pet_type": "dog",
+     "advice": "Your dog may be agitated. Reduce triggers and avoid direct confrontation until calm.",
+     "audio_duration_seconds": 4.99
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0133
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Angry",
+    "serverTop": "Angry",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 70.0,
+     "deviceReference": 41.8
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.03,
+    "durationAbs": 0.02
+   },
+   "margin": {
+    "top1_minus_top2": 0.14
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:dog:dog_bark_perro.m4a",
+   "fixture": "dog_bark_perro.m4a",
+   "file": "dog_bark_perro.m4a",
+   "mimeType": "audio/mp4",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "dog"
+   },
+   "endpoint": "/predict/emotion/dog",
+   "reference": "server",
+   "expected": {
+    "ok": true,
+    "result": {
+     "emotion": "Angry",
+     "confidence": 0.526667,
+     "all_emotions": {
+      "Angry": 0.526667,
+      "Calm": 0.03,
+      "Distressed": 0.12,
+      "Neutral": 0.323333
+     },
+     "pet_type": "dog",
+     "advice": "Your dog may be agitated. Reduce triggers and avoid direct confrontation until calm.",
+     "audio_duration_seconds": 4.99
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": true,
+    "result": {
+     "emotion": "Angry",
+     "confidence": 0.526667,
+     "all_emotions": {
+      "Angry": 0.526667,
+      "Calm": 0.03,
+      "Distressed": 0.12,
+      "Neutral": 0.323333
+     },
+     "pet_type": "dog",
+     "advice": "Your dog may be agitated. Reduce triggers and avoid direct confrontation until calm.",
+     "audio_duration_seconds": 4.99
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0033
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "Angry",
+    "serverTop": "Angry",
+    "maxScoreDelta": 0.0,
+    "hostMs": {
+     "server": 138.3,
+     "deviceReference": 112.7
+    }
+   },
+   "tolerance": {
+    "compare": "labels/text exact; confidence and every all_emotions score within scoreAbs",
+    "exact": [
+     "emotion",
+     "pet_type",
+     "advice"
+    ],
+    "scoreAbs": 0.02,
+    "durationAbs": 0.06
+   },
+   "margin": {
+    "top1_minus_top2": 0.2033
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:noise_doorbell.wav",
+   "fixture": "noise_doorbell.wav",
+   "file": "noise_doorbell.wav",
+   "mimeType": "audio/wav",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 0.909236,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "audio_mismatch",
+     "expected_species": "cat",
+     "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 0.909154,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "audio_mismatch",
+     "expected_species": "cat",
+     "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet."
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0169
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "AUDIO_MISMATCH",
+    "serverTop": "AUDIO_MISMATCH",
+    "maxScoreDelta": 0.0001,
+    "hostMs": {
+     "server": 25.1,
+     "deviceReference": 20.9
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.04
+   },
+   "margin": {
+    "classifier_confidence_minus_half": 0.4092
+   },
+   "fragile": false
+  },
+  {
+   "id": "detectEmotion:cat:noise_doorbell.m4a",
+   "fixture": "noise_doorbell.m4a",
+   "file": "noise_doorbell.m4a",
+   "mimeType": "audio/mp4",
+   "call": {
+    "fn": "detectEmotion",
+    "species": "cat"
+   },
+   "endpoint": "/predict/emotion/cat",
+   "reference": "server",
+   "expected": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 0.886597,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "audio_mismatch",
+     "expected_species": "cat",
+     "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet."
+    }
+   },
+   "expectedSource": "server: ai-services/app.py with the original models (.pt via ultralytics, audio_classifier.keras, TF-Hub YAMNet, sklearn random forests)",
+   "deviceReference": {
+    "ok": false,
+    "code": "AUDIO_MISMATCH",
+    "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet.",
+    "userError": true,
+    "status": 422,
+    "body": {
+     "classifier_confidence": 0.886499,
+     "code": "AUDIO_MISMATCH",
+     "details": null,
+     "detected_species": "none",
+     "error": "audio_mismatch",
+     "expected_species": "cat",
+     "message": "The uploaded audio does not appear to contain a cat sound. Please upload a clear recording of your pet."
+    }
+   },
+   "debug": {},
+   "sensitivity": {
+    "probe": "polyphase resampler",
+    "sameOutcome": true,
+    "maxScoreDelta": 0.0081
+   },
+   "parity": {
+    "sameOutcome": true,
+    "deviceTop": "AUDIO_MISMATCH",
+    "serverTop": "AUDIO_MISMATCH",
+    "maxScoreDelta": 0.0001,
+    "hostMs": {
+     "server": 111.2,
+     "deviceReference": 123.3
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message",
+     "detected_species",
+     "expected_species"
+    ],
+    "scoreAbs": 0.02
+   },
+   "margin": {
+    "classifier_confidence_minus_half": 0.3866
+   },
+   "fragile": false
+  },
+  {
+   "id": "extractDocument:any:doc_bruno",
+   "fixture": "doc_bruno",
+   "file": "vet-report-bruno.png",
+   "mimeType": "image/png",
+   "call": {
+    "fn": "extractDocument",
+    "species": null
+   },
+   "endpoint": "/ocr/extract",
+   "expected": {
+    "ok": true,
+    "result": {
+     "text": "Happy Paws Veterinary Clinic\n12 Canal Road, Lahore | Tel: 042-3571-2299\nVETERINARY EXAMINATION REPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit:   14/03/2026\nBreed:   Golden Retriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n- Rabies (booster)\n- DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC: 11.5 x10^9/L\nTemperature: 39.1 C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "Itching, ear scratching, mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear), mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry. Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2 g/dL",
+       "WBC": "11.5 x10^9/L",
+       "Temperature": "39.1 C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.8657,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "expectedSource": [
+    {
+     "recording": "ai-services/mobile_export/ocr_recordings/vet-report-bruno.mlkit.json",
+     "engine": "Google ML Kit Text Recognition v2 (com.google.mlkit:text-recognition:16.0.1, bundled), Android emulator Pixel_7a API 35 x86_64"
+    }
+   ],
+   "server": {
+    "status": 200,
+    "body": {
+     "text": "Happy Paws Veterinary Clinic\n12 Canal Road, Lahore | Tel: 042-3571-2299\nVETERINARYEXAMINATIONREPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit:   14/03/2026\nBreed:   Golden Retriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n- Rabies (booster)\n- DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC:11.5x10^9/L\nTemperature: 39.1 C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "Itching, ear scratching, mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear), mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry. Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2 g/dL",
+       "WBC": "11.5x10^9/L",
+       "Temperature": "39.1 C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.9869,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "truth": {
+    "compare": "ground truth of the document: strings whitespace-normalised exact, numbers within 0.011, lists order-free (case-insensitive), medications as name|dosage pairs; fields in enforce FAIL when wrong, the others WARN (known engine misreads)",
+    "fields": {
+     "pet_name": "Bruno",
+     "species": "Dog",
+     "breed": "Golden Retriever",
+     "age": "4 years",
+     "sex": "Male",
+     "weight_kg": 28.5,
+     "owner_name": "Ayesha Khan",
+     "vet_name": "Dr. Imran Siddiqui",
+     "clinic_name": "Happy Paws Veterinary Clinic",
+     "visit_date": "2026-03-14",
+     "follow_up_date": "2026-03-21",
+     "diagnosis": "Otitis externa (left ear), mild dermatitis",
+     "symptoms": "Itching, ear scratching, mild redness in left ear",
+     "medications": [
+      {
+       "name": "Amoxicillin",
+       "dosage": "250 mg"
+      },
+      {
+       "name": "Otomax ear drops",
+       "dosage": "5 drops"
+      },
+      {
+       "name": "Prednisolone",
+       "dosage": "5 mg"
+      }
+     ],
+     "vaccinations": [
+      "Rabies (booster)",
+      "DHPP"
+     ]
+    },
+    "enforce": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight_kg"
+    ],
+    "knownMisses": []
+   },
+   "tolerance": {
+    "compare": "structured fields in structuredExact must equal expected.result.structured exactly (FAIL otherwise); fields in structuredInformational are compared and reported (WARN); text CER <= cerMax against expected.result.text; pages/page_sources/truncated_pages exact; confidence within confidenceAbs; summary compared exactly only if summaryExact",
+    "structuredExact": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredInformational": [
+     "lab_results"
+    ],
+    "cerMax": 0.02,
+    "confidenceAbs": 0.05,
+    "exact": [
+     "pages",
+     "page_sources",
+     "truncated_pages"
+    ],
+    "summaryExact": false
+   },
+   "parity": {
+    "serverStatus": 200,
+    "structuredKeysDevice": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredKeysServer": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsEqual": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsDiffer": [
+     "lab_results"
+    ],
+    "textCerVsServer": 0.0051
+   }
+  },
+  {
+   "id": "extractDocument:any:doc_phone",
+   "fixture": "doc_phone",
+   "file": "vet-report-phone-photo.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "extractDocument",
+    "species": null
+   },
+   "endpoint": "/ocr/extract",
+   "expected": {
+    "ok": true,
+    "result": {
+     "text": "Happy Paws Veterinary Clinic\n12 Canal Road, Lahore Tel: 042-357 1-2299\nVETERINARY EXAMINATION REPORT\nPet Narme:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit:   14/03/2026\nBreed:   Golden Retriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n-Rabies (booster)\n- DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC: 11.5 x10^9/L\nTemperature: 39.1C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "Itching, ear scratching, mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear), mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry. Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2 g/dL",
+       "WBC": "11.5 x10^9/L",
+       "Temperature": "39.1C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.8529,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "expectedSource": [
+    {
+     "recording": "ai-services/mobile_export/ocr_recordings/vet-report-phone-photo.mlkit.json",
+     "engine": "Google ML Kit Text Recognition v2 (com.google.mlkit:text-recognition:16.0.1, bundled), Android emulator Pixel_7a API 35 x86_64"
+    }
+   ],
+   "server": {
+    "status": 200,
+    "body": {
+     "text": "Happy Paws Veterinary Clinic\n12Canal Road,LahoreTel:042-3571-2299\nVETERINARYEXAMINATIONREPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit: 14/03/2026\nBreed:   Golden Retriever   Veterinarian: Dr.Imran Siddiqui\nAge:   4years   Sex:   Male\nWeight:   28.5kg\nSymptoms:ltching,ear scratching,mild redness in left ear\nDiagnosis:Otitis externa (left ear),mild dermatitis\nMedications / Prescription\n1.Amoxicillin250mg-twice daily for7 days\n2.Otomax ear drops5 drops-once daily\n3.Prednisolone 5mg-once a day for5 days\nVaccinations Given\n-Rabies (booster)\n-DHPP\nLab Results\nHemoglobin:14.2g/dL\nWBC:11.5×10^9/L\nTemperature:39.1C\nFollow-upDate:21/03/2026\nNotes:Keep ears dry.Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "ltching,ear scratching,mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear),mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry.Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2g/dL",
+       "WBC": "11.5x10^9/L",
+       "Temperature": "39.1C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear),mild dermatitis (presented with ltching,ear scratching,mild redness in left ear). Prescribed Amoxicillin 250mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.9573,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "truth": {
+    "compare": "ground truth of the document: strings whitespace-normalised exact, numbers within 0.011, lists order-free (case-insensitive), medications as name|dosage pairs; fields in enforce FAIL when wrong, the others WARN (known engine misreads)",
+    "fields": {
+     "pet_name": "Bruno",
+     "species": "Dog",
+     "breed": "Golden Retriever",
+     "age": "4 years",
+     "sex": "Male",
+     "weight_kg": 28.5,
+     "owner_name": "Ayesha Khan",
+     "vet_name": "Dr. Imran Siddiqui",
+     "clinic_name": "Happy Paws Veterinary Clinic",
+     "visit_date": "2026-03-14",
+     "follow_up_date": "2026-03-21",
+     "diagnosis": "Otitis externa (left ear), mild dermatitis",
+     "symptoms": "Itching, ear scratching, mild redness in left ear",
+     "medications": [
+      {
+       "name": "Amoxicillin",
+       "dosage": "250 mg"
+      },
+      {
+       "name": "Otomax ear drops",
+       "dosage": "5 drops"
+      },
+      {
+       "name": "Prednisolone",
+       "dosage": "5 mg"
+      }
+     ],
+     "vaccinations": [
+      "Rabies (booster)",
+      "DHPP"
+     ]
+    },
+    "enforce": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight_kg"
+    ],
+    "knownMisses": []
+   },
+   "tolerance": {
+    "compare": "structured fields in structuredExact must equal expected.result.structured exactly (FAIL otherwise); fields in structuredInformational are compared and reported (WARN); text CER <= cerMax against expected.result.text; pages/page_sources/truncated_pages exact; confidence within confidenceAbs; summary compared exactly only if summaryExact",
+    "structuredExact": [
+     "age",
+     "breed",
+     "clinic_name",
+     "follow_up_date",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredInformational": [
+     "diagnosis",
+     "lab_results",
+     "medications",
+     "notes",
+     "symptoms"
+    ],
+    "cerMax": 0.02,
+    "confidenceAbs": 0.05,
+    "exact": [
+     "pages",
+     "page_sources",
+     "truncated_pages"
+    ],
+    "summaryExact": false
+   },
+   "parity": {
+    "serverStatus": 200,
+    "structuredKeysDevice": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredKeysServer": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsEqual": [
+     "age",
+     "breed",
+     "clinic_name",
+     "follow_up_date",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsDiffer": [
+     "diagnosis",
+     "lab_results",
+     "medications",
+     "notes",
+     "symptoms"
+    ],
+    "textCerVsServer": 0.062
+   }
+  },
+  {
+   "id": "extractDocument:any:doc_phone_exif",
+   "fixture": "doc_phone_exif",
+   "file": "vet-report-phone-exif6.jpg",
+   "mimeType": "image/jpeg",
+   "call": {
+    "fn": "extractDocument",
+    "species": null
+   },
+   "endpoint": "/ocr/extract",
+   "expected": {
+    "ok": true,
+    "result": {
+     "text": "Happy Paws Veterinary Clinic\n12 Canal Road, Lahore Tel: 042-357 1-2299\nVETERINARY EXAMINATION REPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit:   14/03/2026\nBreed:   Golden Retriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n-Rabies (booster)\n- DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC: 11.5 x10^9/L\nTemperature: 39.1 C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "Itching, ear scratching, mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear), mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry. Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2 g/dL",
+       "WBC": "11.5 x10^9/L",
+       "Temperature": "39.1 C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.8552,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "expectedSource": [
+    {
+     "recording": "ai-services/mobile_export/ocr_recordings/vet-report-phone-exif6.mlkit.json",
+     "engine": "Google ML Kit Text Recognition v2 (com.google.mlkit:text-recognition:16.0.1, bundled), Android emulator Pixel_7a API 35 x86_64"
+    }
+   ],
+   "server": {
+    "status": 200,
+    "body": {
+     "text": "Happy Paws Veterinary Clinic\n12Canal Road,LahoreTel:042-3571-2299\nVETERINARYEXAMINATIONREPORT\nPet Name:   Bruno   OwnerName: Ayesha Khan\nSpecies:   Dog   Date of Visit: 14/03/2026\nBreed:   Golden Retriever   Veterinarian: Dr.Imran Siddiqui\nAge:   4years   Sex:   Male\nWeight:   28.5kg\nSymptoms:tching,ear scratching,mild redness in leftear\nDiagnosis:Otitis externa (left ear),mild dermatitis\nMedications / Prescription\n1.Amoxicillin250mg-twice daily for7 days\n2.Otomaxeardrops5 drops-once daily\n3.Prednisolone 5mg-once a day for5 days\nVaccinations Given\n-Rabies (booster)\n-DHPP\nLab Results\nHemoglobin:14.2g/dL\nWBC:11.5×10^9/L\nTemperature:39.1C\nFollow-upDate:21/03/2026\nNotes:Keep ears dry.Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "tching,ear scratching,mild redness in leftear",
+      "diagnosis": "Otitis externa (left ear),mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry.Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomaxeardrops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2g/dL",
+       "WBC": "11.5x10^9/L",
+       "Temperature": "39.1C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear),mild dermatitis (presented with tching,ear scratching,mild redness in leftear). Prescribed Amoxicillin 250mg, Otomaxeardrops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.9603,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "truth": {
+    "compare": "ground truth of the document: strings whitespace-normalised exact, numbers within 0.011, lists order-free (case-insensitive), medications as name|dosage pairs; fields in enforce FAIL when wrong, the others WARN (known engine misreads)",
+    "fields": {
+     "pet_name": "Bruno",
+     "species": "Dog",
+     "breed": "Golden Retriever",
+     "age": "4 years",
+     "sex": "Male",
+     "weight_kg": 28.5,
+     "owner_name": "Ayesha Khan",
+     "vet_name": "Dr. Imran Siddiqui",
+     "clinic_name": "Happy Paws Veterinary Clinic",
+     "visit_date": "2026-03-14",
+     "follow_up_date": "2026-03-21",
+     "diagnosis": "Otitis externa (left ear), mild dermatitis",
+     "symptoms": "Itching, ear scratching, mild redness in left ear",
+     "medications": [
+      {
+       "name": "Amoxicillin",
+       "dosage": "250 mg"
+      },
+      {
+       "name": "Otomax ear drops",
+       "dosage": "5 drops"
+      },
+      {
+       "name": "Prednisolone",
+       "dosage": "5 mg"
+      }
+     ],
+     "vaccinations": [
+      "Rabies (booster)",
+      "DHPP"
+     ]
+    },
+    "enforce": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight_kg"
+    ],
+    "knownMisses": []
+   },
+   "tolerance": {
+    "compare": "structured fields in structuredExact must equal expected.result.structured exactly (FAIL otherwise); fields in structuredInformational are compared and reported (WARN); text CER <= cerMax against expected.result.text; pages/page_sources/truncated_pages exact; confidence within confidenceAbs; summary compared exactly only if summaryExact",
+    "structuredExact": [
+     "age",
+     "breed",
+     "clinic_name",
+     "follow_up_date",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredInformational": [
+     "diagnosis",
+     "lab_results",
+     "medications",
+     "notes",
+     "symptoms"
+    ],
+    "cerMax": 0.02,
+    "confidenceAbs": 0.05,
+    "exact": [
+     "pages",
+     "page_sources",
+     "truncated_pages"
+    ],
+    "summaryExact": false
+   },
+   "parity": {
+    "serverStatus": 200,
+    "structuredKeysDevice": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredKeysServer": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsEqual": [
+     "age",
+     "breed",
+     "clinic_name",
+     "follow_up_date",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsDiffer": [
+     "diagnosis",
+     "lab_results",
+     "medications",
+     "notes",
+     "symptoms"
+    ],
+    "textCerVsServer": 0.0678
+   }
+  },
+  {
+   "id": "extractDocument:any:doc_scanned",
+   "fixture": "doc_scanned",
+   "file": "vet-report-scanned.pdf",
+   "mimeType": "application/pdf",
+   "call": {
+    "fn": "extractDocument",
+    "species": null
+   },
+   "endpoint": "/ocr/extract",
+   "expected": {
+    "ok": true,
+    "result": {
+     "text": "Happy Paws Veterinary CIinic\n12 Canal Road, Lahore | Tel: 042-3571-2299\nVETERINARY EXAMINATION REPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit:   14/03/2026\nBreed:   Golden Retriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n- Rabies (booster)\n- DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC: 11.5 x10^9/L\nTemperature: 39.1 C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "Golden Retriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "Itching, ear scratching, mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear), mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry. Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary CIinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2 g/dL",
+       "WBC": "11.5 x10^9/L",
+       "Temperature": "39.1 C"
+      }
+     },
+     "summary": "Bruno (Golden Retriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary CIinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.8705,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "expectedSource": [
+    {
+     "recording": "ai-services/mobile_export/ocr_recordings/vet-report-scanned.p1.mlkit.json",
+     "engine": "Google ML Kit Text Recognition v2 (com.google.mlkit:text-recognition:16.0.1, bundled), Android emulator Pixel_7a API 35 x86_64"
+    }
+   ],
+   "server": {
+    "status": 200,
+    "body": {
+     "text": "Happy Paws Veterinary Clinic\n12CanalRoad,Lahore|Tel:042-3571-2299\nVETERINARYEXAMINATIONREPORT\nPet Name:   Bruno   Owner Name: Ayesha Khan\nSpecies:   Dog   Date of Visit: 14/03/2026\nBreed:   GoldenRetriever   Veterinarian:   Dr. Imran Siddiqui\nAge:   4 years   Sex:   Male\nWeight:   28.5 kg\nSymptoms: Itching, ear scratching, mild redness in left ear\nDiagnosis: Otitis externa (left ear), mild dermatitis\nMedications / Prescription\n1. Amoxicillin 250 mg - twice daily for 7 days\n2. Otomax ear drops 5 drops - once daily\n3. Prednisolone 5mg - once a day for 5 days\nVaccinations Given\n- Rabies (booster)\n-DHPP\nLab Results\nHemoglobin: 14.2 g/dL\nWBC:11.5x10^9/L\nTemperature: 39.1 C\nFollow-up Date: 21/03/2026\nNotes: Keep ears dry. Use e-collar if scratching continues.\nSignature:",
+     "structured": {
+      "pet_name": "Bruno",
+      "owner_name": "Ayesha Khan",
+      "species": "Dog",
+      "visit_date": "2026-03-14",
+      "breed": "GoldenRetriever",
+      "vet_name": "Dr. Imran Siddiqui",
+      "age": "4 years",
+      "sex": "Male",
+      "weight_kg": 28.5,
+      "weight": "28.5 kg",
+      "symptoms": "Itching, ear scratching, mild redness in left ear",
+      "diagnosis": "Otitis externa (left ear), mild dermatitis",
+      "follow_up_date": "2026-03-21",
+      "notes": "Keep ears dry. Use e-collar if scratching continues",
+      "clinic_name": "Happy Paws Veterinary Clinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily",
+        "duration": "7 days"
+       },
+       {
+        "dosage": "5 drops",
+        "name": "Otomax ear drops",
+        "frequency": "once daily"
+       },
+       {
+        "dosage": "5mg",
+        "name": "Prednisolone",
+        "frequency": "once daily",
+        "duration": "5 days"
+       }
+      ],
+      "vaccinations": [
+       "Rabies (booster)",
+       "DHPP"
+      ],
+      "lab_results": {
+       "Hemoglobin": "14.2 g/dL",
+       "WBC": "11.5x10^9/L",
+       "Temperature": "39.1 C"
+      }
+     },
+     "summary": "Bruno (GoldenRetriever dog, 4 years, 28.5 kg) was seen by Dr. Imran Siddiqui at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Otitis externa (left ear), mild dermatitis (presented with itching, ear scratching, mild redness in left ear). Prescribed Amoxicillin 250 mg, Otomax ear drops 5 drops, Prednisolone 5mg and vaccinated against Rabies (booster), DHPP. Follow-up is due on 21 March 2026.",
+     "confidence": 0.9812,
+     "pages": 1,
+     "page_sources": [
+      "ocr"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "truth": {
+    "compare": "ground truth of the document: strings whitespace-normalised exact, numbers within 0.011, lists order-free (case-insensitive), medications as name|dosage pairs; fields in enforce FAIL when wrong, the others WARN (known engine misreads)",
+    "fields": {
+     "pet_name": "Bruno",
+     "species": "Dog",
+     "breed": "Golden Retriever",
+     "age": "4 years",
+     "sex": "Male",
+     "weight_kg": 28.5,
+     "owner_name": "Ayesha Khan",
+     "vet_name": "Dr. Imran Siddiqui",
+     "clinic_name": "Happy Paws Veterinary Clinic",
+     "visit_date": "2026-03-14",
+     "follow_up_date": "2026-03-21",
+     "diagnosis": "Otitis externa (left ear), mild dermatitis",
+     "symptoms": "Itching, ear scratching, mild redness in left ear",
+     "medications": [
+      {
+       "name": "Amoxicillin",
+       "dosage": "250 mg"
+      },
+      {
+       "name": "Otomax ear drops",
+       "dosage": "5 drops"
+      },
+      {
+       "name": "Prednisolone",
+       "dosage": "5 mg"
+      }
+     ],
+     "vaccinations": [
+      "Rabies (booster)",
+      "DHPP"
+     ]
+    },
+    "enforce": [
+     "age",
+     "breed",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight_kg"
+    ],
+    "knownMisses": [
+     "clinic_name"
+    ]
+   },
+   "tolerance": {
+    "compare": "structured fields in structuredExact must equal expected.result.structured exactly (FAIL otherwise); fields in structuredInformational are compared and reported (WARN); text CER <= cerMax against expected.result.text; pages/page_sources/truncated_pages exact; confidence within confidenceAbs; summary compared exactly only if summaryExact",
+    "structuredExact": [
+     "age",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredInformational": [
+     "breed",
+     "clinic_name",
+     "lab_results"
+    ],
+    "cerMax": 0.02,
+    "confidenceAbs": 0.05,
+    "exact": [
+     "pages",
+     "page_sources",
+     "truncated_pages"
+    ],
+    "summaryExact": false
+   },
+   "parity": {
+    "serverStatus": 200,
+    "structuredKeysDevice": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredKeysServer": [
+     "age",
+     "breed",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "lab_results",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsEqual": [
+     "age",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "notes",
+     "owner_name",
+     "pet_name",
+     "sex",
+     "species",
+     "symptoms",
+     "vaccinations",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredFieldsDiffer": [
+     "breed",
+     "clinic_name",
+     "lab_results"
+    ],
+    "textCerVsServer": 0.0194
+   }
+  },
+  {
+   "id": "extractDocument:any:doc_textlayer",
+   "fixture": "doc_textlayer",
+   "file": "vet-report-textlayer.pdf",
+   "mimeType": "application/pdf",
+   "call": {
+    "fn": "extractDocument",
+    "species": null
+   },
+   "endpoint": "/ocr/extract",
+   "expected": {
+    "ok": true,
+    "result": {
+     "text": "Greenfield Animal Clinic\nPet Name: Bruno Species: Canine\nWeight: 18.5 kg Age: 4 years\nDate: 02/11/2026 Vet: Dr. Hina Raza\nDiagnosis: Otitis externa (left ear)\nMedication Dose Frequency\nAmoxicillin 250 mg twice daily\nOtomax drops 4 drops once daily\nNext visit: 16 Nov 2026",
+     "structured": {
+      "pet_name": "Bruno",
+      "species": "Dog",
+      "weight_kg": 18.5,
+      "weight": "18.5 kg",
+      "age": "4 years",
+      "visit_date": "2026-11-02",
+      "vet_name": "Dr. Hina Raza",
+      "diagnosis": "Otitis externa (left ear)",
+      "follow_up_date": "2026-11-16",
+      "clinic_name": "Greenfield Animal Clinic",
+      "medications": [
+       {
+        "dosage": "250 mg",
+        "name": "Amoxicillin",
+        "frequency": "twice daily"
+       },
+       {
+        "dosage": "4 drops",
+        "name": "Otomax drops",
+        "frequency": "once daily"
+       }
+      ]
+     },
+     "summary": "Bruno (dog, 4 years, 18.5 kg) was seen by Dr. Hina Raza at Greenfield Animal Clinic on 2 November 2026. Diagnosis: Otitis externa (left ear). Prescribed Amoxicillin 250 mg, Otomax drops 4 drops. Follow-up is due on 16 November 2026.",
+     "confidence": 1.0,
+     "pages": 1,
+     "page_sources": [
+      "text_layer"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "expectedSource": [
+    {
+     "recording": "ai-services/mobile_export/ocr_recordings/vet-report-textlayer.pdfbox.json",
+     "engine": "PdfBox-Android com.tom-roush:pdfbox-android:2.0.27.0 PDFTextStripper(sortByPosition=true), Android emulator"
+    }
+   ],
+   "server": {
+    "status": 200,
+    "body": {
+     "text": "Greenfield Animal Clinic\nCanine\nSpecies:\nBruno\nPet Name:\n4 years\nAge:\n18.5 kg\nWeight:\nDr. Hina Raza\nVet:\n02/11/2026\nDate:\nDiagnosis: Otitis externa (left ear)\nFrequency\nDose\nMedication\ntwice daily\n250 mg\nAmoxicillin\nonce daily\n4 drops\nOtomax drops\nNext visit: 16 Nov 2026",
+     "structured": {
+      "species": "Bruno",
+      "pet_name": "Years",
+      "age": "18.5 kg",
+      "diagnosis": "Otitis externa (left ear) Frequency Dose",
+      "follow_up_date": "2026-11-16",
+      "vet_name": "Dr. Hina Raza Vet",
+      "clinic_name": "Greenfield Animal Clinic",
+      "visit_date": "2026-11-02",
+      "medications": [
+       {
+        "name": "Amoxicillin"
+       },
+       {
+        "name": "Otomax drops"
+       }
+      ]
+     },
+     "summary": "Years (bruno, 18.5 kg) was seen by Dr. Hina Raza Vet at Greenfield Animal Clinic on 2 November 2026. Diagnosis: Otitis externa (left ear) Frequency Dose. Prescribed Amoxicillin, Otomax drops. Follow-up is due on 16 November 2026.",
+     "confidence": 1.0,
+     "pages": 1,
+     "page_sources": [
+      "text_layer"
+     ],
+     "truncated_pages": false
+    }
+   },
+   "truth": {
+    "compare": "ground truth of the document: strings whitespace-normalised exact, numbers within 0.011, lists order-free (case-insensitive), medications as name|dosage pairs; fields in enforce FAIL when wrong, the others WARN (known engine misreads)",
+    "fields": {
+     "pet_name": "Bruno",
+     "species": "Dog",
+     "weight_kg": 18.5,
+     "age": "4 years",
+     "visit_date": "2026-11-02",
+     "vet_name": "Dr. Hina Raza",
+     "clinic_name": "Greenfield Animal Clinic",
+     "diagnosis": "Otitis externa (left ear)",
+     "follow_up_date": "2026-11-16",
+     "medications": [
+      {
+       "name": "Amoxicillin",
+       "dosage": "250 mg"
+      },
+      {
+       "name": "Otomax drops",
+       "dosage": "4 drops"
+      }
+     ]
+    },
+    "enforce": [
+     "age",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "pet_name",
+     "species",
+     "vet_name",
+     "visit_date",
+     "weight_kg"
+    ],
+    "knownMisses": []
+   },
+   "tolerance": {
+    "compare": "structured fields in structuredExact must equal expected.result.structured exactly (FAIL otherwise); fields in structuredInformational are compared and reported (WARN); text CER <= cerMax against expected.result.text; pages/page_sources/truncated_pages exact; confidence within confidenceAbs; summary compared exactly only if summaryExact",
+    "structuredExact": [
+     "age",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "pet_name",
+     "species",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredInformational": [],
+    "cerMax": 0.02,
+    "confidenceAbs": 0.05,
+    "exact": [
+     "pages",
+     "page_sources",
+     "truncated_pages"
+    ],
+    "summaryExact": true
+   },
+   "parity": {
+    "serverStatus": 200,
+    "structuredKeysDevice": [
+     "age",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "pet_name",
+     "species",
+     "vet_name",
+     "visit_date",
+     "weight",
+     "weight_kg"
+    ],
+    "structuredKeysServer": [
+     "age",
+     "clinic_name",
+     "diagnosis",
+     "follow_up_date",
+     "medications",
+     "pet_name",
+     "species",
+     "vet_name",
+     "visit_date"
+    ],
+    "structuredFieldsEqual": [
+     "clinic_name",
+     "follow_up_date",
+     "visit_date"
+    ],
+    "structuredFieldsDiffer": [
+     "age",
+     "diagnosis",
+     "medications",
+     "pet_name",
+     "species",
+     "vet_name",
+     "weight",
+     "weight_kg"
+    ],
+    "textCerVsServer": 0.5018
+   }
+  },
+  {
+   "id": "extractDocument:any:doc_locked",
+   "fixture": "doc_locked",
+   "file": "vet-report-locked.pdf",
+   "mimeType": "application/pdf",
+   "call": {
+    "fn": "extractDocument",
+    "species": null
+   },
+   "endpoint": "/ocr/extract",
+   "expected": {
+    "ok": false,
+    "code": "INVALID_INPUT",
+    "message": "This PDF is password protected. Please upload an unlocked copy.",
+    "userError": true,
+    "status": 400,
+    "body": {
+     "code": "INVALID_INPUT",
+     "details": null,
+     "error": "invalid_input",
+     "message": "This PDF is password protected. Please upload an unlocked copy."
+    }
+   },
+   "expectedSource": [],
+   "server": {
+    "status": 400,
+    "body": {
+     "code": "INVALID_INPUT",
+     "details": null,
+     "error": "invalid_input",
+     "message": "This PDF is password protected. Please upload an unlocked copy."
+    }
+   },
+   "tolerance": {
+    "compare": "code + message exact; numeric extras within scoreAbs",
+    "exact": [
+     "code",
+     "message"
+    ],
+    "scoreAbs": 0.02,
+    "acceptCodes": [
+     "INVALID_INPUT",
+     "E_PDF_PASSWORD"
+    ]
+   },
+   "parity": {
+    "sameOutcome": true
+   }
+  }
+ ],
+ "ocrRegeneratedFromAppPySha256": "688ee17c6f98add93bd91768be6eae085121d572f58e9cdb75e85f26cea7579b"
+}

@@ -5,9 +5,11 @@ import { supabase } from "../config/supabase";
 import { axiosClient } from "../api/axiosClient";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
-import { clearAppointmentReminders } from "../utils/appointmentReminders";
+import { clearAppointmentReminders, dismissDeliveredNotifications } from "../utils/appointmentReminders";
 import { clearVaccineReminders } from "../utils/vaccineReminders";
 import { clearQueryCache, setQueryCacheScope } from "../utils/queryCache";
+import { scanSync } from "../services/scanSync";
+import { subscribeServerAddress } from "../services/serverAddress";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -186,10 +188,16 @@ export const AuthProvider = ({ children }) => {
       }
     });
 
+    // A new Profile → Server address: retry a role lookup that failed against the old one.
+    const unsubscribeServer = subscribeServerAddress(() => {
+      if (roleFetchFailedRef.current && roleUserIdRef.current) retryProfileRole();
+    });
+
     return () => {
       subscription.unsubscribe();
       linkingSub.remove();
       appStateSub.remove();
+      unsubscribeServer();
       clearRoleRetry();
     };
   }, []);
@@ -273,6 +281,10 @@ export const AuthProvider = ({ children }) => {
     if (session?.access_token) {
       axiosClient.defaults.headers.common["Authorization"] =
         `Bearer ${session.access_token}`;
+      // Scans saved in the background upload only for the user who made them,
+      // with that user's token (set just above). Also retries any that waited
+      // for a sign-in / token refresh.
+      scanSync.setUser(userObj?.id || null);
       // A token refresh doesn't change who the user is — only the header —
       // unless the last role lookup failed and is still worth retrying.
       if (event !== "TOKEN_REFRESHED") {
@@ -281,6 +293,8 @@ export const AuthProvider = ({ children }) => {
         retryProfileRole();
       }
     } else {
+      // Queued scans stay on the device and sync when this user signs in again.
+      scanSync.setUser(null);
       delete axiosClient.defaults.headers.common["Authorization"];
       profileRequestId.current += 1;
       roleUserIdRef.current = null;
@@ -497,6 +511,12 @@ export const AuthProvider = ({ children }) => {
     }
     try {
       await clearVaccineReminders();
+    } catch (_err) {
+      // Same: best-effort.
+    }
+    // ...and the ones already delivered (still in the notification shade).
+    try {
+      await dismissDeliveredNotifications();
     } catch (_err) {
       // Same: best-effort.
     }

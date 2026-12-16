@@ -10,6 +10,7 @@ import { AuthProvider } from './src/context/AuthContext';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import AppNavigator from './src/navigation/AppNavigator';
 import ErrorBoundary from './src/components/ErrorBoundary';
+import AppUpdateHost from './src/components/AppUpdateHost';
 import { FullScreenLoader } from './src/ui/PawLoader';
 import { ToastProvider } from './src/ui/Toast';
 
@@ -42,6 +43,8 @@ function RootApp() {
       <ErrorBoundary>
         <AppNavigator />
       </ErrorBoundary>
+      {/* In-app updater (Android release builds only): banner + sheet over every screen. */}
+      <AppUpdateHost />
     </>
   );
 }

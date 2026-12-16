@@ -2,14 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, Alert, KeyboardAvoidingView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
-  FadeIn, FadeInDown, ZoomIn, interpolateColor, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming,
+  interpolateColor, useAnimatedStyle, useSharedValue, withTiming,
 } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { appointmentApi, vetApi } from "../../api/index";
 import {
   Screen, ScreenHeader, Card, Button, Input, Chip, Avatar, ErrorState, Skeleton, PawLoader, Mascot, SuccessBurst,
-  FadeInView, AnimatedPressable,
+  FadeInView, AnimatedPressable, usePressScale, enter, fadeIn, popCute,
 } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
 import { DAY_SHORT, describeDate, formatTime, formatDateTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
@@ -32,7 +32,7 @@ function StepHeader({ n, title, done, right }) {
     <View style={styles.stepHeader}>
       <View style={[styles.stepCircle, { backgroundColor: done ? theme.primary : theme.primaryLight }]}>
         {done ? (
-          <Animated.View key="done" entering={ZoomIn.springify().damping(12)}>
+          <Animated.View key="done" entering={popCute()}>
             <Ionicons name="checkmark" size={15} color={theme.onPrimary} />
           </Animated.View>
         ) : (
@@ -45,24 +45,18 @@ function StepHeader({ n, title, done, right }) {
   );
 }
 
-// Calendar day in the horizontal strip: colour fill animates in and the chip
-// gives a small "pop" when it becomes selected.
+// Calendar day in the horizontal strip: the colour fill cross-fades when it
+// becomes selected; pressing gives a subtle scale dip.
 function DateChip({ day, selected, onPress }) {
   const { theme, type, radius, motion } = useTheme();
   const info = describeDate(day.date);
   const none = day.slots.length === 0;
   const on = useSharedValue(selected ? 1 : 0);
-  const scale = useSharedValue(1);
-  const firstRun = useRef(true);
+  const { animatedStyle: pressStyle, handlers: pressHandlers } = usePressScale(0.96);
 
   useEffect(() => {
     on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
-    if (firstRun.current) {
-      firstRun.current = false;
-      return;
-    }
-    if (selected) scale.value = withSequence(withTiming(1.08, { duration: 110 }), withSpring(1, motion.springBouncy));
-  }, [selected, on, scale, motion.duration.base, motion.springBouncy]);
+  }, [selected, on, motion.duration.base]);
 
   const offBg = theme.surface;
   const onBg = theme.primary;
@@ -75,7 +69,6 @@ function DateChip({ day, selected, onPress }) {
   const boxStyle = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(on.value, [0, 1], [offBg, onBg]),
     borderColor: interpolateColor(on.value, [0, 1], [offBorder, onBg]),
-    transform: [{ scale: scale.value }],
   }));
   const mainStyle = useAnimatedStyle(() => ({ color: interpolateColor(on.value, [0, 1], [fgOff, fgOn]) }));
   const subStyle = useAnimatedStyle(() => ({ color: interpolateColor(on.value, [0, 1], [subOff, fgOn]) }));
@@ -84,12 +77,11 @@ function DateChip({ day, selected, onPress }) {
   return (
     <AnimatedPressable
       onPress={onPress}
-      onPressIn={() => { scale.value = withSpring(0.93, motion.spring); }}
-      onPressOut={() => { scale.value = withSpring(1, motion.springBouncy); }}
+      {...pressHandlers}
       accessibilityRole="button"
       accessibilityLabel={`${info.label}, ${none ? "no free slots" : `${day.slots.length} free slots`}`}
       accessibilityState={{ selected }}
-      style={[styles.dateChip, { borderRadius: radius.md, opacity: none && !selected ? 0.55 : 1 }, boxStyle]}
+      style={[styles.dateChip, { borderRadius: radius.md, opacity: none && !selected ? 0.55 : 1 }, boxStyle, pressStyle]}
     >
       <Animated.Text style={[type.caption, subStyle]}>{DAY_SHORT[info.dow]}</Animated.Text>
       <Animated.Text style={[type.h2, mainStyle]}>{info.day}</Animated.Text>
@@ -189,11 +181,11 @@ export default function BookAppointmentScreen({ navigation, route }) {
       <Screen pattern>
         <View style={styles.successWrap}>
           <View style={styles.successArt}>
-            <Animated.View entering={ZoomIn.springify().damping(14)} style={[styles.successBlob, { backgroundColor: theme.pastel.sky.bg }]}>
+            <Animated.View entering={popCute()} style={[styles.successBlob, { backgroundColor: theme.pastel.sky.bg }]}>
               <Mascot name="dog" size={120} />
             </Animated.View>
             <Animated.View
-              entering={ZoomIn.delay(220).springify().damping(10)}
+              entering={popCute(140)}
               style={[styles.successCheck, { backgroundColor: theme.primary, borderColor: theme.background }]}
             >
               <Ionicons name="checkmark" size={26} color={theme.onPrimary} />
@@ -201,16 +193,16 @@ export default function BookAppointmentScreen({ navigation, route }) {
             <SuccessBurst play={1} size={240} />
           </View>
 
-          <FadeInView delay={180} style={styles.successTexts}>
+          <Animated.View entering={enter(120)} style={styles.successTexts}>
             <Text style={[type.h2, styles.centerText, { color: theme.text }]}>
               {rescheduleId ? "Rescheduled" : "Appointment requested"}
             </Text>
             <Text style={[type.body, styles.centerText, { color: theme.textSecondary, marginTop: 6 }]}>
               The vet will confirm it shortly. We'll remind you before the visit.
             </Text>
-          </FadeInView>
+          </Animated.View>
 
-          <FadeInView delay={260} style={styles.fullWidth}>
+          <Animated.View entering={enter(160)} style={styles.fullWidth}>
             <Card tint="sky" elevated={false} style={{ marginTop: space.xl }}>
               <View style={styles.summaryLine}>
                 <Ionicons name="calendar" size={18} color={theme.pastel.sky.fg} />
@@ -242,7 +234,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
               onPress={() => navigation.goBack()}
               style={{ marginTop: space.sm }}
             />
-          </FadeInView>
+          </Animated.View>
         </View>
       </Screen>
     );
@@ -260,7 +252,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
       {selectedSlot && (
         <Animated.View
           key={selectedSlot.start}
-          entering={FadeInDown.springify().damping(18)}
+          entering={enter()}
           style={[styles.summary, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}
         >
           <Ionicons name="calendar" size={16} color={theme.primary} />
@@ -362,7 +354,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
               {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} width={92} height={38} radius={999} />)}
             </View>
           ) : day && day.slots.length ? (
-            <Animated.View key={day.date} entering={FadeIn.duration(260)}>
+            <Animated.View key={day.date} entering={fadeIn(0, 180)}>
               {groups.map((g) => (
                 <View key={g.key} style={styles.group}>
                   <View style={styles.groupHead}>

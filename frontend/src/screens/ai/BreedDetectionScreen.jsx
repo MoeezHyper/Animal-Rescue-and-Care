@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
-import { aiApi } from "../../api/index";
+import { aiApi, runDeviceFirst } from "../../api/index";
 import { Badge, Button, Screen, ScreenHeader } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
 import { invalidatePetsCache, invalidateAICache } from "../../utils/petHealthCache";
+import { backgroundSaver, useScanSaveStatus } from "../../services/scanSync";
+import { useOnDevicePrewarm } from "../../hooks/useOnDeviceAi";
 import {
   pickImageAsset,
   imageFilePart,
@@ -18,10 +20,13 @@ import {
   AnalyzingCard,
   ImageDropZone,
   InfoNote,
+  OnDeviceBadge,
   ResultCard,
   ResultHero,
+  SaveStatusNote,
   ScoreBar,
   TipBox,
+  UnsavedNote,
   confLabel,
   confTone,
 } from "./aiUi";
@@ -39,9 +44,16 @@ export default function BreedDetectionScreen({ navigation, route }) {
   const petEmoji = petType === "dog" ? "🐶" : "🐱";
   const [imageAsset, setImageAsset] = useState(null);
   const imageUri = imageAsset?.uri || null;
+  // Load the models while the screen is open and analyse a picked photo ahead of the tap.
+  useOnDevicePrewarm({ feature: "breed", species: petType, uri: imageUri });
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorNote, setErrorNote] = useState(null);
+  // On-device result the backend couldn't save (offline).
+  const [unsaved, setUnsaved] = useState(false);
+  // On-device result being saved in the background (services/scanSync).
+  const [saveId, setSaveId] = useState(null);
+  const save = useScanSaveStatus(saveId);
   const mountedRef = useRef(true);
   // Refs, not state: a fast double tap fires before `loading` re-renders.
   const analyzingRef = useRef(false);
@@ -63,6 +75,8 @@ export default function BreedDetectionScreen({ navigation, route }) {
         setImageAsset(asset);
         setResult(null);
         setErrorNote(null);
+        setUnsaved(false);
+        setSaveId(null);
       }
     } finally {
       pickingRef.current = false;
@@ -80,24 +94,44 @@ export default function BreedDetectionScreen({ navigation, route }) {
     analyzingRef.current = true;
     setResult(null);
     setErrorNote(null);
+    setUnsaved(false);
+    setSaveId(null);
     setLoading(true);
     try {
-      const formData = new FormData();
-      formData.append("image", imageFilePart(imageAsset, "pet"));
-      if (petId) formData.append("pet_id", petId);
-
-      const apiFn =
-        petType === "cat" ? aiApi.detectCatBreed : aiApi.detectDogBreed;
-      const response = await apiFn(formData);
-      const data = extractPrediction(response.data);
+      // On the phone when possible: the result shows at once and the photo +
+      // result are uploaded in the background, so the scan is saved (and the
+      // pet's breed updated) exactly as before. Otherwise the server analyses it.
+      const imagePart = imageFilePart(imageAsset, "pet");
+      const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
+        runOnDevice: (ondevice) => ondevice.detectBreed(petType, imageUri),
+        buildForm: () => {
+          const formData = new FormData();
+          formData.append("image", imagePart);
+          if (petId) formData.append("pet_id", petId);
+          return formData;
+        },
+        upload: petType === "cat" ? aiApi.detectCatBreed : aiApi.detectDogBreed,
+        keepUnsaved: true,
+        background: backgroundSaver({
+          endpoint: `ai/breed/${petType}`,
+          fileField: "image",
+          file: imagePart,
+          fields: { pet_id: petId },
+          meta: { predictionType: `breed_${petType}` },
+        }),
+      });
+      const data = response ? extractPrediction(response.data) : { ...deviceResult, engine: "device" };
       if (!data?.breed) {
         throw new Error("The AI service returned an unexpected response.");
       }
       // New scan saved, and the backend copies the breed onto the pet record —
       // drop both caches so Dashboard / Pet Detail / Nutrition pick it up.
       // Cache clearing is best-effort: it must not turn a successful scan into an error.
-      await Promise.all([invalidatePetsCache(), invalidateAICache(petId)]).catch(() => {});
+      // (A background save does this itself once it is stored.)
+      if (response) await Promise.all([invalidatePetsCache(), invalidateAICache(petId)]).catch(() => {});
       if (!mountedRef.current) return;
+      setUnsaved(Boolean(saveError));
+      setSaveId(queued?.id || null);
       setResult(data);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -217,6 +251,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
             titleColor={theme.text}
           >
             <Badge label={confLabel(topFraction)} tone={confTone(topFraction)} icon="pulse" />
+            <OnDeviceBadge result={result} />
           </ResultHero>
 
           {isMixed && (
@@ -277,7 +312,17 @@ export default function BreedDetectionScreen({ navigation, route }) {
             </View>
           )}
 
-          {petId && (
+          {saveId ? (
+            <SaveStatusNote
+              state={save.state}
+              message={save.message}
+              onRetry={save.retry}
+              onDiscard={save.discard}
+              savingLabel={petId ? "Saving… your pet's breed will be updated once it's saved" : undefined}
+              savedLabel={petId ? "Saved to your pet's profile and health history" : undefined}
+              offlineLabel={petId ? "Will save to history and update your pet's breed when you're back online" : undefined}
+            />
+          ) : petId && !unsaved && (
             <View style={[styles.savedRow, { backgroundColor: theme.successSoft, borderRadius: radius.md }]}>
               <Ionicons name="checkmark-circle" size={16} color={theme.success} />
               <Text style={[type.smallStrong, styles.flex1, { color: theme.text }]}>
@@ -285,6 +330,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
               </Text>
             </View>
           )}
+          {unsaved ? <UnsavedNote /> : null}
           <InfoNote>AI estimate from a single photo — a vet or DNA test gives the final word.</InfoNote>
         </ResultCard>
       )}

@@ -2,13 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Pressable, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
-  FadeInDown,
-  ZoomIn,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
-  withSequence,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useAuth } from "../../context/AuthContext";
@@ -21,6 +17,8 @@ import {
   AnimatedPressable,
   usePressScale,
   enteringFor,
+  enter,
+  popCute,
 } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
 
@@ -48,21 +46,17 @@ const ROLES = [
   },
 ];
 
-// Full-width selectable role card: fill + border animate, the icon pops and
-// the radio dot springs in when chosen.
+// Full-width selectable role card: fill + border cross-fade and the radio dot
+// eases in when chosen (no pop).
 function RoleCard({ role, selected, onPress, index, disabled }) {
   const { theme, type, radius, motion, shadow } = useTheme();
   const { animatedStyle, handlers } = usePressScale(0.97, disabled);
   const on = useSharedValue(selected ? 1 : 0);
-  const pop = useSharedValue(1);
   const p = theme.pastel[role.tone];
 
   useEffect(() => {
     on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
-    if (selected) {
-      pop.value = withSequence(withTiming(1.16, { duration: 120 }), withSpring(1, motion.springBouncy));
-    }
-  }, [selected, on, pop, motion.duration.base, motion.springBouncy]);
+  }, [selected, on, motion.duration.base]);
 
   const offBg = theme.surface;
   const onBg = theme.primaryLight;
@@ -72,14 +66,13 @@ function RoleCard({ role, selected, onPress, index, disabled }) {
     backgroundColor: interpolateColor(on.value, [0, 1], [offBg, onBg]),
     borderColor: interpolateColor(on.value, [0, 1], [offBorder, onBorder]),
   }));
-  const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
   const dotStyle = useAnimatedStyle(() => ({
     opacity: on.value,
     transform: [{ scale: on.value }],
   }));
 
   return (
-    <Animated.View entering={enteringFor(index, { delay: 300 })}>
+    <Animated.View entering={enteringFor(index, { delay: 100 })}>
       <AnimatedPressable
         onPress={onPress}
         disabled={disabled}
@@ -89,9 +82,9 @@ function RoleCard({ role, selected, onPress, index, disabled }) {
         accessibilityState={{ selected, checked: selected, disabled }}
         style={[styles.roleCard, { borderRadius: radius.lg }, shadow.sm, fillStyle, animatedStyle]}
       >
-        <Animated.View style={[styles.roleIcon, { backgroundColor: p.bg, borderRadius: radius.md }, iconStyle]}>
+        <View style={[styles.roleIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
           <Ionicons name={role.icon} size={24} color={p.fg} />
-        </Animated.View>
+        </View>
         <View style={styles.flex}>
           <Text style={[type.title, { color: selected ? theme.primary : theme.text }]}>{role.label}</Text>
           <Text style={[type.small, styles.roleDesc, { color: theme.textSecondary }]}>{role.desc}</Text>
@@ -134,27 +127,27 @@ export default function RoleSelectionScreen() {
       <View>
         <View style={styles.hero}>
           <Animated.View
-            entering={ZoomIn.springify().damping(14)}
+            entering={popCute()}
             style={[styles.halo, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft }]}
           >
             <Mascot name="paw" size={96} />
           </Animated.View>
           <Animated.Text
-            entering={FadeInDown.delay(120).springify().damping(18)}
+            entering={enter(40)}
             style={[type.h1, styles.center, { color: theme.text }]}
             accessibilityRole="header"
           >
             Almost There!
           </Animated.Text>
           <Animated.Text
-            entering={FadeInDown.delay(180).springify().damping(18)}
+            entering={enter(80)}
             style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
           >
             Tell us how you'll be using the Integrated Animal Welfare and Rescue System
           </Animated.Text>
         </View>
 
-        <Animated.View entering={FadeInDown.delay(240).springify().damping(18)} style={styles.listHead}>
+        <Animated.View entering={enter(100)} style={styles.listHead}>
           <PawIcon size={14} color={theme.primary} />
           <Text style={[type.smallStrong, styles.flex, { color: theme.textSecondary }]}>
             Pick the one that fits you best
@@ -175,7 +168,7 @@ export default function RoleSelectionScreen() {
         </View>
       </View>
 
-      <Animated.View entering={FadeInDown.delay(480).springify().damping(18)} style={styles.actions}>
+      <Animated.View entering={enter(160)} style={styles.actions}>
         <Button
           title={loading ? "Setting up…" : "Continue"}
           iconRight={loading ? undefined : "arrow-forward"}

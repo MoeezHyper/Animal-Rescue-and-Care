@@ -1,0 +1,62 @@
+{
+ "file": "textlayer-luna.pdf",
+ "is_pdf": true,
+ "seconds": 0.01,
+ "payload": {
+  "text": "Happy Paws Veterinary Clinic\n12 Canal Road, Lahore   |   Tel: 042-1234567\nVETERINARY EXAMINATION REPORT\nPet Name: Luna            Species: Feline\nBreed: Persian            Age: 3 yrs\nSex: Female (spayed)      Weight: 4.2 kg\nOwner Name: Ayesha Khan   Phone: 0300-1112233\nDate of Visit: 14/03/2026\nAttending Vet: Dr. Sara Malik, DVM\nChief Complaint: Sneezing and watery eyes for 3 days\nDiagnosis: Feline upper respiratory infection\nMedications\n1. Doxycycline 25 mg - once daily for 10 days\n2. L-Lysine 250 mg twice a day\n3. Saline eye drops 2 drops tid x 5 days\nVaccinations given: FVRCP, Rabies\nLab Results\nWBC: 14.2 x10^9/L\nHematocrit: 38 %\nGlucose 5.4 mmol/L\nFollow-up Date: 28 March 2026\nNotes: Keep indoors, encourage fluids.\nSignature: ____________",
+  "structured": {
+   "pet_name": "Luna",
+   "species": "Cat",
+   "breed": "Persian",
+   "age": "3 years",
+   "sex": "Female",
+   "weight_kg": 4.2,
+   "weight": "4.2 kg",
+   "owner_name": "Ayesha Khan",
+   "visit_date": "2026-03-14",
+   "vet_name": "Dr. Sara Malik",
+   "symptoms": "Sneezing and watery eyes for 3 days",
+   "diagnosis": "Feline upper respiratory infection",
+   "follow_up_date": "2026-03-28",
+   "notes": "Keep indoors, encourage fluids",
+   "clinic_name": "Happy Paws Veterinary Clinic",
+   "medications": [
+    {
+     "dosage": "25 mg",
+     "name": "Doxycycline",
+     "frequency": "once daily",
+     "duration": "10 days"
+    },
+    {
+     "dosage": "250 mg",
+     "name": "L-Lysine",
+     "frequency": "twice daily"
+    },
+    {
+     "dosage": "2 drops",
+     "name": "Saline eye drops",
+     "frequency": "three times daily",
+     "duration": "5 days"
+    }
+   ],
+   "vaccinations": [
+    "FVRCP",
+    "Rabies"
+   ],
+   "lab_results": {
+    "WBC": "14.2 x10^9/L",
+    "Hematocrit": "38 %",
+    "Glucose": "5.4 mmol/L"
+   }
+  },
+  "summary": "Luna (Persian cat, 3 years, 4.2 kg) was seen by Dr. Sara Malik at Happy Paws Veterinary Clinic on 14 March 2026. Diagnosis: Feline upper respiratory infection (presented with sneezing and watery eyes for 3 days). Prescribed Doxycycline 25 mg, L-Lysine 250 mg, Saline eye drops 2 drops and vaccinated against FVRCP, Rabies. Follow-up is due on 28 March 2026.",
+  "confidence": 1.0,
+  "pages": 1,
+  "page_sources": [
+   "text_layer"
+  ],
+  "truncated_pages": false
+ },
+ "raw_pages": [],
+ "prep_shapes": []
+}

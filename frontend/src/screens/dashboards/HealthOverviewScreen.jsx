@@ -2,7 +2,6 @@ import React, { useEffect, useState, useCallback } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import Animated, {
-  Easing,
   useAnimatedProps,
   useSharedValue,
   withDelay,
@@ -26,6 +25,7 @@ import {
   FullScreenLoader,
   FadeInView,
   Divider,
+  EASE,
 } from "../../ui";
 import { useCountUp } from "./DashboardKit";
 
@@ -58,7 +58,7 @@ const ConfidenceRing = ({ percent, color, track, size = 104, stroke = 11, childr
   const progress = useSharedValue(0);
 
   useEffect(() => {
-    progress.value = withDelay(150, withTiming(target, { duration: 900, easing: Easing.out(Easing.cubic) }));
+    progress.value = withDelay(80, withTiming(target, { duration: 500, easing: EASE.out }));
   }, [target, progress]);
 
   const animatedProps = useAnimatedProps(() => ({

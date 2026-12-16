@@ -33,7 +33,7 @@ function useSharedShimmer(active) {
     shimmerUsers += 1;
     if (shimmerUsers === 1) {
       shimmer.value = 0;
-      shimmer.value = withRepeat(withTiming(1, { duration: 1250, easing: Easing.inOut(Easing.quad) }), -1, false);
+      shimmer.value = withRepeat(withTiming(1, { duration: 1400, easing: Easing.inOut(Easing.quad) }), -1, false);
     }
     return () => {
       shimmerUsers -= 1;

@@ -1,0 +1,344 @@
+# Builds a signed Android release APK after the tests pass and publishes it as a GitHub Release with an
+# update.json manifest. The app's in-app updater reads:
+#   https://github.com/<owner>/<repo>/releases/latest/download/update.json
+# One-time setup and how it works: docs/ANDROID_RELEASES.md
+#
+# Repo SECRETS (Settings -> Secrets and variables -> Actions -> Secrets):
+#   EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY        (already used by ios-ipa.yml)
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# Repo VARIABLES (... -> Variables):
+#   ANDROID_CERT_SHA256          SHA-256 of the release certificate (colons allowed); the build is refused
+#                                when the APK is signed with anything else
+#   EXPO_PUBLIC_API_URL          optional: default backend URL baked into the app. When unset, the app starts
+#                                with the emulator address and the user sets Profile -> Server address
+#   MIN_SUPPORTED_VERSION_CODE   optional: installs below this versionCode get a required update (default 0)
+#
+# Everything EXPO_PUBLIC_* ends up inside the APK, and releases of a public repo can be downloaded by anyone
+# without signing in. Only ever use the public Supabase anon key here.
+#
+# Push to main -> tests -> (if frontend/ changed since the last release) build + publish.
+# Manual run (Actions -> Run workflow): on main it builds and publishes; on any other branch it is a DRY RUN that
+# uploads the APK + update.json as a workflow artifact instead (use abi=x86_64 for emulator tests).
+
+name: Android release (APK + in-app update)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'ai-services/**'
+      - '.github/workflows/ios-ipa.yml'
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: CPU architecture(s). Only arm64-v8a builds on main are published; others are dry-run artifacts.
+        type: choice
+        default: arm64-v8a
+        options: [arm64-v8a, x86_64, 'arm64-v8a,x86_64']
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false   # never kill a half-uploaded release; a newer queued run replaces an older queued one
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      app_changed: ${{ steps.changes.outputs.app_changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # no token left in .git/config while npm/gradle run
+
+      - name: Did the app change since the last release?
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -u
+          if [ "$EVENT" != "push" ]; then echo "app_changed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Base = commit of the currently published release (so a frontend change whose build failed is not skipped).
+          BASE=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json" 2>/dev/null | jq -r '.commit // empty' || true)
+          [ -n "$BASE" ] || BASE="$BEFORE"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git fetch --depth=1 origin "$BASE" 2>/dev/null && \
+             git diff --quiet "$BASE" HEAD -- frontend .github/workflows/android-release.yml; then
+            echo "app_changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          npm ci
+          npm test
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          chmod +x node_modules/hermes-compiler/hermesc/linux64-bin/hermesc
+
+      - name: Frontend tests (on-device AI, bundle, hermes, scan queue, inbox, updater, server address)
+        working-directory: frontend
+        run: node test-ondevice/run.js
+
+      - name: Notification host tests
+        working-directory: frontend
+        env:
+          TZ: Asia/Karachi
+        run: node test-notifications/run.mjs
+
+  build:
+    needs: test
+    if: needs.test.outputs.app_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write          # gh release create / delete
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      EXPO_PUBLIC_UPDATE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/update.json
+      EXPO_NO_TELEMETRY: 1
+      EXPO_NO_GIT_STATUS: 1
+      CI: 1
+      REPO_URL: https://github.com/${{ github.repository }}
+      GH_REPO: ${{ github.repository }}
+      ABI: ${{ inputs.abi || 'arm64-v8a' }}
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && (inputs.abi || 'arm64-v8a') == 'arm64-v8a' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # commit messages since the previous release (release notes)
+          persist-credentials: false   # gh uses GH_TOKEN explicitly; keep the token out of .git/config
+          filter: blob:none       # history without old file contents (the models are large)
+
+      - name: Free disk space (C++ build + NDK need room)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          df -h /
+
+      - name: Check secrets and variables
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CERT: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          missing=""
+          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_ANON_KEY KS KS_PASS KEY_ALIAS KEY_PASS CERT; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          [ -z "$missing" ] || { echo "::error::Missing secrets/variables:$missing (see docs/ANDROID_RELEASES.md)"; exit 1; }
+          if [ -z "$EXPO_PUBLIC_API_URL" ]; then
+            echo "::notice::EXPO_PUBLIC_API_URL is not set: the app starts with the emulator address; set Profile -> Server address on the phone."
+          fi
+          echo "ABI=$ABI PUBLISH=$PUBLISH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4   # caches ~/.gradle (deps, wrapper)
+
+      - name: Install JS dependencies
+        run: |
+          npm ci
+          chmod +x node_modules/hermes-compiler/hermesc/linux64-bin/hermesc
+
+      - name: Android NDK + CMake that RN expects
+        run: |
+          NDK=$(sed -n 's/^ndkVersion = "\(.*\)"/\1/p' node_modules/react-native/gradle/libs.versions.toml)
+          [ -n "$NDK" ] || { echo "::error::ndkVersion not found"; exit 1; }
+          echo "NDK $NDK"
+          # (yes || true): GitHub's bash runs with -o pipefail, and `yes` dies of SIGPIPE (141) when sdkmanager exits.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK" "cmake;3.22.1" > /dev/null
+          ls "$ANDROID_HOME/ndk/$NDK/source.properties" "$ANDROID_HOME/cmake/3.22.1/bin/cmake"
+
+      - name: Version (CI workspace only, not committed)
+        id: ver
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const [maj, min] = j.expo.version.split(".");
+            const run = Number(process.env.RUN);
+            j.expo.version = `${maj}.${min}.${run}`;
+            j.expo.android.versionCode = 1000 + run;
+            fs.writeFileSync("app.json", JSON.stringify(j, null, 2));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,
+              `name=${j.expo.version}\ncode=${j.expo.android.versionCode}\ntag=v${j.expo.version}\n`);
+          '
+          cat "$GITHUB_OUTPUT"
+
+      - name: Generate the native Android project (CNG)
+        run: |
+          # The local .env is not in git; the EXPO_PUBLIC_* values come from the job env.
+          # usesCleartextTraffic (a LAN http:// backend) comes from expo-build-properties in app.json.
+          npx expo prebuild --platform android --clean --no-install
+          chmod +x android/gradlew
+
+      - name: Gradle memory for the 16 GB runner
+        run: |
+          mkdir -p ~/.gradle
+          printf '\norg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8\n' >> ~/.gradle/gradle.properties
+
+      - name: Build signed release APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS_FILE="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$KS_FILE"' EXIT
+          # Strip CR/LF/spaces a pasted secret may carry (GNU base64 -d rejects them).
+          printf '%s' "$KS_B64" | tr -d '\r\n\t ' | base64 -d > "$KS_FILE"
+          cd android
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures="$ABI" \
+            -Pandroid.injected.signing.store.file="$KS_FILE" \
+            -Pandroid.injected.signing.store.password="$KS_PASS" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASS" \
+            --stacktrace 2>&1 | tee ../gradle.log
+
+      - name: Verify APK (signature, version, JS bundle, models, ABI, cleartext)
+        env:
+          CERT: ${{ vars.ANDROID_CERT_SHA256 }}
+          CODE: ${{ steps.ver.outputs.code }}
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | tee certs.txt
+          GOT=$(sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' certs.txt | tr -d ': ' | tr 'A-F' 'a-f')
+          WANT=$(echo "$CERT" | tr -d ': ' | tr 'A-F' 'a-f')
+          [ -n "$GOT" ] && [ "$GOT" = "$WANT" ] || { echo "::error::APK is not signed with the release key"; exit 1; }
+          "$BT/aapt2" dump badging "$APK" > badging_full.txt   # no `| head`: SIGPIPE + pipefail would fail the step
+          head -1 badging_full.txt | tee badging.txt
+          grep -q "name='com.animalrescue.care'" badging.txt
+          grep -q "versionCode='$CODE'" badging.txt || { echo "::error::versionCode is not $CODE"; exit 1; }
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          grep -Eq 'usesCleartextTraffic\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)' manifest.txt || { echo "::error::usesCleartextTraffic is not true"; exit 1; }
+          grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' manifest.txt || { echo "::error::REQUEST_INSTALL_PACKAGES missing"; exit 1; }
+          python3 - "$APK" "$ABI" <<'EOF'
+          import os, sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1]); names = z.namelist()
+          assert "assets/index.android.bundle" in names, "JS bundle missing (release would need Metro)"
+          sizes = {i.file_size for i in z.infolist()}
+          d = "assets/models"
+          missing = [f for f in os.listdir(d) if f.endswith(".tflite") and os.path.getsize(os.path.join(d, f)) not in sizes]
+          assert not missing, f"models not packaged: {missing}"
+          abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/")})
+          assert abis == sorted(sys.argv[2].split(",")), abis
+          print("ok: bundle, all .tflite models, abis", abis)
+          EOF
+          ls -l "$APK"
+
+      - name: Release notes (commit messages since the previous release)
+        run: |
+          set -euo pipefail
+          PREV=$(curl -fsSL "$REPO_URL/releases/latest/download/update.json" 2>/dev/null | jq -r '.commit // empty' || true)
+          if [ -n "$PREV" ] && git cat-file -e "$PREV^{commit}" 2>/dev/null && git merge-base --is-ancestor "$PREV" HEAD; then
+            git log -n 40 --no-merges --pretty='- %s' "$PREV..HEAD" > notes.md
+          fi
+          [ -s notes.md ] || git log -1 --pretty='- %s' > notes.md
+          cat notes.md
+
+      - name: Write update.json
+        id: manifest
+        env:
+          CERT: ${{ vars.ANDROID_CERT_SHA256 }}
+          MIN_SUPPORTED: ${{ vars.MIN_SUPPORTED_VERSION_CODE || '0' }}
+          V: ${{ steps.ver.outputs.name }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          CODE: ${{ steps.ver.outputs.code }}
+        run: |
+          set -euo pipefail
+          OUT="animal-rescue-$V.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$OUT"
+          node scripts/make-update-json.js --apk "$OUT" --version-name "$V" \
+            --version-code "$CODE" --tag "$TAG" --commit "$GITHUB_SHA" \
+            --cert "$CERT" --url "$REPO_URL/releases/download/$TAG/$OUT" \
+            --notes-url "$REPO_URL/releases/tag/$TAG" --notes-file notes.md \
+            --min-supported "$MIN_SUPPORTED" --out update.json
+          echo "apk=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          CODE: ${{ steps.ver.outputs.code }}
+          V: ${{ steps.ver.outputs.name }}
+          APK_FILE: ${{ steps.manifest.outputs.apk }}
+        run: |
+          set -euo pipefail
+          # Never move "latest" backwards (e.g. a re-run of an old run).
+          CUR=$(curl -fsSL "$REPO_URL/releases/latest/download/update.json" 2>/dev/null | jq -r '.versionCode // 0' || echo 0)
+          if [ "${CUR:-0}" -gt "$CODE" ]; then echo "::error::latest release is versionCode $CUR > $CODE"; exit 1; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --cleanup-tag -y; fi   # re-run of this run
+          { cat notes.md; printf '\nInstall: download %s on the phone (first install only); afterwards the app updates itself.\n' "$APK_FILE"; } > release-body.md
+          # With assets, gh creates a draft, uploads, then publishes: latest/download/update.json never points
+          # at a release without its APK.
+          gh release create "$TAG" "$APK_FILE" update.json \
+            --target "$GITHUB_SHA" --latest \
+            --title "Animal Rescue $V" \
+            --notes-file release-body.md
+          # Keep only the 10 newest updater releases (v<major>.<minor>.<run> tags).
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | [.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] | .[10:] | .[].tagName' | \
+            xargs -r -I{} gh release delete {} --cleanup-tag -y
+
+      - name: Dry run - upload APK + update.json as an artifact
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-dry-run-${{ steps.ver.outputs.name }}-${{ env.ABI }}
+          path: |
+            frontend/animal-rescue-*.apk
+            frontend/update.json
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: gradle-log
+          path: frontend/gradle.log
+          retention-days: 7

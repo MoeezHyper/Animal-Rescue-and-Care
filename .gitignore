@@ -46,3 +46,9 @@ frontend/.env
 backend/.env
 ai-services/.env
 database_schema.sql
+# Android release signing keys and build outputs (never commit; see docs/ANDROID_RELEASES.md)
+*.jks
+*.p12
+*.keystore
+*.apk
+*.aab

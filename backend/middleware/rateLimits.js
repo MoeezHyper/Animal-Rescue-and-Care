@@ -37,4 +37,11 @@ const reportLimiter = createRateLimiter({
   message: 'Too many reports in a short time. Please wait a few minutes and try again.',
 });
 
-module.exports = { emailCheckLimiter, aiLimiter, ocrLimiter, donationLimiter, reportLimiter };
+// Inbox read-state pushes: the app debounces them (~1.5 s), so this only stops a runaway client.
+const readStateLimiter = createRateLimiter({
+  windowMs: MINUTE,
+  max: 60,
+  message: 'Too many updates in a short time. Please wait a minute.',
+});
+
+module.exports = { emailCheckLimiter, aiLimiter, ocrLimiter, donationLimiter, reportLimiter, readStateLimiter };

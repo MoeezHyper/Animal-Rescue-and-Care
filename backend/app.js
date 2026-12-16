@@ -18,6 +18,7 @@ const nutritionRoutes = require('./routes/nutrition');
 const ocrRoutes = require('./routes/ocr');
 const aiRoutes = require('./routes/ai');
 const adminRoutes = require('./routes/admin');
+const notificationRoutes = require('./routes/notifications');
 const { health } = require('./controllers/healthController');
 const { describeError, logError } = require('./utils/http');
 const { MAX_FILE_MB } = require('./middleware/upload');
@@ -90,6 +91,7 @@ app.use('/api/nutrition', nutritionRoutes);
 app.use('/api/ocr', ocrRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

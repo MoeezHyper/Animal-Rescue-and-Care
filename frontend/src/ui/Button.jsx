@@ -1,4 +1,4 @@
-// Button with a springy press, icons and a paw-spinner loading state.
+// Button with a subtle press dip, icons and a paw-spinner loading state.
 //   <Button title="Save" onPress={save} loading={saving} />
 //   <Button title="Cancel" variant="secondary" size="sm" onPress={…} />
 //   <Button title="Add pet" icon="add-circle" onPress={…} />           (Ionicons name)
@@ -37,7 +37,7 @@ export const Button = ({
 }) => {
   const { theme, font, radius, shadow } = useTheme();
   const inactive = disabled || loading;
-  const { animatedStyle, handlers } = usePressScale(0.95, inactive);
+  const { animatedStyle, handlers } = usePressScale(0.97, inactive);
   const sz = SIZES[size] || SIZES.md;
 
   const V = {

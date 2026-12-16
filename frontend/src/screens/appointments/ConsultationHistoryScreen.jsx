@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { appointmentApi } from "../../api/index";
-import { Screen, ScreenHeader, Card, Button, Badge, EmptyState, ErrorState, SkeletonList, PawIcon, AnimatedListItem } from "../../ui";
+import { Screen, ScreenHeader, Card, Button, Badge, EmptyState, ErrorState, SkeletonList, PawIcon, AnimatedListItem, enter, timingConfig } from "../../ui";
 import { formatDate, describeDate } from "../../utils/appointmentFormat";
 import { errorMessage } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
@@ -13,9 +13,9 @@ import { qk, TTL } from "../../utils/queryKeys";
 
 // Chevron that rotates smoothly when its card opens/closes.
 function Chevron({ open }) {
-  const { theme, motion } = useTheme();
+  const { theme } = useTheme();
   const r = useSharedValue(open ? 180 : 0);
-  useEffect(() => { r.value = withSpring(open ? 180 : 0, motion.spring); }, [open, r, motion.spring]);
+  useEffect(() => { r.value = withTiming(open ? 180 : 0, timingConfig(200)); }, [open, r]);
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
   return (
     <Animated.View style={style}>
@@ -124,7 +124,7 @@ export default function ConsultationHistoryScreen({ navigation, route }) {
                     <Badge size="sm" tone="butter" icon="calendar-outline" label={`Follow-up ${describeDate(h.follow_up_date).label}`} style={{ marginTop: space.sm }} />
                   )}
                   {open && (
-                    <Animated.View entering={FadeInDown.duration(240)} style={[styles.details, { borderTopColor: theme.border }]}>
+                    <Animated.View entering={enter()} style={[styles.details, { borderTopColor: theme.border }]}>
                       {!!h.reason && <Field icon="document-text-outline" label="Reason" value={h.reason} />}
                       {!!h.prescription && <Field icon="medical-outline" label="Prescription" value={h.prescription} />}
                       {!!h.notes && <Field icon="reader-outline" label="Notes" value={h.notes} />}

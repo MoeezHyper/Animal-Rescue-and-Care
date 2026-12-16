@@ -3,8 +3,6 @@ import { View, Text, StyleSheet, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
   FadeIn,
-  FadeInDown,
-  ZoomIn,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
@@ -21,6 +19,9 @@ import {
   FullScreenLoader,
   SuccessBurst,
   PawIcon,
+  enter,
+  fadeIn,
+  popCute,
 } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
 
@@ -71,7 +72,7 @@ function PasswordStrength({ password }) {
           const ok = r.test(password);
           return (
             <View key={r.key} style={styles.rule}>
-              <Animated.View key={ok ? "ok" : "no"} entering={ZoomIn.springify().damping(12)}>
+              <Animated.View key={ok ? "ok" : "no"} entering={fadeIn(0, 120)}>
                 <Ionicons
                   name={ok ? "checkmark-circle" : "ellipse-outline"}
                   size={15}
@@ -166,11 +167,11 @@ export default function ResetPasswordScreen({ navigation }) {
   if (done || passwordResetCompleted)
     return (
       <Screen edges={["top", "bottom"]} pattern contentContainerStyle={styles.centerScreen}>
-        <Animated.View entering={FadeInDown.springify().damping(18)} style={styles.stretch}>
+        <Animated.View entering={enter()} style={styles.stretch}>
           <Card padding={24} style={styles.successCard}>
             <View style={styles.badgeWrap}>
               <Animated.View
-                entering={ZoomIn.delay(120).springify().damping(11)}
+                entering={popCute()}
                 style={[styles.successBadge, { backgroundColor: theme.successSoft, borderColor: theme.primarySoft }]}
               >
                 <Ionicons name="checkmark" size={40} color={theme.success} />
@@ -215,7 +216,7 @@ export default function ResetPasswordScreen({ navigation }) {
     <Screen edges={["top", "bottom"]} pattern>
       <View style={styles.hero}>
         <Animated.View
-          entering={ZoomIn.springify().damping(13)}
+          entering={popCute()}
           style={[
             styles.heroBubble,
             { backgroundColor: theme.pastel.sky.bg, borderColor: theme.pastel.sky.border, borderRadius: radius.xxl },
@@ -223,28 +224,28 @@ export default function ResetPasswordScreen({ navigation }) {
         >
           <Ionicons name="lock-closed-outline" size={44} color={theme.pastel.sky.fg} />
           <Animated.View
-            entering={ZoomIn.delay(260).springify().damping(10)}
+            entering={popCute(140)}
             style={[styles.heroBadge, { backgroundColor: theme.surface, borderColor: theme.pastel.sky.border }]}
           >
             <PawIcon size={16} color={theme.primary} heart />
           </Animated.View>
         </Animated.View>
         <Animated.Text
-          entering={FadeInDown.delay(120).springify().damping(18)}
+          entering={enter(40)}
           style={[type.h1, styles.center, { color: theme.text }]}
           accessibilityRole="header"
         >
           Reset Password
         </Animated.Text>
         <Animated.Text
-          entering={FadeInDown.delay(170).springify().damping(18)}
+          entering={enter(80)}
           style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
         >
           Choose a strong new password to keep your account safe.
         </Animated.Text>
       </View>
 
-      <Animated.View entering={FadeInDown.delay(230).springify().damping(18)}>
+      <Animated.View entering={enter(120)}>
         <Card padding={18} style={styles.formCard}>
           <Input
             label="New Password"

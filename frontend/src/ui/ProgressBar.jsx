@@ -1,4 +1,4 @@
-// Rounded progress bar that springs to its value.
+// Rounded progress bar that eases to its value (no overshoot).
 //   <ProgressBar value={raised / goal} />                     0..1
 //   <ProgressBar value={0.72} tone="peach" height={10} showPaw />
 // `showPaw` puts a tiny paw at the tip of the fill.
@@ -6,13 +6,13 @@
 // track (transform only — no per-frame width/layout changes).
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { PawIcon } from './Paw';
-import { spring } from './motion';
+import { EASE, timing } from './motion';
 
 export function ProgressBar({ value = 0, tone, color, height = 8, showPaw = false, style, accessibilityLabel }) {
-  const { theme, motion } = useTheme();
+  const { theme } = useTheme();
   const [w, setW] = useState(0);
   const pct = Math.max(0, Math.min(1, Number(value) || 0));
   const progress = useSharedValue(0);
@@ -21,8 +21,8 @@ export function ProgressBar({ value = 0, tone, color, height = 8, showPaw = fals
   const track = p ? p.bg : theme.primaryLight;
 
   useEffect(() => {
-    progress.value = withSpring(pct, spring(motion.springGentle));
-  }, [pct, progress, motion.springGentle]);
+    progress.value = withTiming(pct, timing(450, EASE.out));
+  }, [pct, progress]);
 
   const pawSize = Math.max(14, height * 2);
   const fillStyle = useAnimatedStyle(() => ({

@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import Animated from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
 import { aiApi, petApi } from "../api/index";
 import {
   AnimatedListItem,
-  Avatar,
   Badge,
   BackButton,
   Card,
@@ -13,16 +13,20 @@ import {
   EmptyState,
   ErrorState,
   FadeInView,
+  fadeIn,
   FullScreenLoader,
   PawPattern,
+  PetHeroAvatar,
   Screen,
   SectionTitle,
   SkeletonList,
   StatCard,
 } from "../ui";
-import { getCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
+import { getCachedAIPet, peekCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
 import { parseResult, parseServerDate } from "./ai/aiHelpers";
 import { getErrorMessage } from "../api/axiosClient";
+import { scanSync, usePendingPredictions } from "../services/scanSync";
+import { PendingSyncBadge } from "./ai/aiUi";
 
 // Health status → Badge look (labels unchanged).
 const HEALTH_LOOK = {
@@ -77,15 +81,23 @@ export default function PetDetailScreen({ navigation, route }) {
   const speciesLabel = isDog ? "Dog" : isCat ? "Cat" : petSpecies || "Pet";
   const petEmoji = isDog ? "🐶" : isCat ? "🐱" : "🐾";
 
-  const [history, setHistory] = useState([]);
+  // Decided synchronously on the first render: history already fresh in memory
+  // shows at once; anything else (AsyncStorage copy or a network fetch) starts
+  // on the loader, so the content never flashes before a cache miss is known.
+  const [initialHistory] = useState(() => peekCachedAIPet(petId));
+  const [serverHistory, setHistory] = useState(() => initialHistory || []);
+  // Scans of this pet analysed on the phone whose background save hasn't
+  // finished: shown first ("Waiting to sync"), then replaced by the saved row.
+  const pendingScans = usePendingPredictions(petId);
+  const history = useMemo(() => [...pendingScans, ...serverHistory], [pendingScans, serverHistory]);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadingHistory, setLoadingHistory] = useState(true);
-  const [isCacheMiss, setIsCacheMiss] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(initialHistory === null);
+  const [isCacheMiss, setIsCacheMiss] = useState(initialHistory === null);
   const [historyError, setHistoryError] = useState(null);
   // petBreed can be updated live after a breed scan — start from route params
   const [livePetBreed, setLivePetBreed] = useState(petBreed || null);
   const mountedRef = useRef(true);
-  const hasLoadedRef = useRef(false);
+  const hasLoadedRef = useRef(initialHistory !== null);
 
   // Use a ref so the listener always calls the latest version of loadHistory
   // without needing to re-register on every render.
@@ -118,6 +130,21 @@ export default function PetDetailScreen({ navigation, route }) {
     });
     return unsubscribe;
   }, [navigation, petId]);
+
+  // A background save for this pet finished: reload the history (the cache
+  // was invalidated) and the pet (a breed scan updates its breed).
+  useEffect(() => scanSync.subscribe((event) => {
+    if (event.type !== "saved" || event.entry?.kind !== "ai" || event.entry?.fields?.pet_id !== String(petId)) return;
+    if (loadHistoryRef.current) loadHistoryRef.current();
+    petApi
+      .getOne(petId)
+      .then((res) => {
+        if (!mountedRef.current || !res.data?.pet) return;
+        setPet(res.data.pet);
+        if (res.data.pet.breed) setLivePetBreed(res.data.pet.breed);
+      })
+      .catch(() => {});
+  }), [petId]);
 
   const loadHistory = async ({ forceRefresh = false } = {}) => {
     // ── 1. Try per-pet cache first (only when NOT force-refreshing) ────
@@ -290,6 +317,8 @@ export default function PetDetailScreen({ navigation, route }) {
 
   const heroTone = isDog ? "butter" : isCat ? "sky" : "mint";
   const hero = theme.pastel[heroTone];
+  // Species badge must contrast with the hero card (never the hero's own tone).
+  const speciesTone = isDog ? "peach" : isCat ? "lavender" : "sky";
   const healthLook = HEALTH_LOOK[healthStatus.label] || HEALTH_LOOK.Healthy;
   const highConfidence = history.filter((h) => (toNumber(h.confidence) || 0) >= 80).length;
 
@@ -306,10 +335,11 @@ export default function PetDetailScreen({ navigation, route }) {
           ]}
         >
           <PawPattern color={hero.fg} opacity={0.08} />
-          <Avatar
+          <PetHeroAvatar
             uri={petAvatar}
             name={petName}
             emoji={petAvatar ? undefined : petEmoji}
+            species={speciesKey}
             size={88}
             tone={heroTone}
             ring
@@ -317,11 +347,14 @@ export default function PetDetailScreen({ navigation, route }) {
           <Text style={[type.h1, styles.center, { color: theme.text, marginTop: 12 }]} accessibilityRole="header">
             {petName}{' '}
           </Text>
-          <View style={styles.badgeRow}>
+          {/* Badges fade in together, just after the avatar. */}
+          <Animated.View entering={fadeIn(160)} style={styles.badgeRow}>
             <Badge label={healthStatus.label} tone={healthLook.tone} icon={healthLook.icon} />
-            <Badge label={speciesLabel} tone={heroTone === "mint" ? "sky" : heroTone} />
-            {livePetBreed ? <Badge label={livePetBreed} tone="mint" icon="ribbon-outline" /> : null}
-          </View>
+            <Badge label={speciesLabel} tone={speciesTone} />
+            {livePetBreed ? (
+              <Badge label={livePetBreed} tone="mint" icon="ribbon-outline" />
+            ) : null}
+          </Animated.View>
         </View>
       </FadeInView>
 
@@ -421,6 +454,7 @@ export default function PetDetailScreen({ navigation, route }) {
                       {getResultSummary(h)}
                     </Text>
                     <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
+                    {h.pending ? <PendingSyncBadge state={h.syncState} style={styles.pendingBadge} /> : null}
                   </View>
                   {conf != null && (
                     <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
@@ -475,6 +509,7 @@ const styles = StyleSheet.create({
   histRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 10 },
   histBubble: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
   histEmoji: { fontSize: 20 },
+  pendingBadge: { marginTop: 4 },
   viewAll: {
     flexDirection: "row",
     alignItems: "center",

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, RefreshControl, KeyboardAvoidingView } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { donationApi } from "../../api/index";
@@ -23,6 +23,7 @@ import {
   PawLoader,
   SkeletonList,
   AnimatedListItem,
+  fadeIn,
 } from "../../ui";
 import ProgressBar from "./ProgressBar";
 import { CampaignSkeleton, toneForCategory } from "./donationUi";
@@ -71,7 +72,7 @@ export default function DonationManageScreen({ navigation }) {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
       <Screen scroll={false} padded={false} keyboard={false} header={header}>
-        <Animated.View key={tab} entering={FadeIn.duration(220)} style={styles.flex}>
+        <Animated.View key={tab} entering={fadeIn(0, 160)} style={styles.flex}>
           {tab === "overview" && <Overview />}
           {tab === "campaigns" && <Campaigns navigation={navigation} />}
           {tab === "donations" && <Donations navigation={navigation} />}

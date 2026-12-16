@@ -1,5 +1,5 @@
 // Animated "done!" check for form success states (pet added, appointment
-// booked, donation made). The green disc pops in, the tick springs in after
+// booked, donation made). The green disc pops in, the tick pops in after
 // it, a soft halo ripples out once and (by default) a SuccessBurst of paws and
 // hearts goes off around it. Plays once per trigger; static with OS Reduce
 // Motion. Transform + opacity only (UI thread).
@@ -44,7 +44,7 @@ export function SuccessCheck({ size = 72, play = true, burst = true, tone, style
     tick.value = 0;
     halo.value = 0;
     disc.value = withSpring(1, spring(motion.springPop));
-    tick.value = withDelay(140, withSpring(1, spring(motion.springPop)));
+    tick.value = withDelay(120, withSpring(1, spring(motion.springPop)));
     halo.value = withDelay(120, withTiming(1, timing(520, Easing.out(Easing.quad))));
     if (burst) setBurstKey((k) => k + 1);
   }, [play, reduceMotion, burst, disc, tick, halo, motion.springPop]);

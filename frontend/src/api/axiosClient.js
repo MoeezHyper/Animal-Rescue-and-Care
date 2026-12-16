@@ -1,24 +1,42 @@
 import axios from "axios";
-import { Platform } from "react-native";
 import { supabase } from "../config/supabase";
+import {
+  BUILD_API_URL,
+  DEFAULT_API_URL,
+  getApiBaseUrl,
+  isServerAddressLoaded,
+  subscribeServerAddress,
+  whenServerAddressLoaded,
+} from "../services/serverAddress";
 
-const LOCAL_API_URL =
-  Platform.OS === "android"
-    ? "http://10.0.2.2:5000/api"
-    : "http://localhost:5000/api";
-const API_URL = process.env.EXPO_PUBLIC_API_URL || LOCAL_API_URL;
-if (!process.env.EXPO_PUBLIC_API_URL) {
+// The backend base URL: the address set in Profile → Server address, else the
+// build-time EXPO_PUBLIC_API_URL, else the emulator/simulator alias.
+if (__DEV__ && !BUILD_API_URL) {
   // localhost only works on a simulator/emulator; a real device needs your PC's LAN IP.
-  console.warn(`EXPO_PUBLIC_API_URL is not set — falling back to ${LOCAL_API_URL}`);
+  console.warn(`EXPO_PUBLIC_API_URL is not set — falling back to ${DEFAULT_API_URL}`);
 }
-export const API_BASE_URL = API_URL;
+/**
+ * Base URL when the app started. Prefer getApiBaseUrl(): it follows a change made
+ * in Profile → Server address while the app is running.
+ */
+export const API_BASE_URL = getApiBaseUrl();
+export { getApiBaseUrl };
 
 export const axiosClient = axios.create({
-  baseURL: API_URL,
+  baseURL: API_BASE_URL,
   timeout: 30000,
 });
 
-axiosClient.interceptors.request.use((config) => {
+// A new Server address applies to the next request.
+subscribeServerAddress((url) => {
+  axiosClient.defaults.baseURL = url;
+});
+
+axiosClient.interceptors.request.use(async (config) => {
+  // Requests sent while the saved address is still being read (app start) wait
+  // for it briefly, so they never go to the build default by mistake.
+  if (!isServerAddressLoaded()) await whenServerAddressLoaded();
+  config.baseURL = getApiBaseUrl();
   // For FormData, React Native needs Content-Type "multipart/form-data" (it adds
   // the boundary itself). Without it axios falls back to x-www-form-urlencoded and
   // Android rejects the upload ("multipart != application/x-www-form-urlencoded").
@@ -94,19 +112,42 @@ export const refreshAccessToken = () => {
   return refreshPromise;
 };
 
+// Called after any request that got an HTTP response from the backend (the
+// network works again): the background scan queue uses it to retry offline saves.
+const networkSuccessListeners = new Set();
+export const addNetworkSuccessListener = (fn) => {
+  networkSuccessListeners.add(fn);
+  return () => networkSuccessListeners.delete(fn);
+};
+export const notifyNetworkSuccess = () => {
+  networkSuccessListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch (_e) {
+      // a listener must never break a request
+    }
+  });
+};
+
 // Response interceptor — retry once on 401 with a refreshed token, then unwrap errors nicely
 axiosClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    notifyNetworkSuccess();
+    return response;
+  },
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && original && !original._authRetried) {
+    // A background scan save (config.isCurrentUser, services/scanSync) is never
+    // re-sent with a token refreshed for a different signed-in user.
+    const sameUser = () => !original?.isCurrentUser || original.isCurrentUser();
+    if (error.response?.status === 401 && original && !original._authRetried && sameUser()) {
       original._authRetried = true;
       // The access token most likely expired (e.g. app resumed from background
       // before the auto-refresh ran). If the refresh token is also invalid,
       // supabase-js clears the session and emits SIGNED_OUT, which sends the
       // user back to Login via AuthContext.
       const token = await refreshAccessToken();
-      if (token) {
+      if (token && sameUser()) {
         axiosClient.defaults.headers.common["Authorization"] = `Bearer ${token}`;
         if (typeof original.headers?.set === "function") {
           original.headers.set("Authorization", `Bearer ${token}`);

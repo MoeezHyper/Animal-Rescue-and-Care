@@ -64,6 +64,16 @@ export const setCachedAIAll = (data) => setQueryData(qk.predictions(), data);
 /** Per-pet predictions (PetDetailScreen). @returns {Promise<Array|null>} */
 export const getCachedAIPet = (petId) => readFresh(qk.predictions(petId), TTL.predictions);
 
+/**
+ * Per-pet predictions already in memory and younger than their TTL, read
+ * synchronously (no AsyncStorage) — lets a screen pick its first frame.
+ * @returns {Array|null}
+ */
+export const peekCachedAIPet = (petId) => {
+  const entry = getQueryEntry(qk.predictions(petId));
+  return isFresh(entry, TTL.predictions) && Array.isArray(entry.data) ? entry.data : null;
+};
+
 /** @param {string} petId @param {Array} data */
 export const setCachedAIPet = (petId, data) => setQueryData(qk.predictions(petId), data);
 

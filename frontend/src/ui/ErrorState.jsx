@@ -8,9 +8,9 @@ import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { Mascot } from './Mascot';
 import { PawSpinner } from './PawLoader';
-import { AnimatedPressable, enteringFor, usePressScale } from './motion';
+import { AnimatedPressable, fadeIn, usePressScale } from './motion';
 
-const FADE_IN = enteringFor(0, { from: 'fade' });
+const FADE_IN = fadeIn(0);
 const RETRY_SLOP = { top: 6, bottom: 6, left: 4, right: 4 };
 
 export const ErrorState = ({
@@ -21,7 +21,7 @@ export const ErrorState = ({
   style,
 }) => {
   const { theme, type, radius } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94, retrying, { opacityTo: 0.8, disabledOpacity: 0.6 });
+  const { animatedStyle, handlers } = usePressScale(0.97, retrying, { opacityTo: 0.8, disabledOpacity: 0.6 });
 
   const retryButton = onRetry ? (
     <AnimatedPressable

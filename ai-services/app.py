@@ -1763,7 +1763,8 @@ _DATE_PATTERNS = [
     ('ymd', re.compile(r'(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)')),
     ('dmy', re.compile(r'(?<!\d)(\d{1,2})\s?[-/.]\s?(\d{1,2})\s?[-/.]\s?(\d{4}|\d{2})(?!\d)')),
     ('d_mon_y', re.compile(r'(?<!\d)(\d{1,2})(?:st|nd|rd|th)?[\s\-/.,]*' + _MONTH_RE + r'[\s\-/.,]*(\d{4}|\d{2})(?!\d)', re.I)),
-    ('mon_d_y', re.compile(_MONTH_RE + r'[\s\-/.,]*(\d{1,2})(?:st|nd|rd|th)?[\s,\-/.]*(\d{4}|\d{2})(?!\d)', re.I)),
+    # Day and year need a separator (or an ordinal suffix) so 'April 2025' isn't read as 20 April 2025.
+    ('mon_d_y', re.compile(_MONTH_RE + r'[\s\-/.,]*(\d{1,2})(?:(?:st|nd|rd|th)[\s,\-/.]*|[\s,\-/.]+)(\d{4}|\d{2})(?!\d)', re.I)),
 ]
 
 
@@ -1851,16 +1852,24 @@ _SECTION_FIELDS = ('medications', 'vaccinations', 'lab_results')
 _TEXT_FIELDS = ('diagnosis', 'symptoms', 'notes')
 
 
+# Common OCR character confusions, tolerated inside LABELS only (never in values):
+# l/I/i/1/| ('CIinic'), o/0 ('0wner'), m read as rn/rm ('Pet Narme').
+_LABEL_CONFUSABLE = {'l': '[il1|]', 'i': '[il1|]', 'o': '[o0]', 'm': '(?:m|rn|rm)'}
+_LABEL_KEY_TABLE = str.maketrans({'i': 'l', '1': 'l', '|': 'l', '0': 'o'})
+
+
 def _label_pattern(label):
     # Tolerate OCR spacing/punctuation noise inside multi-word labels.
-    parts = [re.escape(p) for p in re.split(r'[\s\-]+', label)]
+    parts = [''.join(_LABEL_CONFUSABLE.get(ch, re.escape(ch)) for ch in p) for p in re.split(r'[\s\-]+', label)]
     return r'[\s\-]*'.join(parts)
 
 
 def _label_key(label):
     # OCR often drops or adds spaces ("OwnerName", "Follow-upDate"), so labels
-    # are compared with all whitespace/hyphens removed.
-    return re.sub(r'[\s\-]+', '', label.lower())
+    # are compared with all whitespace/hyphens removed, and with the
+    # _LABEL_CONFUSABLE characters folded together.
+    key = re.sub(r'[\s\-]+', '', label.lower())
+    return re.sub(r'r[nm]', 'm', key).translate(_LABEL_KEY_TABLE)
 
 
 _LABEL_LOOKUP = {}
@@ -1882,7 +1891,7 @@ _SECTION_HEADER_WORDS = re.compile(
 )
 _DOSE_RE = re.compile(
     r'(?P<dose>\d+(?:[.,]\d+)?\s*(?:-\s*\d+(?:[.,]\d+)?\s*)?'
-    r'(?:mg|mcg|µg|ug|g|gm|ml|mL|cc|iu|IU|units?|drops?|tabs?|tablets?|caps?|capsules?|puffs?|sachets?|%)'
+    r'(?:mg|mng|mcg|µg|ug|g|gm|ml|mL|cc|iu|IU|units?|drops?|tabs?|tablets?|caps?|capsules?|puffs?|sachets?|%)'
     r'(?:\s*/\s*(?:kg|ml|tab))?)(?![A-Za-z])',
     re.I,
 )
@@ -1912,7 +1921,16 @@ _NOT_LAB_KEYS = re.compile(
     r'\b(tel|phone|mobile|cell|fax|contact|reg|registration|license|licence|id|no|number|invoice|'
     r'receipt|page|address|microchip|chip|serial|ref|mr|case|file|bill|amount|total|fee|price|'
     r'rs|pkr|time|signature|email|website|zip|postal)\b', re.I)
+# OCR reads a capital I as l, but no name starts with a lowercase l + consonant ('lqbal', 'lvermectin').
+_CAPITAL_I_RE = re.compile(r'\bl(?=[bcdfghjkmnpqrstvwxz])')
 _BULLET_RE = re.compile(r'^\s*(?:[-•*·>]+|\(?\d{1,2}[.)]|\(?[a-z][.)])\s*', re.I)
+# "Page 1 of 2" footers: never part of a field value (they used to end up in a Diagnosis).
+_PAGE_MARKER_RE = re.compile(r'^page\s*\d+(?:\s*(?:of|/)\s*\d+)?$', re.I)
+# Column headings of a prescription table ("Medicine   Dose   Frequency   Duration").
+_TABLE_HEADER_WORDS = {'medicine', 'medicines', 'medication', 'medications', 'drug', 'drugs', 'name', 'dose',
+                       'dosage', 'strength', 'frequency', 'freq', 'duration', 'route', 'qty', 'quantity',
+                       'instructions', 'directions', 'timing', 'remarks'}
+_DOSING_COLUMN_WORDS = {'dose', 'dosage', 'strength', 'frequency', 'freq', 'duration', 'route', 'qty', 'quantity'}
 
 
 def _clean_value(value):
@@ -1926,6 +1944,7 @@ def _clean_person(value):
     value = re.sub(r'\b(DVM|BVSc|BVMS|MRCVS|DVSc|MVSc|PhD|BVSC|D\.V\.M)\b\.?', '', value, flags=re.I)
     value = _clean_value(value)
     value = re.sub(r'^(dr)\.?\s*', 'Dr. ', value, flags=re.I)
+    value = _CAPITAL_I_RE.sub('I', value)
     return value[:60] if re.search(r'[A-Za-z]{2}', value) else ''
 
 
@@ -1965,8 +1984,11 @@ def _parse_weight(value):
 
 def _parse_age(value):
     value = _clean_value(re.split(r'\s{3,}', value)[0])
+    # "I month" / "lmonth": OCR reads a lone 1 before an age unit as I, l or |.
+    fixed = re.sub(r'^[Il|](?=\s*(?:years?|yrs?|months?|mths?|mos?|weeks?|wks?|days?)\b)', '1', _fix_ocr_digits(value),
+                   flags=re.I)
     match = re.search(r'(\d+(?:[.,]\d+)?)\s*(years?|yrs?|y|months?|mths?|mos?|m|weeks?|wks?|w|days?|d)\b\.?'
-                      r'(?:\s*(?:and\s*)?(\d+)\s*(months?|mths?|mos?|m)\b)?', _fix_ocr_digits(value), re.I)
+                      r'(?:\s*(?:and\s*)?(\d+)\s*(months?|mths?|mos?|m)\b)?', fixed, re.I)
     if not match:
         return value[:30] if re.search(r'\d', value) else ''
     units = {'y': 'years', 'yr': 'years', 'yrs': 'years', 'year': 'years', 'years': 'years',
@@ -2000,7 +2022,8 @@ def _parse_medication(line):
     dose = _DOSE_RE.search(_fix_ocr_digits(line))
     if dose:
         name = line[:dose.start()]
-        med['dosage'] = re.sub(r'\s+', ' ', dose.group('dose')).strip()
+        # 'mng' is a frequent OCR misreading of 'mg'.
+        med['dosage'] = re.sub(r'mng', 'mg', re.sub(r'\s+', ' ', dose.group('dose')).strip(), flags=re.I)
         rest = line[dose.end():]
     else:
         # No recognisable dose: name runs until the first frequency/duration word.
@@ -2011,7 +2034,7 @@ def _parse_medication(line):
     name = _clean_value(re.sub(r'\b(tab|tabs|tablet|cap|caps|capsule|inj|injection|syp|syrup)\.?\s*$', '', name.strip(), flags=re.I))
     if not name or not re.search(r'[A-Za-z]{3}', name) or len(name) > 50:
         return None
-    med['name'] = name
+    med['name'] = _CAPITAL_I_RE.sub('I', name)
     frequency = _parse_frequency(rest) or _parse_frequency(line)
     if frequency:
         med['frequency'] = frequency
@@ -2044,6 +2067,15 @@ def _is_section_header(line):
     if re.search(r'medic|prescri|treatment|drug|\brx\b', low):
         return 'medications'
     return None
+
+
+def _is_med_table_header(line):
+    """True for the column headings of a prescription table, which are not a medication."""
+    if re.search(r'\d', line):
+        return False
+    words = [w.lower() for w in re.findall(r'[A-Za-z]+', line)]
+    hits = [w for w in words if w in _TABLE_HEADER_WORDS]
+    return len(hits) >= 2 and 2 * len(hits) >= len(words) and any(w in _DOSING_COLUMN_WORDS for w in hits)
 
 
 def _split_labelled(line):
@@ -2173,9 +2205,15 @@ def extract_structured(lines):
         line = raw_line.strip()
         if not line:
             continue
+        if _PAGE_MARKER_RE.match(_clean_value(line)):
+            continuation = None
+            continue
         header = _is_section_header(line)
         if header:
             section, continuation = header, None
+            continue
+        if _is_med_table_header(line):
+            section, continuation = 'medications', None
             continue
         labelled, prefix = _split_labelled(line)
         if labelled:

@@ -20,10 +20,11 @@ import {
 import { formatRs, formatDateTime, methodLabel } from "../../utils/donationFormat";
 import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
 
-// Params: { receipt? (from POST /donations), donationId?, justPaid? }
+// Params: { receipt? (from POST /donations), donationId?, justPaid?,
+//           notified? (true only if the confirmation notification was posted) }
 export default function DonationReceiptScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
-  const { donationId, justPaid } = route.params || {};
+  const { donationId, justPaid, notified } = route.params || {};
   const [receipt, setReceipt] = useState(route.params?.receipt || null);
   const [donation, setDonation] = useState(null);
   const [loading, setLoading] = useState(!route.params?.receipt);
@@ -143,12 +144,14 @@ export default function DonationReceiptScreen({ navigation, route }) {
             </View>
             <SuccessBurst play={burst} size={220} />
           </View>
-          <FadeInView delay={120}>
+          <FadeInView delay={60}>
             <Text style={[type.display, styles.center, { color: theme.text }]}>Thank you!{' '}</Text>
           </FadeInView>
-          <FadeInView delay={180}>
+          <FadeInView delay={100}>
             <Text style={[type.body, styles.center, { color: theme.textSecondary, marginTop: space.xs }]}>
-              Your donation was received. A confirmation notification has been sent to this device.
+              {notified
+                ? "Your donation was received. A confirmation notification has been sent to this device."
+                : "Your donation was received. Your receipt is saved in My donations."}
             </Text>
           </FadeInView>
         </View>
@@ -156,7 +159,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
         <ScreenHeader title="Donation receipt" emoji="🧾" tone="sky" />
       )}
 
-      <FadeInView delay={justPaid ? 240 : 40}>
+      <FadeInView delay={justPaid ? 130 : 40}>
         <View style={[styles.ticket, { backgroundColor: theme.card, borderColor: theme.border, borderRadius: radius.lg }]}>
           <View style={styles.watermark} pointerEvents="none">
             <PawIcon size={120} color={theme.pattern} />
@@ -189,7 +192,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
         </View>
       </FadeInView>
 
-      <FadeInView delay={justPaid ? 320 : 100} style={styles.actions}>
+      <FadeInView delay={justPaid ? 160 : 80} style={styles.actions}>
         <Button title="Share receipt" icon="share-outline" variant="secondary" onPress={share} fullWidth />
         {justPaid ? (
           <>

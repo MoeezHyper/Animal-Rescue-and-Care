@@ -1,9 +1,9 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { Screen, ScreenHeader, SectionTitle, Card, ListRow, Divider, Mascot, FadeInView } from '../ui';
+import { Screen, ScreenHeader, SectionTitle, Card, ListRow, Divider, Mascot, FadeInView, fadeIn } from '../ui';
 
 /** Numbered step bubble for the formula walkthrough. */
 function StepBubble({ n }) {
@@ -81,7 +81,7 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
         <View style={[styles.hero, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft, borderRadius: radius.xl }]}>
           <View style={styles.flex1}>
             <Text style={[type.overline, { color: theme.primary }]}>Daily energy requirement</Text>
-            <Animated.Text entering={ZoomIn.delay(150).springify().damping(14)} style={[type.display, { color: theme.primary, marginTop: space.xs }]}>
+            <Animated.Text entering={fadeIn(120)} style={[type.display, { color: theme.primary, marginTop: space.xs }]}>
               {dailyCalorieTarget}
             </Animated.Text>
             <Text style={[type.bodyStrong, { color: theme.primary }]}>kcal / day</Text>

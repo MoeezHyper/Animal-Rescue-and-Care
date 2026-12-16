@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
 
 import { useTheme } from '../../context/ThemeContext';
@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { vaccinationApi } from '../../api/index';
 import {
   Screen, ScreenHeader, Card, Button, Input, Chip, FadeInView, AnimatedPressable, usePressScale, useToast,
+  enter, exitFade, fadeIn,
 } from '../../ui';
 import { invalidateVaccinationsCache } from '../../utils/petHealthCache';
 import { refreshVaccineReminders } from '../../utils/vaccineReminders';
@@ -46,7 +47,7 @@ function SuggestionBanner({ suggestion, applied, onPress }) {
   const { theme, type, radius } = useTheme();
   const { animatedStyle, handlers } = usePressScale(0.98);
   return (
-    <Animated.View entering={FadeInDown.springify().damping(18)} exiting={FadeOut.duration(150)}>
+    <Animated.View entering={enter()} exiting={exitFade()}>
       <AnimatedPressable
         onPress={onPress}
         {...handlers}
@@ -375,7 +376,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
         <Card index={3}>
           <FormSection icon="document-attach" tone="lavender" title="Certificate" hint="Certificate / vaccination card photo (optional)" />
           {previewUri ? (
-            <Animated.View key={previewUri} entering={ZoomIn.springify().damping(16)} style={styles.previewWrap}>
+            <Animated.View key={previewUri} entering={fadeIn(0, 200)} style={styles.previewWrap}>
               <Image
                 source={{ uri: previewUri }}
                 style={[styles.preview, { borderRadius: radius.md, backgroundColor: theme.surfaceAlt }]}

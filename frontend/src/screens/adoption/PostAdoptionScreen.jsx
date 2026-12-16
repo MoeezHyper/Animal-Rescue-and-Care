@@ -3,12 +3,13 @@ import {
   View, Text, StyleSheet, Image, Alert, Switch, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { ZoomIn, ZoomOut, LinearTransition } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../../context/ThemeContext';
 import { adoptionApi, petApi } from '../../api/index';
 import {
   Screen, ScreenHeader, Card, Button, Input, Chip, Badge, IconButton, useToast,
+  fadeIn, exitFade, layoutMove,
 } from '../../ui';
 import { PetPicker } from '../../components/PetPicker';
 import {
@@ -68,14 +69,16 @@ function ToggleRow({ icon, label, value, onChange }) {
   );
 }
 
-// One photo tile with a remove button; pops in/out.
+// One photo tile with a remove button; fades in/out and the row re-flows on
+// an eased curve. The translucent "ghost" tile (pet avatar placeholder) skips
+// the fades so its 0.6 opacity is never overridden by the animation.
 function PhotoTile({ uri, onRemove, cover, ghost }) {
   const { theme, radius } = useTheme();
   return (
     <Animated.View
-      entering={ZoomIn.springify().damping(16)}
-      exiting={ZoomOut.duration(160)}
-      layout={LinearTransition.springify().damping(18)}
+      entering={ghost ? undefined : fadeIn(0, 160)}
+      exiting={ghost ? undefined : exitFade(140)}
+      layout={layoutMove}
       style={[styles.photoWrap, ghost && { opacity: 0.6 }]}
     >
       <Image source={{ uri }} style={[styles.photo, { borderRadius: radius.md, backgroundColor: theme.surfaceAlt }]} />

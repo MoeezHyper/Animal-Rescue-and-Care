@@ -2,19 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Alert, Linking, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
-  FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming,
+  FadeIn, useAnimatedStyle, useSharedValue, withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { ocrApi } from '../api/index';
 import {
-  Screen, ScreenHeader, Button, Card, Input, Badge, Chip, EmptyState, ProgressBar, PawIcon,
-  Skeleton, SkeletonCard, SkeletonText, SuccessBurst, enteringFor, useToast,
+  Screen, ScreenHeader, Button, Card, Input, Badge, Chip, EmptyState, ProgressBar, PawIcon, PawSpinner,
+  Skeleton, SkeletonCard, SkeletonText, SuccessBurst, enteringFor, popCute, useToast,
 } from '../ui';
 import {
   RECORD_TYPES, TEXT_FIELDS, OCR_STATUS, recordEmoji, formatDate, isIsoDate, visibleStructured,
   formatMedication, medsToText, textToMeds, labsToText, textToLabs, isPdfRecord,
 } from '../utils/medicalRecords';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from '../utils/screenHelpers';
+import { toPendingRecord, useScanSaveStatus } from '../services/scanSync';
 
 const buildDraft = (record) => {
   const sd = visibleStructured(record?.structured_data);
@@ -109,12 +110,53 @@ function SubHeading({ icon, title, tone }) {
   );
 }
 
+// Save status of a report that was read on the phone and is still uploading.
+function SyncNotice({ state, message, onRetry, onDiscard }) {
+  const { theme, type } = useTheme();
+  const bad = state === 'failed' || state === 'dropped' || state === 'discarded';
+  const tone = bad ? 'rose' : 'butter';
+  const p = theme.pastel[tone];
+  const text = {
+    saving: 'Saving this report to your records…',
+    offline: "No connection right now — it will be saved to your records automatically when you're back online.",
+    auth: 'It will be saved to your records after you sign in again.',
+    failed: "Couldn't save this report to your records. Try again, or discard it.",
+    dropped: `This report couldn't be saved${message ? `: ${message}` : '.'}`,
+    discarded: 'This scan was discarded and will not be saved.',
+  }[state];
+  if (!text) return null;
+  return (
+    <Card tint={tone} index={1}>
+      <View style={styles.notice} accessibilityLiveRegion="polite">
+        {state === 'saving' ? (
+          <PawSpinner size={20} color={p.fg} />
+        ) : (
+          <Ionicons name={bad ? 'alert-circle' : 'cloud-offline-outline'} size={22} color={p.fg} />
+        )}
+        <Text style={[type.small, styles.flex, { color: p.fg }]}>{text}</Text>
+      </View>
+      {state === 'offline' || state === 'failed' ? (
+        <View style={styles.noticeActions}>
+          <Button title="Retry" icon="refresh" size="sm" onPress={onRetry} />
+          {state === 'failed' ? <Button title="Discard" icon="trash-outline" variant="secondary" size="sm" onPress={onDiscard} /> : null}
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
 export default function MedicalRecordDetailScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
   const toast = useToast();
-  const { recordId, record: initialRecord, justUploaded } = route.params || {};
-  const [record, setRecord] = useState(initialRecord || null);
-  const [loading, setLoading] = useState(!initialRecord);
+  const { recordId, record: initialRecord, justUploaded, pendingScanId } = route.params || {};
+  // A report read on the phone whose upload is still queued (services/scanSync):
+  // shown read-only from the local result until the saved record arrives.
+  const [pendingId, setPendingId] = useState(pendingScanId || null);
+  const sync = useScanSaveStatus(pendingId);
+  const [record, setRecord] = useState(
+    initialRecord || (pendingScanId && sync.entry ? toPendingRecord(sync.entry) : null),
+  );
+  const [loading, setLoading] = useState(!initialRecord && !pendingScanId);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => buildDraft(initialRecord));
@@ -155,6 +197,21 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
   }, [id, mounted]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Background save finished: swap in the saved record (editing, re-run OCR
+  // and the original document then work as usual).
+  const savedRecord = sync.state === 'saved' ? sync.outcome?.data?.record : null;
+  useEffect(() => {
+    if (!pendingId || !savedRecord?.id) return;
+    setRecord(savedRecord);
+    setPendingId(null);
+    setBurst((n) => n + 1);
+    navigation.setParams({ recordId: savedRecord.id, record: savedRecord, pendingScanId: undefined });
+  }, [pendingId, savedRecord, navigation]);
+  // Opened from the list before the local copy was passed in.
+  useEffect(() => {
+    if (pendingId && !record && sync.entry) setRecord(toPendingRecord(sync.entry));
+  }, [pendingId, record, sync.entry]);
 
   // A freshly scanned report gets a small celebration on the "saved" banner.
   useEffect(() => {
@@ -274,13 +331,18 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
     );
   }
   if (!record) {
+    // A queued scan that is no longer on this device (synced in an earlier
+    // session, or discarded) has nothing local to show.
+    const syncedEarlier = Boolean(pendingId) && !sync.entry;
     return (
       <Screen>
         <ScreenHeader title="Medical Record" compact />
         <EmptyState
           mascot="oops"
-          title={error || 'Record not found'}
-          message="The record may have been deleted, or the connection dropped."
+          title={syncedEarlier ? 'This scan is no longer waiting' : error || 'Record not found'}
+          message={syncedEarlier
+            ? 'It has been saved or discarded. Open it from your medical records list.'
+            : 'The record may have been deleted, or the connection dropped.'}
           action={(
             <View style={styles.emptyActions}>
               {id ? <Button title="Try again" icon="refresh" onPress={retry} /> : null}
@@ -295,6 +357,24 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
   const sd = visibleStructured(record.structured_data);
   const meta = record.structured_data?._meta || {};
   const status = OCR_STATUS[record.ocr_status] || OCR_STATUS.completed;
+  // Not saved yet: read-only until the queued upload completes.
+  const isPending = Boolean(pendingId);
+  const syncState = isPending ? sync.state : null;
+  const SYNC_BADGE = {
+    saving: { label: 'SAVING…', status: 'pending' },
+    offline: { label: 'WAITING TO SYNC', status: 'pending' },
+    auth: { label: 'WAITING TO SYNC', status: 'pending' },
+    failed: { label: 'NOT SAVED', status: 'failed' },
+    dropped: { label: 'NOT SAVED', status: 'failed' },
+    discarded: { label: 'DISCARDED', status: 'failed' },
+  };
+  const heroBadge = (isPending && SYNC_BADGE[syncState]) || status;
+  const confirmDiscard = () => {
+    Alert.alert('Discard this scan?', "This report hasn't been saved yet. It will be removed from this device and won't be added to your records.", [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => { if (sync.discard()) navigation.goBack(); } },
+    ]);
+  };
   const textRows = TEXT_FIELDS.filter(({ key }) => sd[key]);
   const meds = Array.isArray(sd.medications) ? sd.medications : [];
   const vaccs = Array.isArray(sd.vaccinations) ? sd.vaccinations : [];
@@ -341,20 +421,24 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
               ) : null}
             </View>
           </View>
-          <Badge label={status.label} status={status.status} dot style={{ marginTop: space.md }} />
+          <Badge label={heroBadge.label} status={heroBadge.status} dot style={{ marginTop: space.md }} />
         </Card>
+
+        {isPending && syncState && <SyncNotice state={syncState} message={sync.message} onRetry={sync.retry} onDiscard={confirmDiscard} />}
 
         {justUploaded && record.ocr_status === 'completed' && (
           <Card tint="mint" index={1}>
             <View style={styles.notice}>
               <View style={styles.noticeIconWrap} collapsable={false}>
-                <Animated.View entering={ZoomIn.delay(250).springify().damping(11)} style={[styles.noticeIcon, { backgroundColor: theme.primary }]}>
+                <Animated.View entering={popCute(160)} style={[styles.noticeIcon, { backgroundColor: theme.primary }]}>
                   <Ionicons name="checkmark" size={18} color={theme.onPrimary} />
                 </Animated.View>
                 <SuccessBurst play={burst} size={110} />
               </View>
               <Text style={[type.small, styles.flex, { color: theme.pastel.mint.fg }]}>
-                Report saved and read. Please check the details below and tap Edit to correct anything.
+                {isPending
+                  ? 'Report read on this device. Please check the details below — you can edit them once it is saved.'
+                  : 'Report saved and read. Please check the details below and tap Edit to correct anything.'}
               </Text>
             </View>
             {confidence != null && (
@@ -377,10 +461,12 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
             <View style={styles.notice}>
               <Ionicons name="alert-circle" size={22} color={theme.pastel.rose.fg} />
               <Text style={[type.small, styles.flex, { color: theme.pastel.rose.fg }]}>
-                Text could not be extracted from this document. Retry OCR, or tap Edit to enter the details by hand.
+                {isPending
+                  ? `${record.ocr_message ? `${record.ocr_message} ` : ''}Once the document is saved you can retry OCR or enter the details by hand.`
+                  : 'Text could not be extracted from this document. Retry OCR, or tap Edit to enter the details by hand.'}
               </Text>
             </View>
-            <Button title="Retry OCR" icon="refresh" onPress={reprocess} loading={reprocessing} size="sm" style={styles.noticeBtn} />
+            <Button title="Retry OCR" icon="refresh" onPress={reprocess} loading={reprocessing} disabled={isPending} size="sm" style={styles.noticeBtn} />
           </Card>
         )}
 
@@ -488,7 +574,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
             ) : null}
 
             <View style={styles.actions}>
-              <Button title="Edit" icon="create-outline" size="sm" onPress={startEdit} style={styles.actionBtn} />
+              <Button title="Edit" icon="create-outline" size="sm" onPress={startEdit} disabled={isPending} style={styles.actionBtn} />
               {record.document_url ? (
                 <Button
                   title={isPdfRecord(record) ? 'Open PDF' : 'Open Original'}
@@ -514,7 +600,11 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
                 style={{ marginBottom: space.sm }}
               />
             ) : null}
-            <Button title="Delete Record" icon="trash-outline" variant="danger" onPress={confirmDelete} loading={deleting} disabled={reprocessing} fullWidth />
+            {!isPending ? (
+              <Button title="Delete Record" icon="trash-outline" variant="danger" onPress={confirmDelete} loading={deleting} disabled={reprocessing} fullWidth />
+            ) : syncState && syncState !== 'saving' && syncState !== 'dropped' && syncState !== 'discarded' ? (
+              <Button title="Discard" icon="trash-outline" variant="danger" onPress={confirmDiscard} fullWidth />
+            ) : null}
             {meta.pages ? (
               <View style={styles.metaRow}>
                 <PawIcon size={12} color={theme.textMuted} />
@@ -610,6 +700,7 @@ const styles = StyleSheet.create({
   noticeIconWrap: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   noticeIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   noticeBtn: { alignSelf: 'flex-start', marginTop: 12 },
+  noticeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   confRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
   confTrack: { padding: 3 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },

@@ -13,16 +13,13 @@ import React, { useContext } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NavigationContext } from '@react-navigation/native';
-import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { Mascot } from './Mascot';
-import { AnimatedPressable, enteringFor, usePressScale } from './motion';
-
-const HEADER_ENTERING = enteringFor(0);
+import { AnimatedPressable, usePressScale } from './motion';
 
 export function BackButton({ onPress, label = 'Back', style }) {
   const { theme, type } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.94, false, { opacityTo: 0.75 });
+  const { animatedStyle, handlers } = usePressScale(0.95, false, { opacityTo: 0.75 });
   return (
     <AnimatedPressable
       onPress={onPress}
@@ -85,7 +82,8 @@ export function ScreenHeader({
           {right ? <View style={styles.right}>{right}</View> : null}
         </View>
       ) : null}
-      <Animated.View entering={HEADER_ENTERING} style={styles.titleRow}>
+      {/* No entrance of its own: the stack transition already moves the header. */}
+      <View style={styles.titleRow}>
         {icon ? (
           <View style={[styles.emojiBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
             <Ionicons name={icon} size={24} color={p.fg} />
@@ -104,7 +102,7 @@ export function ScreenHeader({
           ) : null}
         </View>
         {mascot ? <Mascot name={mascot} size={64} animated={false} /> : null}
-      </Animated.View>
+      </View>
     </View>
   );
 }

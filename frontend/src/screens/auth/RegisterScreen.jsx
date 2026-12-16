@@ -3,13 +3,9 @@ import { View, Text, StyleSheet, Pressable, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
   FadeIn,
-  FadeInDown,
-  ZoomIn,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
-  withSequence,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
@@ -24,6 +20,8 @@ import {
   AnimatedPressable,
   usePressScale,
   enteringFor,
+  enter,
+  fadeIn,
 } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
 
@@ -80,7 +78,7 @@ function PasswordStrength({ password }) {
           const ok = r.test(password);
           return (
             <View key={r.key} style={styles.rule}>
-              <Animated.View key={ok ? "ok" : "no"} entering={ZoomIn.springify().damping(12)}>
+              <Animated.View key={ok ? "ok" : "no"} entering={fadeIn(0, 120)}>
                 <Ionicons
                   name={ok ? "checkmark-circle" : "ellipse-outline"}
                   size={15}
@@ -98,21 +96,17 @@ function PasswordStrength({ password }) {
   );
 }
 
-// Selectable role tile: colour fill animates, icon pops and a check badge
-// appears when chosen.
+// Selectable role tile: colour fill and border cross-fade and a check badge
+// fades in when chosen (no pop).
 function RoleTile({ role, selected, onPress, index }) {
   const { theme, type, radius, motion } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.95);
+  const { animatedStyle, handlers } = usePressScale(0.97);
   const on = useSharedValue(selected ? 1 : 0);
-  const pop = useSharedValue(1);
   const p = theme.pastel[role.tone];
 
   useEffect(() => {
     on.value = withTiming(selected ? 1 : 0, { duration: motion.duration.base });
-    if (selected) {
-      pop.value = withSequence(withTiming(1.18, { duration: 120 }), withSpring(1, motion.springBouncy));
-    }
-  }, [selected, on, pop, motion.duration.base, motion.springBouncy]);
+  }, [selected, on, motion.duration.base]);
 
   const offBg = theme.surface;
   const onBg = theme.primaryLight;
@@ -122,10 +116,9 @@ function RoleTile({ role, selected, onPress, index }) {
     backgroundColor: interpolateColor(on.value, [0, 1], [offBg, onBg]),
     borderColor: interpolateColor(on.value, [0, 1], [offBorder, onBorder]),
   }));
-  const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
 
   return (
-    <Animated.View entering={enteringFor(index, { delay: 260 })} style={styles.roleCell}>
+    <Animated.View entering={enteringFor(index, { delay: 80 })} style={styles.roleCell}>
       <AnimatedPressable
         onPress={onPress}
         {...handlers}
@@ -134,9 +127,9 @@ function RoleTile({ role, selected, onPress, index }) {
         accessibilityState={{ selected, checked: selected }}
         style={[styles.roleTile, { borderRadius: radius.lg }, fillStyle, animatedStyle]}
       >
-        <Animated.View style={[styles.roleIcon, { backgroundColor: p.bg, borderRadius: radius.md }, iconStyle]}>
+        <View style={[styles.roleIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
           <Ionicons name={role.icon} size={22} color={p.fg} />
-        </Animated.View>
+        </View>
         <Text
           style={[type.smallStrong, styles.center, { color: selected ? theme.primary : theme.text }]}
           numberOfLines={1}
@@ -147,7 +140,7 @@ function RoleTile({ role, selected, onPress, index }) {
         </Text>
         {selected ? (
           <Animated.View
-            entering={ZoomIn.springify().damping(12)}
+            entering={fadeIn(0, 120)}
             style={[styles.check, { backgroundColor: theme.primary, borderColor: theme.surface }]}
           >
             <Ionicons name="checkmark" size={12} color={theme.onPrimary} />
@@ -271,7 +264,7 @@ export default function RegisterScreen({ navigation }) {
         mascot="heart"
       />
 
-      <Animated.View entering={FadeInDown.delay(100).springify().damping(18)}>
+      <Animated.View entering={enter(40)}>
         <Card padding={18} style={styles.card}>
           <Input
             label="Full Name"
@@ -323,7 +316,7 @@ export default function RegisterScreen({ navigation }) {
         </Card>
       </Animated.View>
 
-      <Animated.View entering={FadeInDown.delay(180).springify().damping(18)} style={styles.roleHead}>
+      <Animated.View entering={enter(80)} style={styles.roleHead}>
         <PawIcon size={14} color={theme.primary} />
         <Text style={[type.smallStrong, styles.flex, { color: theme.textSecondary }]}>I am a...</Text>
       </Animated.View>

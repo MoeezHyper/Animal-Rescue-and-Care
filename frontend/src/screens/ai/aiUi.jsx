@@ -10,14 +10,17 @@
 //   <ResultCard>, <ResultHero/>  animated result reveal
 //   <ScoreBar …/>                labelled animated confidence bar
 //   <TipBox/>, <InfoNote/>       advice box and small disclaimer row
+//   <OnDeviceBadge/>             marks a result computed on the phone
+//   <UnsavedNote/>               on-device result that couldn't be saved (offline)
+//   <SaveStatusNote …/>          background save of an on-device result (saving / saved / offline / failed)
+//   <PendingSyncBadge state/>    "Waiting to sync" marker in history lists
 import React, { useEffect } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
   Easing,
   FadeIn,
-  FadeInDown,
-  ZoomIn,
+  ReduceMotion,
   cancelAnimation,
   interpolate,
   useAnimatedStyle,
@@ -31,16 +34,23 @@ import Animated, {
 import { useTheme } from "../../context/ThemeContext";
 import {
   AnimatedPressable,
+  Badge,
+  Button,
   Card,
   FadeInView,
   Mascot,
   PawIcon,
   PawLoader,
+  PawSpinner,
   ProgressBar,
   Screen,
   ScreenHeader,
   SuccessBurst,
+  enter,
+  fadeIn,
   hexToRgba,
+  popCute,
+  useLoopActive,
   usePressScale,
 } from "../../ui";
 
@@ -48,8 +58,8 @@ import {
 export const confTone = (fraction) => (fraction >= 0.8 ? "mint" : fraction >= 0.6 ? "butter" : "rose");
 export const confLabel = (fraction) => (fraction >= 0.8 ? "High" : fraction >= 0.6 ? "Medium" : "Low");
 
-// A few gentle bobs on mount, then rest (no endless loops).
-function useBob(cycles = 3, enabled = true) {
+// Two gentle bobs on mount, then rest (no endless loops).
+function useBob(cycles = 2, enabled = true) {
   const reduceMotion = useReducedMotion();
   const v = useSharedValue(0);
   useEffect(() => {
@@ -121,10 +131,16 @@ export function AiSpeciesChoiceScreen({ navigation, route, emoji, title, subtitl
 function ScanSweep({ height }) {
   const { theme, shadow } = useTheme();
   const t = useSharedValue(0);
+  // Loops only while the screen is focused and Reduce Motion is off (battery).
+  const active = useLoopActive();
   useEffect(() => {
+    if (!active) {
+      cancelAnimation(t);
+      return undefined;
+    }
     t.value = withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.quad) }), -1, true);
     return () => cancelAnimation(t);
-  }, [t]);
+  }, [t, active]);
   const lineStyle = useAnimatedStyle(() => ({ transform: [{ translateY: t.value * (height - 4) }] }));
   return (
     <Animated.View
@@ -150,9 +166,9 @@ export function ImageDropZone({
   const { theme, type, radius } = useTheme();
   const p = theme.pastel[tone] || theme.pastel.lavender;
   const { animatedStyle, handlers } = usePressScale(0.98, disabled);
-  const bob = useBob(3, !uri);
+  const bob = useBob(2, !uri);
   const bobStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -bob.value * 6 }, { rotate: `${bob.value * -4}deg` }],
+    transform: [{ translateY: -bob.value * 4 }, { rotate: `${bob.value * -2}deg` }],
   }));
   const HEIGHT = 240;
 
@@ -168,7 +184,7 @@ export function ImageDropZone({
       >
         <Animated.View
           key={uri}
-          entering={ZoomIn.springify().damping(16)}
+          entering={fadeIn(0, 200)}
           style={[styles.previewWrap, { height: HEIGHT, borderRadius: radius.lg, borderColor: theme.border }]}
         >
           <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
@@ -243,7 +259,7 @@ function PulseRing({ active, delay, color, size }) {
 
 export function MicButton({ recording, onPress, disabled, accessibilityLabel, size = 104 }) {
   const { theme, shadow } = useTheme();
-  const { animatedStyle, handlers } = usePressScale(0.92, disabled);
+  const { animatedStyle, handlers } = usePressScale(0.94, disabled);
   const bg = recording ? theme.error : theme.primary;
   const fg = recording ? theme.onError : theme.onPrimary;
   return (
@@ -288,16 +304,20 @@ function WaveBar({ t, on, index, height, color }) {
 export function Waveform({ playing, color }) {
   const t = useSharedValue(0);
   const on = useSharedValue(0);
+  // The bars loop only while the screen is focused and Reduce Motion is off;
+  // otherwise they rest flat even while audio plays.
+  const loopActive = useLoopActive();
+  const bouncing = playing && loopActive;
   useEffect(() => {
-    if (playing) {
+    if (bouncing) {
       on.value = withTiming(1, { duration: 200 });
       t.value = 0;
       t.value = withRepeat(withTiming(1, { duration: 1300, easing: Easing.linear }), -1, false);
     } else {
-      on.value = withTiming(0, { duration: 200 });
+      on.value = withTiming(0, { duration: 200, reduceMotion: ReduceMotion.System });
       cancelAnimation(t);
     }
-  }, [playing, t, on]);
+  }, [bouncing, t, on]);
   useEffect(() => () => cancelAnimation(t), [t]);
   return (
     <View style={styles.waveRow} accessible={false} importantForAccessibility="no-hide-descendants">
@@ -327,7 +347,7 @@ export function AiNoticeCard({ title, message, tip, mascot = "oops", tone = "but
   const { theme, type, radius } = useTheme();
   const p = theme.pastel[tone] || theme.pastel.butter;
   return (
-    <Animated.View entering={FadeInDown.springify().damping(16)} accessibilityRole="alert">
+    <Animated.View entering={enter()} accessibilityRole="alert">
       <Card tint={tone} elevated={false} style={styles.noticeCard}>
         <View style={[styles.noticeMascot, { backgroundColor: theme.surface, borderRadius: radius.xl }]}>
           <Mascot name={mascot} size={64} />
@@ -347,7 +367,7 @@ export function ResultCard({ children, tone, style }) {
   const { theme } = useTheme();
   const p = tone && theme.pastel[tone];
   return (
-    <Animated.View entering={FadeInDown.springify().damping(15).stiffness(140)}>
+    <Animated.View entering={enter(0, 8)}>
       <Card style={[styles.resultCard, p && { borderColor: p.border, borderWidth: 1.5 }, style]}>{children}</Card>
     </Animated.View>
   );
@@ -362,7 +382,7 @@ export function ResultHero({ emoji, icon, tone = "lavender", title, titleColor, 
     <View style={styles.hero}>
       <View style={styles.heroBubbleWrap}>
         <Animated.View
-          entering={ZoomIn.delay(120).springify().damping(10).stiffness(160)}
+          entering={popCute(80)}
           style={[styles.heroBubble, { backgroundColor: p.bg, borderColor: p.border }]}
         >
           {emoji ? (
@@ -375,13 +395,13 @@ export function ResultHero({ emoji, icon, tone = "lavender", title, titleColor, 
       </View>
       {kicker ? <Text style={[type.caption, { color: theme.textSecondary, marginTop: 10 }]}>{kicker}{' '}</Text> : null}
       <Animated.Text
-        entering={FadeInDown.delay(200).springify().damping(18)}
+        entering={enter(120)}
         style={[type.h1, { color: titleColor || p.fg, textAlign: "center", marginTop: kicker ? 2 : 10 }]}
       >
         {title}
       </Animated.Text>
       {children ? (
-        <Animated.View entering={FadeIn.delay(280).duration(260)} style={styles.heroExtras}>
+        <Animated.View entering={fadeIn(180)} style={styles.heroExtras}>
           {children}
         </Animated.View>
       ) : null}
@@ -398,7 +418,7 @@ export function ScoreBar({ label, value, tone = "mint", index = 0, labelWidth = 
   const pct = Math.round(Math.max(0, Math.min(1, value || 0)) * 100);
   if (stacked) {
     return (
-      <FadeInView index={index} from="right" style={styles.scoreStack}>
+      <FadeInView index={index} from="fade" style={styles.scoreStack}>
         <View style={styles.scoreStackHead}>
           <Text style={[strong ? type.smallStrong : type.small, styles.flex1, { color: strong ? theme.text : theme.textSecondary }]}>
             {label}
@@ -410,7 +430,7 @@ export function ScoreBar({ label, value, tone = "mint", index = 0, labelWidth = 
     );
   }
   return (
-    <FadeInView index={index} from="right" style={styles.scoreRow}>
+    <FadeInView index={index} from="fade" style={styles.scoreRow}>
       <Text
         style={[strong ? type.smallStrong : type.small, { width: labelWidth, color: strong ? theme.text : theme.textSecondary }]}
         numberOfLines={1}
@@ -451,6 +471,101 @@ export function InfoNote({ icon = "information-circle-outline", children, style 
   );
 }
 
+// Subtle marker for a result the phone computed itself (result.engine === "device").
+export function OnDeviceBadge({ result, style }) {
+  if (result?.engine !== "device") return null;
+  return <Badge label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={style} />;
+}
+
+// The phone analysed the file but the backend was unreachable, so the scan
+// isn't in the history.
+export function UnsavedNote({ style }) {
+  return (
+    <InfoNote icon="cloud-offline-outline" style={style}>
+      Analysed on this device, but not saved to your history (no connection).
+    </InfoNote>
+  );
+}
+
+// Save status of an on-device result that is being stored in the background
+// (services/scanSync). `state`: saving | offline | auth | failed | saved |
+// dropped | discarded. Labels can be tailored (e.g. the breed screen).
+const SAVE_LOOK = {
+  saving: { icon: null, bg: "surfaceAlt", fg: "textSecondary" },
+  offline: { icon: "cloud-offline-outline", bg: "warningSoft", fg: "text" },
+  auth: { icon: "person-circle-outline", bg: "warningSoft", fg: "text" },
+  failed: { icon: "alert-circle-outline", bg: "errorSoft", fg: "text" },
+  dropped: { icon: "alert-circle-outline", bg: "errorSoft", fg: "text" },
+  saved: { icon: "checkmark-circle", bg: "successSoft", fg: "text" },
+  discarded: { icon: "trash-outline", bg: "surfaceAlt", fg: "textMuted" },
+};
+
+export function SaveStatusNote({
+  state,
+  message,
+  onRetry,
+  onDiscard,
+  savedLabel = "Saved to history",
+  savingLabel = "Saving to history…",
+  offlineLabel = "Will save to history when you're back online",
+  style,
+}) {
+  const { theme, type, radius } = useTheme();
+  const look = SAVE_LOOK[state];
+  if (!look) return null;
+  const label = {
+    saving: savingLabel,
+    offline: offlineLabel,
+    auth: "Will save to history after you sign in again",
+    failed: "Couldn't save to history",
+    dropped: message ? `Couldn't save to history: ${message}` : "Couldn't save to history",
+    saved: savedLabel,
+    discarded: "Not saved — discarded",
+  }[state];
+  const iconColor = state === "saved" ? theme.success : state === "failed" || state === "dropped" ? theme.error
+    : state === "discarded" ? theme.textMuted : theme.warning;
+  const showRetry = (state === "offline" || state === "failed") && onRetry;
+  const showDiscard = state === "failed" && onDiscard;
+  return (
+    <Animated.View
+      key={state}
+      entering={fadeIn(0, 160)}
+      accessibilityLiveRegion="polite"
+      style={[styles.saveRow, { backgroundColor: theme[look.bg], borderRadius: radius.md }, style]}
+    >
+      <View style={styles.saveHead}>
+        {look.icon ? (
+          <Ionicons name={look.icon} size={16} color={iconColor} />
+        ) : (
+          <PawSpinner size={14} color={theme.primary} />
+        )}
+        <Text style={[type.smallStrong, styles.flex1, { color: theme[look.fg] }]}>{label}</Text>
+      </View>
+      {showRetry || showDiscard ? (
+        <View style={styles.saveActions}>
+          {showRetry ? <Button title="Retry" icon="refresh" size="sm" variant="soft" onPress={onRetry} /> : null}
+          {showDiscard ? <Button title="Discard" icon="trash-outline" size="sm" variant="secondary" onPress={onDiscard} /> : null}
+        </View>
+      ) : null}
+    </Animated.View>
+  );
+}
+
+// History-list marker for a scan whose background save hasn't finished
+// (state from services/scanSync describeSaveState).
+export function PendingSyncBadge({ state, style }) {
+  const failed = state === "failed";
+  return (
+    <Badge
+      label={failed ? "Not saved yet" : state === "saving" ? "Saving…" : "Waiting to sync"}
+      status={failed ? "failed" : "pending"}
+      icon={failed ? "alert-circle-outline" : "cloud-upload-outline"}
+      size="sm"
+      style={[styles.pendingBadge, style]}
+    />
+  );
+}
+
 // Thin "or" divider between two actions.
 export function OrDivider() {
   const { theme, type } = useTheme();
@@ -465,7 +580,7 @@ export function OrDivider() {
 
 // Small press-scaled round button (play / stop in the audio preview).
 export function RoundIconButton({ name, onPress, color, iconColor, size = 48, accessibilityLabel }) {
-  const { animatedStyle, handlers } = usePressScale(0.88);
+  const { animatedStyle, handlers } = usePressScale(0.94);
   return (
     <AnimatedPressable
       onPress={onPress}
@@ -545,6 +660,10 @@ const styles = StyleSheet.create({
   tipBox: { flexDirection: "row", gap: 10, padding: 12 },
   tipIcon: { marginTop: 1 },
   infoRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 14 },
+  saveRow: { padding: 10, marginTop: 14, gap: 8 },
+  pendingBadge: { alignSelf: "flex-start" },
+  saveHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  saveActions: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   orRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 12 },
   orLine: { flex: 1, height: StyleSheet.hairlineWidth },
   roundBtn: { alignItems: "center", justifyContent: "center" },
