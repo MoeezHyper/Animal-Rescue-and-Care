@@ -133,10 +133,12 @@ jobs:
         run: |
           set -euo pipefail
           gh release delete ios-test --cleanup-tag -y 2>/dev/null || true
-          gh release create ios-test AnimalRescue.ipa \
-            --target "$GITHUB_SHA" --prerelease --latest=false \
+          # No --target: the token may not tag a commit whose workflow files differ from main's, so the
+          # tag goes on main and the notes name the commit that was built.
+          gh release create ios-test AnimalRescue.ipa --prerelease \
             --title "iOS emulator test build" \
-            --notes "Ad-hoc signed test build for the ASoftware iOS emulator. Does not install on a real iPhone."
+            --notes "Built from $GITHUB_SHA. Ad-hoc signed test build for the ASoftware iOS emulator. Does not install on a real iPhone." \
+            2> release.err || { echo "::error::$(tr '\n' ' ' < release.err)"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: failure()
