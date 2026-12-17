@@ -344,7 +344,8 @@ export const notificationApi = {
 // Safety net only: src/ondevice already turns slow runs into a fallback
 // (45 s images, 60 s audio, 120 s documents). A stuck native call must still
 // never leave the user behind a spinner.
-const DEVICE_TIMEOUT_MS = 150000;
+// Stretched like the per-run limits in src/ondevice/index.js (iOS emulator test build only).
+const DEVICE_TIMEOUT_MS = 150000 * Math.max(1, Number(process.env.EXPO_PUBLIC_ONDEVICE_TIME_SCALE) || 1);
 
 // Flask error keys a device rejection maps to, with the status the backend
 // answers them with (backend aiController USER_INPUT_ERROR_STATUS).

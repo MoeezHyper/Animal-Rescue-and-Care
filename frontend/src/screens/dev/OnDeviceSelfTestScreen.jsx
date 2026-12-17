@@ -57,6 +57,14 @@ const STATUS_BADGE = {
 
 const KIND_ICON = { breed: '🐾', eye: '👁️', emotion: '🎙️', ocr: '📄', gate: '🚦' };
 
+// console.log reaches `adb logcat` (ReactNativeJS tag) in dev and release. The iOS emulator has
+// no such log, so its test build (ios-ipa.yml) also posts each line to a listener on the PC.
+const LOG_URL = process.env.EXPO_PUBLIC_SELFTEST_LOG_URL;
+function report(line) {
+  console.log(line);
+  if (LOG_URL) fetch(LOG_URL, { method: 'POST', body: line }).catch(() => {});
+}
+
 /** Copy a bundled fixture to a local file and return its file:// URI. */
 async function resolveFixtureUri(fixture) {
   const asset = Asset.fromModule(fixture.asset);
@@ -96,12 +104,11 @@ export default function OnDeviceSelfTestScreen({ route }) {
           if (!mounted.current) return;
           setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...row } : r)));
         },
-        // console.log reaches `adb logcat` (ReactNativeJS tag) in dev and release.
-        log: (line) => console.log(line),
+        log: report,
       });
       if (mounted.current) setSummary({ ...out, seconds: Math.round((Date.now() - startedAt) / 100) / 10 });
     } catch (e) {
-      console.log(`ONDEVICE_SELFTEST: 0/${CASES.length} (crashed: ${e && e.message})`);
+      report(`ONDEVICE_SELFTEST: 0/${CASES.length} (crashed: ${e && e.message})`);
       if (mounted.current) setSummary({ passed: 0, total: CASES.length, error: e && e.message });
     } finally {
       if (mounted.current) setRunning(false);

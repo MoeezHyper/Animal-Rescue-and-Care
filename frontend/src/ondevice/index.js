@@ -46,7 +46,10 @@ import { abortableNative, createCancelToken, createRunner } from './runner.js';
 
 // Generous per-run limits (the first call also copies + loads the model files).
 // The clock starts when the run starts, not while it waits in the queue.
-const TIMEOUT_MS = { image: 45000, audio: 60000, document: 120000 };
+// EXPO_PUBLIC_ONDEVICE_TIME_SCALE stretches them for the iOS emulator test build
+// (ios-ipa.yml), whose CPU is emulated; unset (x1) everywhere else.
+const TIME_SCALE = Math.max(1, Number(process.env.EXPO_PUBLIC_ONDEVICE_TIME_SCALE) || 1);
+const TIMEOUT_MS = { image: 45000 * TIME_SCALE, audio: 60000 * TIME_SCALE, document: 120000 * TIME_SCALE };
 
 let enabled = true;
 

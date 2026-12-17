@@ -43,6 +43,8 @@ jobs:
     env:
       EXPO_PUBLIC_API_URL: ${{ inputs.api_url || 'http://10.0.2.2:5000/api' }}
       EXPO_PUBLIC_SELFTEST: "1"   # adds Profile -> "On-device AI self-test" to this test build only
+      EXPO_PUBLIC_SELFTEST_LOG_URL: http://10.0.2.2:5099/log   # self-test results, for a listener on the PC
+      EXPO_PUBLIC_ONDEVICE_TIME_SCALE: "40"   # the emulator's CPU is emulated: allow slow AI runs to finish
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       EXPO_NO_TELEMETRY: 1
