@@ -45,6 +45,8 @@ export const Input = ({
   const [showPass, setShowPass] = useState(false);
   const focus = useSharedValue(0);
   const hasError = !!error;
+  // iOS autocorrects emails and shown passwords ("ios" -> "iOS") unless told not to.
+  const literal = secureTextEntry || keyboardType === 'email-address' || keyboardType === 'url';
 
   useEffect(() => {
     focus.value = withTiming(focused ? 1 : 0, timing(motion.duration.fast));
@@ -105,6 +107,8 @@ export const Input = ({
             secureTextEntry={secureTextEntry && !showPass}
             keyboardType={keyboardType}
             autoCapitalize={autoCapitalize}
+            autoCorrect={literal ? false : undefined}
+            spellCheck={literal ? false : undefined}
             multiline={multiline}
             numberOfLines={numberOfLines}
             accessibilityLabel={rest.accessibilityLabel || label || placeholder}

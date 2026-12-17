@@ -47,13 +47,12 @@ struct LetterboxPlan {
 /// Image preprocessing mirroring the Flask service; see ImagePipeline.kt for the full rationale.
 ///
 /// iOS specifics:
-/// - ImageIO's thumbnail API decodes and applies the EXIF orientation in one step. Photos are
-///   decoded at full size, except huge JPEGs that the server itself draft-decodes (ImageIO's
-///   downscale then stands in for libjpeg's DCT scaling); the cap to 640 px uses the same
-///   PIL-style Lanczos as Android.
+/// - Photos are decoded at full size and rotated here, except huge JPEGs that the server itself
+///   draft-decodes (ImageIO's thumbnail downscale then stands in for libjpeg's DCT scaling); the
+///   cap to 640 px uses the same PIL-style Lanczos as Android.
 /// - Pixels are drawn into a context using the image's own RGB colour space, so values stay raw
 ///   (PIL ignores ICC profiles) instead of being colour-matched to sRGB.
-/// - The JPEG round trip uses ImageIO; its quality scale is close to, but not exactly, libjpeg's.
+/// - The JPEG round trip is libjpeg's own arithmetic (JpegRoundTrip.swift), not ImageIO's encoder.
 enum ImagePipeline {
   static let invalidImageMessage = "Invalid or unsupported image file. Please upload a JPEG, PNG or WEBP photo."
   private static let maxImagePixels = 100_000_000
@@ -149,35 +148,38 @@ enum ImagePipeline {
     return RgbImage(width: width, height: height, pixels: pixels)
   }
 
-  static func makeCGImage(_ image: RgbImage) -> CGImage? {
-    var bytes = [UInt8](repeating: 255, count: image.width * image.height * 4)
+  /// Applies an EXIF orientation (1...8) to stored pixels (PIL `ImageOps.exif_transpose`).
+  static func upright(_ image: RgbImage, orientation: Int) -> RgbImage {
+    let w = image.width
+    let h = image.height
+    let swaps = (5...8).contains(orientation)
+    // Source index of output pixel (x, y) = origin + x * dx + y * dy.
+    var (origin, dx, dy) = (0, 1, w)
+    switch orientation {
+    case 2: (origin, dx, dy) = (w - 1, -1, w)
+    case 3: (origin, dx, dy) = (w * h - 1, -1, -w)
+    case 4: (origin, dx, dy) = ((h - 1) * w, 1, -w)
+    case 5: (origin, dx, dy) = (0, w, 1)
+    case 6: (origin, dx, dy) = ((h - 1) * w, -w, 1)
+    case 7: (origin, dx, dy) = (w * h - 1, -w, -1)
+    case 8: (origin, dx, dy) = (w - 1, w, -1)
+    default: return image
+    }
+    let outW = swaps ? h : w
+    let outH = swaps ? w : h
+    var pixels = [UInt32](repeating: 0, count: w * h)
     image.pixels.withUnsafeBufferPointer { src in
-      bytes.withUnsafeMutableBufferPointer { dst in
-        for i in 0..<src.count {
-          let p = src[i]
-          dst[i * 4] = UInt8((p >> 16) & 0xFF)
-          dst[i * 4 + 1] = UInt8((p >> 8) & 0xFF)
-          dst[i * 4 + 2] = UInt8(p & 0xFF)
+      pixels.withUnsafeMutableBufferPointer { dst in
+        for y in 0..<outH {
+          var from = origin + y * dy
+          for x in 0..<outW {
+            dst[y * outW + x] = src[from]
+            from += dx
+          }
         }
       }
     }
-    guard let provider = CGDataProvider(data: Data(bytes) as CFData),
-          let space = CGColorSpace(name: CGColorSpace.sRGB) else {
-      return nil
-    }
-    return CGImage(
-      width: image.width,
-      height: image.height,
-      bitsPerComponent: 8,
-      bitsPerPixel: 32,
-      bytesPerRow: image.width * 4,
-      space: space,
-      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-      provider: provider,
-      decode: nil,
-      shouldInterpolate: false,
-      intent: .defaultIntent
-    )
+    return RgbImage(width: outW, height: outH, pixels: pixels)
   }
 
   // MARK: - Detector input
@@ -208,7 +210,13 @@ enum ImagePipeline {
     let isJpeg = (CGImageSourceGetType(source) as String?) == "public.jpeg"
     let draft = serverDraftScale(storedWidth: info.storedWidth, storedHeight: info.storedHeight, isJpeg: isJpeg, maxDim: maxDim)
     let decodeLimit = (longSide + draft - 1) / draft
-    var image = try rgbPixels(uprightImage(source, maxPixelSize: decodeLimit, code: ErrorCodes.imageDecode))
+    var image: RgbImage
+    if draft == 1, let stored = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+      // Plain decode + own rotation: the thumbnail API may resample even at full size.
+      image = upright(try rgbPixels(stored), orientation: info.orientation)
+    } else {
+      image = try rgbPixels(uprightImage(source, maxPixelSize: decodeLimit, code: ErrorCodes.imageDecode))
+    }
     // The server caps the size it actually decoded: int(w * (IMAGE_MAX_DIM / max_dim)).
     var targetW = image.width
     var targetH = image.height
@@ -222,7 +230,7 @@ enum ImagePipeline {
       image = resizeLanczos(image, outW: targetW, outH: targetH)
     }
     if (1...100).contains(jpegQuality) {
-      image = try jpegRoundTrip(image, quality: jpegQuality)
+      image = JpegRoundTrip.apply(image, quality: jpegQuality)
     }
     return (image, info)
   }
@@ -321,24 +329,6 @@ enum ImagePipeline {
   }
 
   // MARK: - Pixel operations
-
-  private static func jpegRoundTrip(_ image: RgbImage, quality: Int) throws -> RgbImage {
-    guard let cgImage = makeCGImage(image) else {
-      throw OndeviceAiError(ErrorCodes.imageDecode, "JPEG re-encoding failed.")
-    }
-    let data = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, "public.jpeg" as CFString, 1, nil) else {
-      throw OndeviceAiError(ErrorCodes.imageDecode, "JPEG re-encoding failed.")
-    }
-    let properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: Double(quality) / 100.0]
-    CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
-    guard CGImageDestinationFinalize(destination),
-          let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-      throw OndeviceAiError(ErrorCodes.imageDecode, "JPEG re-encoding failed.")
-    }
-    return try rgbPixels(decoded)
-  }
 
   private static func lanczos(_ x: Double) -> Double {
     if x <= -3 || x >= 3 { return 0 }

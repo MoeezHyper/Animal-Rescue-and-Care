@@ -37,7 +37,12 @@ const FIXTURES = (() => {
 
 // One row per check: expected.json may run a fixture through several calls
 // (e.g. a dog photo through breed/dog, breed/any and breed/cat).
-const CASES = planCases(FIXTURES, EXPECTED);
+// Documents and audio first: they are quick, the photo models are slow on an emulator.
+const KIND_ORDER = ['ocr', 'emotion', 'gate', 'eye', 'breed'];
+const CASES = planCases(FIXTURES, EXPECTED)
+  .map((c, i) => ({ c, i }))
+  .sort((a, b) => KIND_ORDER.indexOf(a.c.kind) - KIND_ORDER.indexOf(b.c.kind) || a.i - b.i)
+  .map(({ c }) => c);
 
 const API = {
   detectBreed,
@@ -115,6 +120,28 @@ export default function OnDeviceSelfTestScreen({ route }) {
     }
   }, [running]);
 
+  // Tap a row to run only that check.
+  const runOne = useCallback(async (index) => {
+    if (running) return;
+    setRunning(true);
+    const update = (row) => {
+      if (mounted.current) setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...row } : r)));
+    };
+    try {
+      await runSelfTest({
+        cases: [CASES[index]],
+        api: API,
+        resolveUri: resolveFixtureUri,
+        onUpdate: (_, row) => update(row),
+        log: report,
+      });
+    } catch (e) {
+      update({ status: 'fail', problems: [(e && e.message) || String(e)] });
+    } finally {
+      if (mounted.current) setRunning(false);
+    }
+  }, [running]);
+
   const autorun = !!route?.params?.autorun;
   useEffect(() => {
     if (autorun) runAll();
@@ -168,10 +195,10 @@ export default function OnDeviceSelfTestScreen({ route }) {
         />
       </Card>
 
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const badge = STATUS_BADGE[row.status] || STATUS_BADGE.pending;
         return (
-          <Card key={row.id} padding={space.md}>
+          <Card key={row.id} padding={space.md} onPress={() => runOne(index)}>
             <View style={styles.rowHeader}>
               <Text style={[type.title, styles.rowTitle, { color: theme.text }]} numberOfLines={1}>
                 {KIND_ICON[row.kind] || '•'} {row.id}

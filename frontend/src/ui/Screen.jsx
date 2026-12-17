@@ -105,6 +105,13 @@ export function Screen({
     <>
       {header ? <View style={{ paddingTop: padTop + space.sm, paddingHorizontal: padded ? space.screen : 0 }}>{header}</View> : null}
       {content}
+      {Platform.OS === 'ios' && scroll && !hasFixedHeader && padTop > 0 ? (
+        // Scrolled content would otherwise show through the clock and battery icons.
+        <View
+          pointerEvents="none"
+          style={[styles.statusBar, { height: padTop, backgroundColor: theme.background }]}
+        />
+      ) : null}
       {footer ? (
         <View
           style={[
@@ -139,6 +146,7 @@ export function Screen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  statusBar: { position: 'absolute', top: 0, left: 0, right: 0, opacity: 0.94 },
   footer: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
 });
 
