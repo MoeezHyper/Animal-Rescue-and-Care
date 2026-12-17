@@ -50,7 +50,8 @@ export function isPdfInput(uri, mimeType) {
 
 /**
  * Native recognizeText() lines -> RapidOCR result entries [box, text, score].
- * Lines without a confidence (some platforms don't report one) count as 1.0;
+ * Lines without a confidence (ML Kit on iOS reports none) count as 1.0 here, so
+ * they are kept; runDocument() then reports no overall confidence at all.
  * the server's OCR_MIN_SCORE (0.5) filter still applies in orderOcrLines(), but
  * platform-engine lines are floored at it (see below).
  */
@@ -81,7 +82,12 @@ export function toOcrEntries(recognized) {
   return entries;
 }
 
-/** OCR one image file into a page {lines, confidence, source:'ocr'}. */
+/** True when the engine scored at least one of the lines it read. */
+function hasScores(recognized) {
+  return ((recognized && recognized.lines) || []).some((line) => line && Number.isFinite(line.confidence));
+}
+
+/** OCR one image file into a page {lines, confidence, unscored, source:'ocr'}. */
 async function ocrPage(native, imageUri) {
   let recognized;
   try {
@@ -90,7 +96,7 @@ async function ocrPage(native, imageUri) {
     throw pipelineStop(fallbackResult((err && err.code) || 'E_OCR', (err && err.message) || 'Text recognition failed.', err));
   }
   const ordered = orderOcrLines(toOcrEntries(recognized));
-  return { lines: ordered.lines, confidence: ordered.confidence, source: 'ocr' };
+  return { lines: ordered.lines, confidence: ordered.confidence, unscored: !hasScores(recognized), source: 'ocr' };
 }
 
 /** Read a PDF into pages (text layer or OCR), mapping native PDF errors. */
@@ -152,6 +158,9 @@ export async function runDocument(deps, uri, mimeType) {
     if (payload.error) {
       throw pipelineStop(userErrorResult(422, payload.error, payload.message, payload.code));
     }
+    // No score from the engine: say so (null) instead of claiming 100%. The
+    // screens and the backend leave the figure out.
+    if (pages.some((p) => p.unscored && p.lines.length)) payload.confidence = null;
     return okResult(payload, timer.finish());
   } catch (err) {
     const res = resultFromError(err);

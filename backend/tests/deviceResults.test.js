@@ -135,6 +135,9 @@ test('ocr: device failures map to the runOcr() failure shape', () => {
 });
 
 test('ocr: malformed payloads are rejected', () => {
+  assert.equal(d.validateOcr({ ...S.ocr(), confidence: null }).data.confidence, null); // ML Kit on iOS gives no score
+  rejects(() => d.validateOcr({ ...S.ocr(), confidence: undefined }), /confidence/);
+  rejects(() => d.validateOcr({ ...S.ocr(), confidence: 1.2 }), /confidence/);
   rejects(() => d.validateOcr({ ...S.ocr(), pages: 0 }), /pages/);
   rejects(() => d.validateOcr({ ...S.ocr(), page_sources: ['ocr', 'ocr'] }), /page_sources/);
   rejects(() => d.validateOcr({ ...S.ocr(), page_sources: ['magic'] }), /page_sources/);

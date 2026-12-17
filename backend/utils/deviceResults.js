@@ -385,7 +385,8 @@ const validateOcr = (r) => {
       text: text(r.text, 'text', 200000),
       structured: validateStructured(r.structured),
       summary: text(r.summary, 'summary', 5000),
-      confidence: fraction(r.confidence, 'confidence'),
+      // null: the phone's text reader gives no score (ML Kit on iOS).
+      confidence: r.confidence === null ? null : fraction(r.confidence, 'confidence'),
       pages,
       page_sources: sources,
       truncated_pages: bool(r.truncated_pages, 'truncated_pages'),

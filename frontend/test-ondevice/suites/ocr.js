@@ -120,7 +120,7 @@ module.exports = async function ocrSuite() {
   s.check('lines under OCR_MIN_SCORE are dropped', !r.ok && r.code === 'NO_TEXT');
   r = await runDocument({ native: { recognizeText: async () => ({ lines: [{ text: 'Pet Name: Bruno', confidence: null, corners: [[0, 0], [100, 0], [100, 20], [0, 20]] }] }) } },
     'file:///a.jpg', 'image/jpeg');
-  s.check('null confidence counts as 1.0', r.ok && r.result.structured.pet_name === 'Bruno' && r.result.confidence === 1);
+  s.check('unscored lines are kept, no overall confidence claimed', r.ok && r.result.structured.pet_name === 'Bruno' && r.result.confidence === null);
   s.check('toOcrEntries skips malformed lines', toOcrEntries({ lines: [{ text: 'a' }, { text: 'b', corners: [[0, 0]] }] }).length === 0);
   {
     // Platform-engine scores (Vision's coarse 0.3, ML Kit's 0.466 'SID') must survive the 0.5 RapidOCR

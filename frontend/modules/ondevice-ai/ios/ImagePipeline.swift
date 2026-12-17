@@ -47,6 +47,9 @@ struct LetterboxPlan {
 /// Image preprocessing mirroring the Flask service; see ImagePipeline.kt for the full rationale.
 ///
 /// iOS specifics:
+/// - JPEGs are decoded by JpegDecoder.c, which gives libjpeg's exact pixels (ImageIO's differ by
+///   +-1, enough to move the breed model's confidence by ~0.05); ImageIO is the fallback for other
+///   formats and for JPEG kinds it doesn't handle.
 /// - Photos are decoded at full size and rotated here, except huge JPEGs that the server itself
 ///   draft-decodes (ImageIO's thumbnail downscale then stands in for libjpeg's DCT scaling); the
 ///   cap to 640 px uses the same PIL-style Lanczos as Android.
@@ -182,6 +185,24 @@ enum ImagePipeline {
     return RgbImage(width: outW, height: outH, pixels: pixels)
   }
 
+  /// The JPEG at `uri` decoded with libjpeg's arithmetic (JpegDecoder.c), stored orientation, or
+  /// nil when that decoder can't read it.
+  static func libjpegDecode(_ uri: String, maxPixels: Int) -> RgbImage? {
+    guard let url = FileUris.fileURL(uri), let data = try? Data(contentsOf: url, options: .alwaysMapped) else {
+      return nil
+    }
+    var out = OndeviceJpegImage(width: 0, height: 0, pixels: nil)
+    let status = data.withUnsafeBytes { raw -> Int32 in
+      guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+      return OndeviceJpegDecode(base, raw.count, Int64(maxPixels), &out)
+    }
+    guard status == 0, let pixels = out.pixels else { return nil }
+    defer { free(pixels) }
+    let width = Int(out.width)
+    let height = Int(out.height)
+    return RgbImage(width: width, height: height, pixels: Array(UnsafeBufferPointer(start: pixels, count: width * height)))
+  }
+
   // MARK: - Detector input
 
   /// Server DRAFT_DECODE_MIN_PIXELS.
@@ -211,7 +232,9 @@ enum ImagePipeline {
     let draft = serverDraftScale(storedWidth: info.storedWidth, storedHeight: info.storedHeight, isJpeg: isJpeg, maxDim: maxDim)
     let decodeLimit = (longSide + draft - 1) / draft
     var image: RgbImage
-    if draft == 1, let stored = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+    if draft == 1, isJpeg, let decoded = libjpegDecode(uri, maxPixels: draftDecodeMinPixels) {
+      image = upright(decoded, orientation: info.orientation)
+    } else if draft == 1, let stored = CGImageSourceCreateImageAtIndex(source, 0, nil) {
       // Plain decode + own rotation: the thumbnail API may resample even at full size.
       image = upright(try rgbPixels(stored), orientation: info.orientation)
     } else {

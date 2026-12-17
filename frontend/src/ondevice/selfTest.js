@@ -283,7 +283,9 @@ function evaluateOcrV1(exp, tol, got, problems, warnings) {
   for (const k of tol.exact || []) if (has(exp, k)) deepClose(got[k], exp[k], `$.${k}`, 0, problems);
   if (typeof exp.confidence === 'number') {
     const t = typeof tol.confidenceAbs === 'number' ? tol.confidenceAbs : 0.05;
-    deepClose(got.confidence, exp.confidence, '$.confidence', t, problems);
+    // null: this platform's recogniser gives no score (ML Kit on iOS).
+    if (got.confidence === null) warnings.push('$.confidence: not reported by this recogniser');
+    else deepClose(got.confidence, exp.confidence, '$.confidence', t, problems);
   }
   if (tol.summaryExact && has(exp, 'summary')) deepClose(got.summary, exp.summary, '$.summary', 0, problems);
   const missing = Object.keys(exp).filter((k) => !has(got, k));
