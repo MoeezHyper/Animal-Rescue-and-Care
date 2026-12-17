@@ -211,8 +211,8 @@ export default function ProfileScreen({ navigation }) {
           </Card>
         </FadeInView>
 
-        {/* Developer tools (debug builds only) */}
-        {__DEV__ && (
+        {/* Developer tools (debug builds and the iOS emulator test build, see MainNavigator) */}
+        {(__DEV__ || process.env.EXPO_PUBLIC_SELFTEST === "1") && (
           <>
             <SectionTitle title="Developer" icon="construct-outline" />
             <FadeInView index={3}>

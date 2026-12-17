@@ -275,9 +275,11 @@ function HomeStack() {
       {adoptionScreens(t)}
       {donationScreens(role, t)}
 
-      {/* Debug builds only: on-device AI self-test (opened from Profile).
-          getComponent loads the screen on first visit; release builds drop it. */}
-      {__DEV__ && (
+      {/* Debug builds and the iOS emulator test build (EXPO_PUBLIC_SELFTEST=1, set only in
+          ios-ipa.yml): on-device AI self-test, opened from Profile. getComponent loads the screen
+          on first visit. Keep the condition inline: that is what lets the bundler drop the screen
+          and its fixtures from normal release builds. */}
+      {(__DEV__ || process.env.EXPO_PUBLIC_SELFTEST === "1") && (
         <Stack.Screen
           name="OnDeviceSelfTest"
           getComponent={() => require("../screens/dev/OnDeviceSelfTestScreen").default}

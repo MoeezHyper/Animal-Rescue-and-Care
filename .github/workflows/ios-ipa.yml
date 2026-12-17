@@ -7,8 +7,10 @@
 # - The emulator reaches the PC at 10.0.2.2 (QEMU user network, same as the
 #   Android emulator), so the backend on the PC's port 5000 works unchanged.
 #
-# Run it: GitHub -> Actions -> "iOS .ipa (emulator)" -> Run workflow.
-# Then download the "app-ipa" artifact and drop the .ipa into ASoftware.
+# Run it: GitHub -> Actions -> "iOS .ipa (emulator)" -> Run workflow, or push to the ios-test branch.
+# Then download the "app-ipa" artifact and drop the .ipa into ASoftware. A push to ios-test also
+# publishes the .ipa as the "ios-test" pre-release (pre-releases are never "latest", so the Android
+# in-app updater does not see it).
 #
 # Repo secrets needed (Settings -> Secrets and variables -> Actions):
 #   EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY
@@ -18,21 +20,29 @@
 name: iOS .ipa (emulator)
 
 on:
+  push:
+    branches: [ios-test]
   workflow_dispatch:
     inputs:
       api_url:
         description: Backend URL as seen from the emulator
         default: http://10.0.2.2:5000/api
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 90
+    permissions:
+      contents: write          # the ios-test pre-release
     defaults:
       run:
         working-directory: frontend
     env:
-      EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+      EXPO_PUBLIC_API_URL: ${{ inputs.api_url || 'http://10.0.2.2:5000/api' }}
+      EXPO_PUBLIC_SELFTEST: "1"   # adds Profile -> "On-device AI self-test" to this test build only
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       EXPO_NO_TELEMETRY: 1
@@ -79,8 +89,13 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            | tee xcodebuild.log | grep -E "error:|warning: .*deprecated|\*\* BUILD" || true
-          test "${PIPESTATUS[0]}" -eq 0
+            > xcodebuild.log 2>&1 && STATUS=0 || STATUS=$?
+          grep -E "error:|\*\* BUILD" xcodebuild.log | sort -u | head -40 || true
+          if [ "$STATUS" -ne 0 ]; then
+            # Annotations are readable without opening the log (GitHub shows at most 10 per step).
+            grep -E "error:" xcodebuild.log | sort -u | head -10 | sed "s#$GITHUB_WORKSPACE/##; s/^/::error::/" || true
+            exit "$STATUS"
+          fi
 
       - name: Package .ipa (ad-hoc signed)
         run: |
@@ -108,6 +123,18 @@ jobs:
           name: app-ipa
           path: frontend/AnimalRescue.ipa
           retention-days: 7
+
+      - name: Publish the ios-test pre-release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete ios-test --cleanup-tag -y 2>/dev/null || true
+          gh release create ios-test AnimalRescue.ipa \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "iOS emulator test build" \
+            --notes "Ad-hoc signed test build for the ASoftware iOS emulator. Does not install on a real iPhone."
 
       - uses: actions/upload-artifact@v4
         if: failure()
