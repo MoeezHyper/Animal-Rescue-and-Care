@@ -17,6 +17,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.animalrescue.care",
       "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connects to the app's server when it runs on your own network.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true,
           "NSAllowsLocalNetworking": true
@@ -45,14 +46,22 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow $(PRODUCT_NAME) to access your microphone to record pet sounds for emotion detection."
+          "microphonePermission": "Record a short clip of your pet to check its mood."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose photos of pets, street animals and vet documents to check, report or save.",
+          "cameraPermission": "Take photos of pets, street animals and vet documents to check, report or save.",
+          "microphonePermission": "Record a short clip of your pet to check its mood."
         }
       ],
       "expo-asset",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to geo-tag street animal reports."
+          "locationWhenInUsePermission": "Your location marks where you found a street animal, so rescuers can reach it."
         }
       ],
       "expo-notifications",
@@ -62,6 +71,9 @@
         {
           "android": {
             "usesCleartextTraffic": true
+          },
+          "ios": {
+            "deploymentTarget": "15.5"
           }
         }
       ]

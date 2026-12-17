@@ -46,7 +46,7 @@ enum ComputeGate {
 }
 
 /// Expo module "OndeviceAi" (iOS): TFLite inference (TensorFlowLiteSwift, CPU/XNNPACK), audio
-/// decoding (AVFoundation), text recognition (Vision) and PDF page analysis (PDFKit).
+/// decoding (AVFoundation), text recognition (ML Kit) and PDF page analysis (PDFKit).
 ///
 /// Async functions default to one serial queue shared by every Expo module; inference can take
 /// seconds, so all functions run on this module's own concurrent queue. Each interpreter is
@@ -128,7 +128,7 @@ public class OndeviceAiModule: Module {
     .runOnQueue(workQueue)
 
     AsyncFunction("recognizeText") { (uri: String) throws -> [String: Any] in
-      try TextRecognizer.recognize(uri)
+      try DocumentTextRecognizer.recognize(uri)
     }
     .runOnQueue(workQueue)
 
@@ -219,10 +219,26 @@ public class OndeviceAiModule: Module {
     ]
   }
 
+  /// Number of values in a tensor of `shape`, or nil when the shape is empty, has a dimension < 1 or
+  /// is larger than any input this app sends (2^28 values = 1 GB).
+  ///
+  /// The size is bounded before each step, so the product cannot overflow and `&*` is safe. Keep it
+  /// that way: with a checked `*` starting from 1, the emulated CPU of the iOS test device (QEMU)
+  /// reports an overflow for 1 x 15600 and the app traps. Real devices are not affected.
+  private static func elementCount(_ shape: [Int]) -> Int? {
+    let limit = 1 << 28
+    guard let first = shape.first, (1...limit).contains(first) else { return nil }
+    var count = first
+    for dim in shape.dropFirst() {
+      guard dim > 0, dim <= limit / count else { return nil }
+      count = count &* dim
+    }
+    return count
+  }
+
   private func runModel(handle: String, input: Data, inputShape: [Int]) throws -> [String: Any] {
     let model = try models.get(handle)
-    let count = inputShape.reduce(1, *)
-    guard !inputShape.isEmpty, inputShape.allSatisfy({ $0 > 0 }), count * 4 == input.count else {
+    guard let count = Self.elementCount(inputShape), count * 4 == input.count else {
       throw OndeviceAiError(ErrorCodes.model, "Input of \(input.count / 4) values does not match shape \(inputShape).")
     }
     let started = Date()
@@ -237,8 +253,7 @@ public class OndeviceAiModule: Module {
 
   private func runModelBatch(handle: String, input: Data, inputShape: [Int], count: Int) throws -> [String: Any] {
     let model = try models.get(handle)
-    let perItem = inputShape.reduce(1, *)
-    guard !inputShape.isEmpty, inputShape.allSatisfy({ $0 > 0 }), (1...4096).contains(count),
+    guard let perItem = Self.elementCount(inputShape), (1...4096).contains(count),
           perItem * 4 * count == input.count else {
       throw OndeviceAiError(ErrorCodes.model, "Input of \(input.count / 4) values does not match \(count) x \(inputShape).")
     }

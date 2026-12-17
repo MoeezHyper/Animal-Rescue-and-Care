@@ -57,6 +57,8 @@ export function Screen({
   const padTop = edges.includes('top') ? insets.top : 0;
   const padBottom = edges.includes('bottom') ? insets.bottom : 0;
   const hasFixedHeader = !!header;
+  // Lists (scroll={false}) pad their own content, so they run under the status bar too.
+  const statusBarHeight = Platform.OS === 'ios' && !hasFixedHeader ? (scroll ? padTop : insets.top) : 0;
 
   const content = scroll ? (
     <ScrollView
@@ -105,11 +107,11 @@ export function Screen({
     <>
       {header ? <View style={{ paddingTop: padTop + space.sm, paddingHorizontal: padded ? space.screen : 0 }}>{header}</View> : null}
       {content}
-      {Platform.OS === 'ios' && scroll && !hasFixedHeader && padTop > 0 ? (
+      {statusBarHeight > 0 ? (
         // Scrolled content would otherwise show through the clock and battery icons.
         <View
           pointerEvents="none"
-          style={[styles.statusBar, { height: padTop, backgroundColor: theme.background }]}
+          style={[styles.statusBar, { height: statusBarHeight, backgroundColor: theme.background }]}
         />
       ) : null}
       {footer ? (

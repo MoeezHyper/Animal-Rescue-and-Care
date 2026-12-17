@@ -431,6 +431,7 @@ const styles = StyleSheet.create({
   noSlots: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
   tzNote: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
   summary: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginBottom: 10 },
+  summaryLine: { flexDirection: "row", alignItems: "center", gap: 10 },
   successWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 24 },
   successArt: { width: 180, height: 180, alignItems: "center", justifyContent: "center" },
   successBlob: { width: 160, height: 160, borderRadius: 80, alignItems: "center", justifyContent: "center" },
