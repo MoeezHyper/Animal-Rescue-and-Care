@@ -13,6 +13,7 @@ import {
   Badge,
   Mascot,
   PawIcon,
+  TabFocusBurst,
   enteringFor,
   fadeIn,
   hexToRgba,
@@ -106,6 +107,8 @@ const HERO_PHOTO = 76;
 //   avatar        { uri, name, species } shows a round photo in the bubble instead of the mascot
 //   bubblePending keeps the bubble but leaves it empty (data still loading), so nothing jumps
 //   onBubblePress makes the bubble a button (pass bubbleAccessibilityLabel too)
+//   celebrate     FocusBurst kind ("home"): the bubble plays a one-shot hello on
+//                 mount and each time the user switches back to this tab
 export function DashboardHero({
   kicker,
   title,
@@ -117,6 +120,7 @@ export function DashboardHero({
   bubbleAccessibilityLabel,
   badge,
   action,
+  celebrate,
   style,
 }) {
   const { theme, type, radius, shadow } = useTheme();
@@ -134,6 +138,24 @@ export function DashboardHero({
   const bubbleInner = bubblePending ? null : (
     <HeroBubbleContent mascot={mascot || 'paw'} avatar={avatar} firstMount={firstMount} animate={allowed || !firstMount.current} />
   );
+
+  let bubble = null;
+  if (showBubble && onBubblePress && !bubblePending) {
+    bubble = (
+      <AnimatedPressable
+        onPress={onBubblePress}
+        {...handlers}
+        hitSlop={4}
+        accessibilityRole="button"
+        accessibilityLabel={bubbleAccessibilityLabel}
+        style={[bubbleStyle, animatedStyle]}
+      >
+        {bubbleInner}
+      </AnimatedPressable>
+    );
+  } else if (showBubble) {
+    bubble = <View style={bubbleStyle}>{bubbleInner}</View>;
+  }
 
   return (
     <Animated.View
@@ -157,22 +179,27 @@ export function DashboardHero({
           <PawIcon size={34} color={on} />
         </View>
 
+        {kicker || action ? (
+          // Greeting on the left, the small action (notifications bell) pinned
+          // to the top-right corner of the banner.
+          <View style={[styles.kickerRow, action ? styles.kickerRowAction : null]}>
+            <Text style={[type.smallStrong, styles.kickerText, { color: on }]} numberOfLines={1}>
+              {kicker || ''}
+            </Text>
+            {action}
+          </View>
+        ) : null}
         <View style={styles.heroRow}>
           <View style={styles.heroTexts}>
-            {action ? (
-              // Kicker + a small action (e.g. the notifications bell) at the end
-              // of the text column: left of the bubble, never over the title.
-              <View style={styles.kickerRow}>
-                <Text style={[type.smallStrong, styles.kickerText, { color: on }]}>{kicker || ''}</Text>
-                {action}
-              </View>
-            ) : kicker ? (
-              <Text style={[type.smallStrong, { color: on }]}>{kicker}</Text>
-            ) : null}
+            {/* The name keeps its full size and may take two lines. */}
             <Text style={[type.h1, { color: on }]} numberOfLines={2} accessibilityRole="header">
               {title}
             </Text>
-            {subtitle ? <Text style={[type.small, { color: on, marginTop: 4 }]}>{subtitle}</Text> : null}
+            {subtitle ? (
+              <Text style={[type.small, { color: on, marginTop: 4 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                {subtitle}
+              </Text>
+            ) : null}
             {badge ? (
               <View style={[styles.heroBadge, { backgroundColor: hexToRgba(on, 0.16), borderRadius: radius.pill }]}>
                 {badge.icon ? <Ionicons name={badge.icon} size={13} color={on} /> : null}
@@ -180,20 +207,13 @@ export function DashboardHero({
               </View>
             ) : null}
           </View>
-          {showBubble && onBubblePress && !bubblePending ? (
-            <AnimatedPressable
-              onPress={onBubblePress}
-              {...handlers}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel={bubbleAccessibilityLabel}
-              style={[bubbleStyle, animatedStyle]}
-            >
-              {bubbleInner}
-            </AnimatedPressable>
-          ) : showBubble ? (
-            <View style={bubbleStyle}>{bubbleInner}</View>
-          ) : null}
+          {celebrate && bubble ? (
+            <TabFocusBurst kind={celebrate} color={on}>
+              {bubble}
+            </TabFocusBurst>
+          ) : (
+            bubble
+          )}
         </View>
       </LinearGradient>
     </Animated.View>
@@ -247,11 +267,23 @@ export function QuickActionTile({
         </View>
         {row ? (
           <View style={stacked ? styles.stackedTexts : styles.flex}>
-            <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={2}>
+            {/* Two lines in total: the label and the caption get one line
+                each and shrink a little rather than wrap. */}
+            <Text
+              style={[type.smallStrong, { color: theme.text }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
               {label}
             </Text>
             {caption ? (
-              <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={2}>
+              <Text
+                style={[type.caption, { color: theme.textSecondary }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
                 {caption}
               </Text>
             ) : null}
@@ -295,13 +327,15 @@ export function VaccineBadge({ status }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  heroWrap: { marginBottom: 18 },
+  heroWrap: { marginTop: 12, marginBottom: 18 },
   hero: { padding: 20, overflow: 'hidden' },
   decoA: { position: 'absolute', right: -14, bottom: -22, transform: [{ rotate: '-24deg' }] },
   decoB: { position: 'absolute', left: '46%', top: 10, transform: [{ rotate: '18deg' }] },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   heroTexts: { flex: 1 },
-  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  // Pull the bell a little into the corner padding so it sits top-right.
+  kickerRowAction: { minHeight: 36, marginTop: -6, marginRight: -6 },
   kickerText: { flex: 1 },
   heroBadge: {
     flexDirection: 'row',
@@ -330,15 +364,16 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 12,
     gap: 10,
-    minHeight: 64,
-    flexGrow: 1,
+    // Fixed (not min) height: label and caption are one line each, so every
+    // tile in a grid comes out exactly the same size.
+    height: 68,
   },
   tileStacked: {
     alignItems: 'flex-start',
     borderWidth: 1,
     padding: 12,
     gap: 8,
-    flexGrow: 1,
+    height: 112,
   },
   stackedTexts: { alignSelf: 'stretch' },
   bubble: { width: 50, height: 50, alignItems: 'center', justifyContent: 'center' },

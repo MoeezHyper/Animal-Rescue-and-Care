@@ -22,7 +22,7 @@ import {
   isFresh,
   setQueryData,
 } from './queryCache';
-import { invalidatePetQueries, qk, TTL } from './queryKeys';
+import { invalidatePetQueries, invalidatePredictionQueries, qk, TTL } from './queryKeys';
 
 const readFresh = async (key, ttl) => {
   await hydrateQuery(key);
@@ -66,7 +66,7 @@ export const getCachedAIPet = (petId) => readFresh(qk.predictions(petId), TTL.pr
 
 /**
  * Per-pet predictions already in memory and younger than their TTL, read
- * synchronously (no AsyncStorage) — lets a screen pick its first frame.
+ * synchronously (no AsyncStorage) - lets a screen pick its first frame.
  * @returns {Array|null}
  */
 export const peekCachedAIPet = (petId) => {
@@ -82,7 +82,7 @@ export const setCachedAIPet = (petId, data) => setQueryData(qk.predictions(petId
  * Call after a new AI scan is saved.
  * @param {string} [_petId] kept for API compatibility
  */
-export const invalidateAICache = (_petId) => invalidateQueries(['predictions']);
+export const invalidateAICache = (_petId) => invalidatePredictionQueries();
 
 // ── Vaccinations ──────────────────────────────────────────────────────────────
 

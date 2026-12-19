@@ -1,17 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi, runDeviceFirst } from "../../api/index";
-import { Badge, Button, Screen, ScreenHeader } from "../../ui";
-import { PetPicker } from "../../components/PetPicker";
+import { Badge, Button, PetFace, Screen, ScreenHeader } from "../../ui";
+import AttachToPetSheet from "../../components/AttachToPetSheet";
 import { invalidatePetsCache, invalidateAICache } from "../../utils/petHealthCache";
 import { backgroundSaver, useScanSaveStatus } from "../../services/scanSync";
 import { useOnDevicePrewarm } from "../../hooks/useOnDeviceAi";
 import {
   pickImageAsset,
   imageFilePart,
-  describeAiError,
+  scanErrorInfo,
   extractPrediction,
   toFraction,
 } from "./aiHelpers";
@@ -23,13 +22,15 @@ import {
   OnDeviceBadge,
   ResultCard,
   ResultHero,
-  SaveStatusNote,
+  ResultSaveNote,
+  ScanTargetBar,
   ScoreBar,
   TipBox,
-  UnsavedNote,
   confLabel,
   confTone,
+  useScanTarget,
 } from "./aiUi";
+import { changeTarget, possessive, speciesLabel, switchSpecies } from "./checks";
 
 // A runner-up this strong usually means the photo shows traits of both breeds.
 const MIXED_RUNNER_UP_THRESHOLD = 0.25;
@@ -37,16 +38,20 @@ const MIXED_RUNNER_UP_THRESHOLD = 0.25;
 export default function BreedDetectionScreen({ navigation, route }) {
   const { theme, type, radius } = useTheme();
   const petType = route?.params?.petType || "cat";
-  const routePetId = route?.params?.petId || null;
-  const [selectedPetId, setSelectedPetId] = useState("");
-  const petId = routePetId || selectedPetId || null;
-  const petLabel = petType === "dog" ? "Dog" : "Cat";
-  const petEmoji = petType === "dog" ? "🐶" : "🐱";
-  const [imageAsset, setImageAsset] = useState(null);
+  const petKind = petType === "dog" ? "dog" : "cat";
+  // Who this check is for: a pet from the route params, or a quick check.
+  const target = useScanTarget(route, petType);
+  const check = target.check || "breed";
+  // "Check as a dog" hands the same photo over in the params.
+  const [imageAsset, setImageAsset] = useState(() => route?.params?.imageAsset || null);
   const imageUri = imageAsset?.uri || null;
   // Load the models while the screen is open and analyse a picked photo ahead of the tap.
   useOnDevicePrewarm({ feature: "breed", species: petType, uri: imageUri });
   const [result, setResult] = useState(null);
+  // Who the shown result was for (captured when Analyze was pressed).
+  const [resultTarget, setResultTarget] = useState(null);
+  // response.data of a synchronous save (prediction + server warning).
+  const [serverData, setServerData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorNote, setErrorNote] = useState(null);
   // On-device result the backend couldn't save (offline).
@@ -54,16 +59,29 @@ export default function BreedDetectionScreen({ navigation, route }) {
   // On-device result being saved in the background (services/scanSync).
   const [saveId, setSaveId] = useState(null);
   const save = useScanSaveStatus(saveId);
+  // "Add to a pet" sheet for a quick check, and the pet it was added to.
+  const [attachFor, setAttachFor] = useState(null);
+  const [linkedPet, setLinkedPet] = useState(null);
   const mountedRef = useRef(true);
   // Refs, not state: a fast double tap fires before `loading` re-renders.
   const analyzingRef = useRef(false);
   const pickingRef = useRef(false);
+  const autoRanRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  // Opened by "Check as a cat/dog": analyse the passed photo once.
+  useEffect(() => {
+    if (autoRanRef.current || !route?.params?.autoRun || !imageUri) return;
+    autoRanRef.current = true;
+    navigation.setParams({ autoRun: undefined });
+    analyze();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const pickImage = async (fromCamera = false) => {
@@ -74,6 +92,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
       if (asset && mountedRef.current) {
         setImageAsset(asset);
         setResult(null);
+        setServerData(null);
         setErrorNote(null);
         setUnsaved(false);
         setSaveId(null);
@@ -84,30 +103,29 @@ export default function BreedDetectionScreen({ navigation, route }) {
   };
 
   const analyze = async () => {
-    if (!imageUri) {
-      return Alert.alert(
-        "No Image",
-        `Please select or capture a ${petLabel.toLowerCase()} photo first.`
-      );
-    }
+    if (!imageUri) return Alert.alert("Add a photo first", "Take or choose a clear photo of the face.");
     if (analyzingRef.current) return;
     analyzingRef.current = true;
+    const scanTarget = target;
+    const scanAsset = imageAsset;
     setResult(null);
+    setServerData(null);
     setErrorNote(null);
     setUnsaved(false);
     setSaveId(null);
+    setLinkedPet(null);
     setLoading(true);
     try {
       // On the phone when possible: the result shows at once and the photo +
       // result are uploaded in the background, so the scan is saved (and the
       // pet's breed updated) exactly as before. Otherwise the server analyses it.
-      const imagePart = imageFilePart(imageAsset, "pet");
+      const imagePart = imageFilePart(scanAsset, "pet");
       const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
         runOnDevice: (ondevice) => ondevice.detectBreed(petType, imageUri),
         buildForm: () => {
           const formData = new FormData();
           formData.append("image", imagePart);
-          if (petId) formData.append("pet_id", petId);
+          if (scanTarget.petId) formData.append("pet_id", scanTarget.petId);
           return formData;
         },
         upload: petType === "cat" ? aiApi.detectCatBreed : aiApi.detectDogBreed,
@@ -116,7 +134,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
           endpoint: `ai/breed/${petType}`,
           fileField: "image",
           file: imagePart,
-          fields: { pet_id: petId },
+          fields: { pet_id: scanTarget.petId || null },
           meta: { predictionType: `breed_${petType}` },
         }),
       });
@@ -124,23 +142,46 @@ export default function BreedDetectionScreen({ navigation, route }) {
       if (!data?.breed) {
         throw new Error("The AI service returned an unexpected response.");
       }
-      // New scan saved, and the backend copies the breed onto the pet record —
+      // New scan saved, and the backend copies the breed onto the pet record -
       // drop both caches so Dashboard / Pet Detail / Nutrition pick it up.
       // Cache clearing is best-effort: it must not turn a successful scan into an error.
       // (A background save does this itself once it is stored.)
-      if (response) await Promise.all([invalidatePetsCache(), invalidateAICache(petId)]).catch(() => {});
+      if (response) await Promise.all([invalidatePetsCache(), invalidateAICache(scanTarget.petId)]).catch(() => {});
       if (!mountedRef.current) return;
       setUnsaved(saveError || false);
       setSaveId(queued?.id || null);
+      setServerData(response?.data || null);
+      setResultTarget(scanTarget);
       setResult(data);
     } catch (err) {
       if (!mountedRef.current) return;
-      const info = describeAiError(err, petLabel);
-      if (info.code === "species_mismatch") {
-        info.message = `${info.message} You can go back and pick the other pet type.`;
+      const info = scanErrorInfo(err, {
+        species: petType,
+        petName: scanTarget.petName,
+        isQuick: scanTarget.isQuick,
+        input: "image",
+      });
+      // Quick check of the other animal: offer the same photo as a cat/dog check.
+      const switchLabel = info.switchTo ? `Check as a ${info.switchTo}` : null;
+      const doSwitch = info.switchTo
+        ? () =>
+            switchSpecies(navigation, {
+              check: scanTarget.check || "breed",
+              species: info.switchTo,
+              media: {
+                imageAsset: { uri: scanAsset?.uri, fileName: scanAsset?.fileName, mimeType: scanAsset?.mimeType },
+              },
+            })
+        : null;
+      if (info.inline) setErrorNote({ ...info, action: doSwitch ? { label: switchLabel, onPress: doSwitch } : null });
+      if (doSwitch) {
+        Alert.alert(info.title, info.message, [
+          { text: "Not now", style: "cancel" },
+          { text: switchLabel, onPress: doSwitch },
+        ]);
+      } else {
+        Alert.alert(info.title, info.message);
       }
-      if (info.inline) setErrorNote(info);
-      Alert.alert(info.title, info.message);
     } finally {
       analyzingRef.current = false;
       if (mountedRef.current) setLoading(false);
@@ -170,171 +211,174 @@ export default function BreedDetectionScreen({ navigation, route }) {
 
   const topFraction = result ? toFraction(result.confidence) : 0;
 
+  const headerTitle = target.isQuick
+    ? `${speciesLabel(petKind)} breed check`
+    : `${possessive(target.petName)} breed check`;
+  const headerSubtitle = target.isQuick
+    ? "A clear photo of the face works best"
+    : `A clear photo of ${possessive(target.petName)} face works best`;
+  const dropHint = target.isQuick
+    ? `Tap to pick a clear, front-facing photo of the ${petKind}`
+    : `Tap to pick a clear, front-facing photo of ${target.petName}`;
+  const resultKicker =
+    resultTarget && !resultTarget.isQuick ? `${possessive(resultTarget.petName)} best match` : "Best match";
+
   return (
-    <Screen>
-      <ScreenHeader
-        title={`${petLabel} Breed Detection`}
-        emoji={petEmoji}
-        tone="lavender"
-        subtitle={`Upload or capture your ${petLabel.toLowerCase()}'s photo for AI breed identification`}
-      />
-
-      {!routePetId && (
-        <PetPicker
-          label="Save result to (optional)"
-          optional
-          noneLabel="Don't link a pet"
-          species={petType}
-          value={selectedPetId}
-          onChange={setSelectedPetId}
+    <View style={styles.flex1}>
+      <Screen>
+        <ScreenHeader
+          title={headerTitle}
+          art={<PetFace species={petKind} size={26} />}
+          tone="lavender"
+          subtitle={headerSubtitle}
         />
-      )}
 
-      <ImageDropZone
-        uri={imageUri}
-        placeholderEmoji={petEmoji}
-        label="No image selected"
-        hint={`Tap to pick a clear, front-facing photo of your ${petLabel.toLowerCase()}`}
-        onPress={() => pickImage(false)}
-        disabled={loading}
-        scanning={loading}
-        tone="lavender"
-      />
+        <ScanTargetBar target={target} disabled={loading} onChange={() => changeTarget(navigation, check)} />
 
-      <View style={styles.buttonRow}>
-        <Button
-          title="Camera"
-          icon="camera-outline"
-          onPress={() => pickImage(true)}
-          disabled={loading}
-          variant="secondary"
-          style={styles.flex1}
-        />
-        <Button
-          title="Gallery"
-          icon="images-outline"
+        <ImageDropZone
+          uri={imageUri}
+          placeholderArt={<PetFace species={petKind} size={46} />}
+          label="No image selected"
+          hint={dropHint}
           onPress={() => pickImage(false)}
           disabled={loading}
-          variant="secondary"
-          style={styles.flex1}
+          scanning={loading}
+          tone="lavender"
         />
-      </View>
-      <Button
-        title={`Identify ${petLabel} Breed`}
-        icon="search"
-        onPress={analyze}
-        disabled={!imageUri}
-        loading={loading}
-        size="lg"
-        fullWidth
-        style={styles.mainCta}
-      />
 
-      {loading && <AnalyzingCard label={`Identifying ${petLabel.toLowerCase()} breed...`} />}
-
-      {errorNote && !loading && (
-        <AiNoticeCard
-          title={errorNote.title}
-          message={errorNote.message}
-          mascot={errorNote.code === "no_detection" ? "cat" : "oops"}
-          tip="Tip: good light and a close-up of the whole face work best 📸"
+        <View style={styles.buttonRow}>
+          <Button
+            title="Camera"
+            icon="camera-outline"
+            onPress={() => pickImage(true)}
+            disabled={loading}
+            variant="secondary"
+            style={styles.flex1}
+          />
+          <Button
+            title="Gallery"
+            icon="images-outline"
+            onPress={() => pickImage(false)}
+            disabled={loading}
+            variant="secondary"
+            style={styles.flex1}
+          />
+        </View>
+        <Button
+          title="Analyze photo"
+          icon="search"
+          onPress={analyze}
+          disabled={!imageUri}
+          loading={loading}
+          size="lg"
+          fullWidth
+          style={styles.mainCta}
         />
-      )}
 
-      {result && !result.error && (
-        <ResultCard tone={confTone(topFraction)}>
-          <ResultHero
-            emoji={petEmoji}
-            tone="lavender"
-            kicker="Best match"
-            title={result.breed}
-            titleColor={theme.text}
-          >
-            <Badge label={confLabel(topFraction)} tone={confTone(topFraction)} icon="pulse" />
-            <OnDeviceBadge result={result} />
-          </ResultHero>
+        {loading && <AnalyzingCard label="Finding the breed..." />}
 
-          {isMixed && (
-            <TipBox icon="git-merge-outline" tone="lavender" title="🧬 Possibly a mixed breed" style={styles.blockGap}>
-              {mixLabel
-                ? `Shows traits of ${mixLabel}. A DNA test or vet can confirm.`
-                : "Traits of more than one breed were detected. A DNA test or vet can confirm."}
-            </TipBox>
-          )}
+        {errorNote && !loading && (
+          <AiNoticeCard
+            title={errorNote.title}
+            message={errorNote.message}
+            mascot={errorNote.code === "no_detection" ? "cat" : "oops"}
+            tip="Tip: good light and a close-up of the whole face work best 📸"
+            action={errorNote.action || undefined}
+          />
+        )}
 
-          <View style={styles.blockGap}>
-            <ScoreBar label="Confidence" value={topFraction} tone={confTone(topFraction)} strong />
-            <Text style={[type.caption, styles.center, { color: theme.textSecondary }]}>
-              {pct(result.confidence)} sure it's a {result.breed}
-            </Text>
-          </View>
+        {result && !result.error && (
+          <ResultCard tone={confTone(topFraction)}>
+            <ResultHero
+              art={<PetFace species={petKind} size={52} />}
+              tone="lavender"
+              kicker={resultKicker}
+              title={result.breed}
+              titleColor={theme.text}
+            >
+              <Badge label={confLabel(topFraction)} tone={confTone(topFraction)} icon="pulse" />
+              <OnDeviceBadge result={result} />
+            </ResultHero>
 
-          {topMatches.length > 1 && (
+            {isMixed && (
+              <TipBox icon="git-merge-outline" tone="lavender" title="🧬 Possibly a mixed breed" style={styles.blockGap}>
+                {mixLabel
+                  ? `Shows traits of ${mixLabel}. A DNA test or vet can confirm.`
+                  : "Traits of more than one breed were detected. A DNA test or vet can confirm."}
+              </TipBox>
+            )}
+
             <View style={styles.blockGap}>
-              <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 8 }]}>
-                Top Breed Matches
+              <ScoreBar label="Confidence" value={topFraction} tone={confTone(topFraction)} strong />
+              <Text style={[type.caption, styles.center, { color: theme.textSecondary }]}>
+                {pct(result.confidence)} sure it's a {result.breed}
               </Text>
-              {topMatches.map((b, i) => {
-                const f = toFraction(b.confidence);
-                const tone = confTone(f);
-                const p = theme.pastel[tone];
-                return (
-                  <View
-                    key={`${b.breed}-${i}`}
-                    style={[
-                      styles.breedRow,
-                      i > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth },
-                    ]}
-                  >
+            </View>
+
+            {topMatches.length > 1 && (
+              <View style={styles.blockGap}>
+                <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 8 }]}>
+                  Top Breed Matches
+                </Text>
+                {topMatches.map((b, i) => {
+                  const f = toFraction(b.confidence);
+                  const tone = confTone(f);
+                  const p = theme.pastel[tone];
+                  return (
                     <View
+                      key={`${b.breed}-${i}`}
                       style={[
-                        styles.rank,
-                        { backgroundColor: i === 0 ? p.bg : theme.surfaceAlt, borderRadius: radius.sm },
+                        styles.breedRow,
+                        i > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth },
                       ]}
                     >
-                      <Text style={[type.caption, { color: i === 0 ? p.fg : theme.textSecondary }]}>
-                        #{i + 1}
-                      </Text>
+                      <View
+                        style={[
+                          styles.rank,
+                          { backgroundColor: i === 0 ? p.bg : theme.surfaceAlt, borderRadius: radius.sm },
+                        ]}
+                      >
+                        <Text style={[type.caption, { color: i === 0 ? p.fg : theme.textSecondary }]}>
+                          #{i + 1}
+                        </Text>
+                      </View>
+                      <View style={styles.flex1}>
+                        <ScoreBar
+                          label={b.breed}
+                          value={f}
+                          tone={tone}
+                          index={i}
+                          stacked
+                          strong={i === 0}
+                        />
+                      </View>
                     </View>
-                    <View style={styles.flex1}>
-                      <ScoreBar
-                        label={b.breed}
-                        value={f}
-                        tone={tone}
-                        index={i}
-                        stacked
-                        strong={i === 0}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
+                  );
+                })}
+              </View>
+            )}
 
-          {saveId ? (
-            <SaveStatusNote
-              state={save.state}
-              message={save.message}
-              onRetry={save.retry}
-              onDiscard={save.discard}
-              savingLabel={petId ? "Saving… your pet's breed will be updated once it's saved" : undefined}
-              savedLabel={petId ? "Saved to your pet's profile and health history" : undefined}
-              offlineLabel={petId ? "Will save to history and update your pet's breed when you're back online" : undefined}
+            <ResultSaveNote
+              navigation={navigation}
+              check="breed"
+              target={resultTarget}
+              response={serverData}
+              save={saveId ? save : null}
+              unsaved={unsaved}
+              linkedPet={linkedPet}
+              onAddToPet={setAttachFor}
             />
-          ) : petId && !unsaved && (
-            <View style={[styles.savedRow, { backgroundColor: theme.successSoft, borderRadius: radius.md }]}>
-              <Ionicons name="checkmark-circle" size={16} color={theme.success} />
-              <Text style={[type.smallStrong, styles.flex1, { color: theme.text }]}>
-                Saved to your pet's profile and health history
-              </Text>
-            </View>
-          )}
-          {unsaved ? <UnsavedNote error={unsaved} /> : null}
-          <InfoNote>AI estimate from a single photo — a vet or DNA test gives the final word.</InfoNote>
-        </ResultCard>
-      )}
-    </Screen>
+            <InfoNote>AI estimate from a single photo. A vet or DNA test gives the final word.</InfoNote>
+          </ResultCard>
+        )}
+      </Screen>
+      <AttachToPetSheet
+        visible={Boolean(attachFor)}
+        prediction={attachFor}
+        onClose={() => setAttachFor(null)}
+        onAttached={(pet) => setLinkedPet(pet)}
+      />
+    </View>
   );
 }
 
@@ -346,5 +390,4 @@ const styles = StyleSheet.create({
   blockGap: { marginTop: 14 },
   breedRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 10 },
   rank: { width: 32, height: 26, alignItems: "center", justifyContent: "center", marginBottom: 10 },
-  savedRow: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginTop: 14 },
 });

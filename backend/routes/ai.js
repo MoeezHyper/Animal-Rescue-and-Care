@@ -11,6 +11,7 @@ const {
   detectCatBreed,
   detectDogBreed,
   getAIPredictions,
+  attachPrediction,
 } = require("../controllers/aiController");
 const { verifyToken } = require("../middleware/auth");
 const upload = require("../middleware/upload");
@@ -18,6 +19,8 @@ const { aiLimiter } = require("../middleware/rateLimits");
 
 router.use(verifyToken);
 router.get("/predictions", getAIPredictions);
+// Add a quick check (no pet yet) to one of your pets. Not an inference call.
+router.patch("/predictions/:id", attachPrediction);
 
 // Every POST below runs model inference on the Flask service.
 router.post("/*splat", aiLimiter);

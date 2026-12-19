@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Image, Alert, Pressable, RefreshControl, useWindowDimensions,
+  View, Text, StyleSheet, ScrollView, Image, Alert, Pressable, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -9,10 +9,12 @@ import { useTheme } from '../../context/ThemeContext';
 import { adoptionApi } from '../../api/index';
 import {
   Screen, BackButton, Card, Button, Badge, Avatar, EmptyState, ErrorState, Skeleton, SkeletonText,
-  Mascot, PawIcon, PawPattern, SuccessBurst, FadeInView, fadeIn, timingConfig,
+  Mascot, PawIcon, PawPattern, SuccessBurst, FadeInView, fadeIn, timingConfig, useToast,
 } from '../../ui';
+import { possessive } from '../ai/checks';
 import {
-  LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatAge, formatDate, speciesEmoji, capitalize, roleLabel, callPhone,
+  LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatAge, formatDate, SpeciesGlyph, capitalize, roleLabel, callPhone,
+  meetingCaption, withdrawMessage, pendingApplicationsError,
 } from '../../utils/adoption';
 import { errorMessage, useMountedRef, useSingleFlight } from '../../utils/screenHelpers';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
@@ -118,6 +120,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
   const carousel = useRef(null);
   const mounted = useMountedRef();
   const guard = useSingleFlight();
+  const toast = useToast();
   const photoWidth = width;
 
   // Cached per listing; refetched when stale on focus and after any adoption
@@ -144,7 +147,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
   };
 
   const withdraw = () => {
-    Alert.alert('Withdraw application?', 'The poster will no longer see your application as active.', [
+    Alert.alert('Withdraw application?', withdrawMessage(listing.pet_name), [
       { text: 'Keep it', style: 'cancel' },
       {
         text: 'Withdraw', style: 'destructive', onPress: () => guard(async () => {
@@ -164,8 +167,27 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
     finally { if (mounted.current) setBusy(false); }
   });
 
+  // Open applications must be answered before a listing can go (the server
+  // refuses with 409 too). Same words as the server's message.
+  const showPendingBlock = (message) => {
+    Alert.alert("Can't remove it yet", message, [
+      { text: 'Not now', style: 'cancel' },
+      {
+        text: 'Review applications',
+        onPress: () => navigation.navigate('ManageAdoptionRequests', { listingId: listing.id, petName: listing.pet_name }),
+      },
+    ]);
+  };
+
   const remove = () => {
-    Alert.alert('Remove listing?', `${listing.pet_name}'s listing and all its applications will be deleted.`, [
+    const pendingCount = Number(listing.request_counts?.pending) || 0;
+    if (listing.is_mine && pendingCount > 0) {
+      showPendingBlock(pendingCount === 1
+        ? 'This listing has 1 pending application. Approve or decline it first.'
+        : `This listing has ${pendingCount} pending applications. Approve or decline them first.`);
+      return;
+    }
+    Alert.alert('Remove listing?', `${possessive(listing.pet_name)} listing will be deleted.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove', style: 'destructive', onPress: () => guard(async () => {
@@ -173,10 +195,19 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
           try {
             await adoptionApi.deleteListing(listing.id);
             invalidateAdoptionQueries();
+            toast.success(`${possessive(listing.pet_name)} listing removed`);
             if (mounted.current) navigation.goBack();
           } catch (err) {
-            Alert.alert('Could not remove', errorMessage(err));
             if (mounted.current) setBusy(false);
+            const pending = pendingApplicationsError(err);
+            if (pending) {
+              // The counts on screen were stale: refresh them, then explain.
+              invalidateAdoptionQueries();
+              load().catch(() => {});
+              if (mounted.current) showPendingBlock(pending.message);
+              return;
+            }
+            Alert.alert('Could not remove', errorMessage(err));
           }
         }),
       },
@@ -198,6 +229,14 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
             tone="rose"
             title="No longer available"
             message={error || 'Listing not found'}
+            action={(
+              <Button
+                title="Browse pets"
+                icon="paw-outline"
+                size="sm"
+                onPress={() => navigation.navigate('AdoptTab', { screen: 'AdoptionHome' })}
+              />
+            )}
           />
         ) : (
           <ErrorState message={error || 'Listing not found'} onRetry={retry} />
@@ -210,7 +249,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
   const heroHeight = HERO_HEIGHT + insets.top;
 
   const facts = [
-    { label: 'Species', value: listing.species, emoji: speciesEmoji(listing.species) },
+    { label: 'Species', value: listing.species, species: listing.species },
     { label: 'Breed', value: listing.breed, icon: 'ribbon-outline' },
     { label: 'Age', value: formatAge(listing.age_years), icon: 'calendar-outline' },
     {
@@ -237,19 +276,10 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
       padded={false}
       edges={[]}
       footer={applyButton}
-      // Own RefreshControl: with edges={[]} Screen would put the spinner under the status bar.
-      scrollProps={{
-        refreshControl: (
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.primary}
-            colors={[theme.primary]}
-            progressBackgroundColor={theme.surface}
-            progressViewOffset={insets.top}
-          />
-        ),
-      }}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      // edges={[]} draws the photo under the status bar; keep the paw below it.
+      refreshOffset={insets.top}
       contentContainerStyle={{ paddingTop: 0, paddingBottom: applyButton ? space.lg : space.xxxl }}
     >
       {/* Hero photos */}
@@ -276,7 +306,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
         ) : (
           <View style={[styles.noPhoto, { height: heroHeight, backgroundColor: heroPastel.bg, paddingTop: insets.top }]}>
             <PawPattern color={heroPastel.fg} opacity={0.08} />
-            <Text style={styles.noPhotoEmoji}>{speciesEmoji(listing.species)}</Text>
+            <SpeciesGlyph species={listing.species} size={96} />
           </View>
         )}
 
@@ -319,16 +349,46 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
 
         {!!error && <ErrorState compact message={error} onRetry={onRefresh} />}
 
+        {/* Applicant view */}
+        {!listing.can_manage && my && (
+          <Card index={1}>
+            <CardTitle
+              icon="mail-outline"
+              title="Your application"
+              tone="rose"
+              right={<Badge status={REQUEST_BADGE_STATUS[my.status] || my.status} label={REQUEST_STATUS_LABELS[my.status]} size="sm" />}
+            />
+            <Text style={[type.caption, { color: theme.textMuted }]}>Sent {formatDate(my.created_at)}</Text>
+            {my.status === 'approved' && (
+              <View style={[styles.approvedBox, { backgroundColor: theme.successSoft, borderRadius: radius.md }]}>
+                <Text style={[type.bodyStrong, { color: theme.success }]}>
+                  Congratulations! Contact the poster below to arrange pick-up.
+                </Text>
+                <ApprovedCelebration listingId={listing.id} />
+              </View>
+            )}
+            {!!my.decision_note && (
+              <View style={[styles.hintBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+                <Ionicons name="chatbubble-ellipses-outline" size={15} color={theme.textSecondary} />
+                <Text style={[type.small, styles.flex1, { color: theme.textSecondary }]}>{my.decision_note}</Text>
+              </View>
+            )}
+            {my.status === 'pending' && (
+              <Button title="Withdraw application" icon="arrow-undo-outline" variant="ghost" size="sm" loading={busy} onPress={withdraw} style={{ marginTop: space.md }} />
+            )}
+          </Card>
+        )}
+
         {/* Profile facts */}
         <View style={styles.factsGrid}>
           {facts.map((f, i) => (
             <FadeInView key={f.label} index={i} from="fade" delay={80} style={styles.factCell}>
               <View style={[styles.fact, { backgroundColor: theme.card, borderColor: theme.border, borderRadius: radius.md }]}>
                 <View style={[styles.factIcon, { backgroundColor: theme.primaryLight }]}>
-                  {f.emoji ? <Text style={{ fontSize: 14 }}>{f.emoji}</Text> : <Ionicons name={f.icon} size={14} color={theme.primary} />}
+                  {f.species ? <SpeciesGlyph species={f.species} size={14} /> : <Ionicons name={f.icon} size={14} color={theme.primary} />}
                 </View>
                 <Text style={[type.caption, { color: theme.textMuted }]}>{f.label}</Text>
-                <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={2}>{f.value || '—'}</Text>
+                <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={2}>{f.value || '-'}</Text>
               </View>
             </FadeInView>
           ))}
@@ -386,7 +446,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
           <Card index={4}>
             <CardTitle icon="settings-outline" title="Manage listing" tone="lavender" />
             <Button
-              title={`Applications (${listing.request_counts?.total || 0}${listing.request_counts?.pending ? ` · ${listing.request_counts.pending} new` : ''})`}
+              title={`Applications (${listing.request_counts?.total || 0}${listing.request_counts?.pending ? ` · ${listing.request_counts.pending} to review` : ''})`}
               icon="mail-unread-outline"
               onPress={() => navigation.navigate('ManageAdoptionRequests', { listingId: listing.id, petName: listing.pet_name })}
               style={{ marginBottom: space.sm }}
@@ -406,8 +466,10 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
                   variant="secondary"
                   loading={busy}
                   onPress={() => setStatus(listing.status === 'available' ? 'pending' : 'available')}
-                  style={{ marginBottom: space.sm }}
                 />
+                <Text style={[type.caption, { color: theme.textMuted, marginTop: space.xs, marginBottom: space.sm }]}>
+                  {meetingCaption(listing.status)}
+                </Text>
                 <Button title="Remove listing" icon="trash-outline" variant="danger" disabled={busy} onPress={() => !busy && remove()} />
               </>
             )}
@@ -422,35 +484,6 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
           </Card>
         )}
 
-        {/* Applicant view */}
-        {!listing.can_manage && my && (
-          <Card index={5}>
-            <CardTitle
-              icon="mail-outline"
-              title="Your application"
-              tone="rose"
-              right={<Badge status={REQUEST_BADGE_STATUS[my.status] || my.status} label={REQUEST_STATUS_LABELS[my.status]} size="sm" />}
-            />
-            <Text style={[type.caption, { color: theme.textMuted }]}>Sent {formatDate(my.created_at)}</Text>
-            {my.status === 'approved' && (
-              <View style={[styles.approvedBox, { backgroundColor: theme.successSoft, borderRadius: radius.md }]}>
-                <Text style={[type.bodyStrong, { color: theme.success }]}>
-                  🎉 Congratulations! Contact the poster above to arrange pick-up.
-                </Text>
-                <ApprovedCelebration listingId={listing.id} />
-              </View>
-            )}
-            {!!my.decision_note && (
-              <View style={[styles.hintBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
-                <Ionicons name="chatbubble-ellipses-outline" size={15} color={theme.textSecondary} />
-                <Text style={[type.small, styles.flex1, { color: theme.textSecondary }]}>{my.decision_note}</Text>
-              </View>
-            )}
-            {my.status === 'pending' && (
-              <Button title="Withdraw application" icon="arrow-undo-outline" variant="ghost" size="sm" loading={busy} onPress={withdraw} style={{ marginTop: space.md }} />
-            )}
-          </Card>
-        )}
       </View>
     </Screen>
   );

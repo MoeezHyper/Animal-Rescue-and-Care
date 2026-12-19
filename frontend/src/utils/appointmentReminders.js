@@ -277,7 +277,7 @@ export async function refreshAppointmentReminders(userId, { background = false }
 /**
  * Remove this app's notifications that are already in the notification shade
  * (reminders, donation confirmations). Used on logout so the next person on a
- * shared device doesn't see — or tap — the previous account's notifications.
+ * shared device doesn't see - or tap - the previous account's notifications.
  */
 export async function dismissDeliveredNotifications() {
   if (!Notifications) return;

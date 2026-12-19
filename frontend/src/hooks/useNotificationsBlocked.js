@@ -1,6 +1,6 @@
 // True when local reminders can't be shown because the user turned
 // notifications off (denied the prompt, switched them off in Settings, or
-// switched the reminder channel off) — they have to enable them in Settings.
+// switched the reminder channel off) - they have to enable them in Settings.
 // Re-checked whenever the screen gains focus and whenever the app returns to
 // the foreground, so the hint disappears right after the user turns them on.
 // Never true while permission is still undetermined.

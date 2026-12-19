@@ -174,7 +174,7 @@ const findRecordByClientScanId = async (userId, clientScanId) => {
   return data?.[0] || null;
 };
 
-// POST /api/ocr/upload — upload a vet report (image/PDF), OCR it, save the record.
+// POST /api/ocr/upload - upload a vet report (image/PDF), OCR it, save the record.
 // With `device_ocr` the Flask call is skipped and the phone's OCR is stored.
 // An optional `client_scan_id` (UUID) makes the upload idempotent per user:
 // re-sending it returns the record saved the first time (utils/clientScan.js).
@@ -260,7 +260,7 @@ const saveUploadedRecord = async (req, res, deviceOcr, clientScanId) => {
   return res.status(201).json({ success: true, record: data, ocr: ocrInfo(ocr) });
 };
 
-// GET /api/ocr?pet_id= — my records (uploaded by me or for my pets), newest visit first.
+// GET /api/ocr?pet_id= - my records (uploaded by me or for my pets), newest visit first.
 const listRecords = async (req, res) => {
   try {
     const petId = req.query.pet_id ? normalizeId(req.query.pet_id) : null;
@@ -290,7 +290,7 @@ const listRecords = async (req, res) => {
   }
 };
 
-// GET /api/ocr/:pet_id — records for one pet (kept for backwards compatibility).
+// GET /api/ocr/:pet_id - records for one pet (kept for backwards compatibility).
 const getRecords = async (req, res) => {
   try {
     const { pet_id } = req.params;
@@ -319,7 +319,10 @@ const getRecord = async (req, res) => {
   }
 };
 
-// PATCH /api/ocr/record/:id — user corrections.
+// PATCH /api/ocr/record/:id - user corrections.
+// Optional `pet_id` moves the record to another pet the caller can access, or
+// unlinks it (null / ''). Only the person who added the record (or an admin)
+// may unlink it, so a pet owner can't leave someone else's upload orphaned.
 const updateRecord = async (req, res) => {
   try {
     const record = await loadRecord(req.params.id, req.user, res, { write: true });
@@ -327,7 +330,27 @@ const updateRecord = async (req, res) => {
 
     const body = req.body || {};
     const updates = pick(body, ['record_type', 'vet_name', 'visit_date', 'summary', 'structured_data']);
+    const contentEdited = Object.keys(updates).length > 0;
+    if ('pet_id' in body) {
+      const raw = body.pet_id;
+      const blank = raw === null || (typeof raw === 'string' && ['', 'null', 'undefined'].includes(raw.trim()));
+      const newPetId = blank ? null : normalizeId(raw);
+      if (!blank && !newPetId) return res.status(404).json({ success: false, message: 'Pet not found' });
+      if (newPetId !== (record.pet_id || null)) {
+        if (newPetId) {
+          if (!(await requirePetAccess(newPetId, req.user, res))) return;
+        } else if (record.user_id !== req.user.id && req.user.role !== 'admin') {
+          return res.status(403).json({
+            success: false,
+            message: 'Only the person who added this record can remove it from a pet.',
+          });
+        }
+        updates.pet_id = newPetId;
+      }
+    }
     if (Object.keys(updates).length === 0) {
+      // Moving to the pet it is already on is a no-op, not an error.
+      if ('pet_id' in body) return res.json({ success: true, record });
       return res.status(400).json({ success: false, message: 'No editable fields provided' });
     }
     if ('record_type' in updates) updates.record_type = cleanText(updates.record_type, 100) || 'Other';
@@ -353,8 +376,9 @@ const updateRecord = async (req, res) => {
         updates.structured_data = meta && !sd._meta ? { ...sd, _meta: meta } : sd;
       }
     }
-    // A failed OCR record that the user filled in by hand becomes 'manual'.
-    if (record.ocr_status === 'failed') updates.ocr_status = 'manual';
+    // A failed OCR record that the user filled in by hand becomes 'manual'
+    // (moving it to another pet alone fills nothing in).
+    if (record.ocr_status === 'failed' && contentEdited) updates.ocr_status = 'manual';
     updates.updated_at = new Date().toISOString();
 
     const { data, error } = await supabase.from('medical_records')
@@ -372,7 +396,7 @@ const isOwnStorageUrl = (url) => {
   return Boolean(base) && typeof url === 'string' && url.startsWith(`${base}/storage/v1/object/`);
 };
 
-// POST /api/ocr/record/:id/reprocess — re-run OCR on the stored document.
+// POST /api/ocr/record/:id/reprocess - re-run OCR on the stored document.
 const reprocessRecord = async (req, res) => {
   try {
     const record = await loadRecord(req.params.id, req.user, res, { write: true });

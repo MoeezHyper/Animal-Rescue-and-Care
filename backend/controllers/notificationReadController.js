@@ -1,4 +1,4 @@
-// GET / PUT /api/notifications/read-state — the inbox read state of the
+// GET / PUT /api/notifications/read-state - the inbox read state of the
 // signed-in user, so it follows them across devices (table notification_reads,
 // migration 005). The phone keeps its own copy and stays the source of truth
 // while this is unsupported or unreachable.

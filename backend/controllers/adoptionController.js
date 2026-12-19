@@ -7,7 +7,7 @@ const cache = require('../utils/cache');
 const { TTL, keys, invalidateAdoptionListings } = require('../utils/cacheKeys');
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Module 11 — Pet Adoption Platform
+// Module 11 - Pet Adoption Platform
 //   • post pets for adoption (with up to 5 photos)
 //   • browse / view a pet's profile (age, breed, health)
 //   • submit and withdraw adoption applications
@@ -485,6 +485,24 @@ const deleteListing = async (req, res) => {
     if (listing.status === 'adopted' && !isAdmin(req.user)) {
       return fail(res, 409, 'Adopted listings are kept as the adoption record and cannot be deleted');
     }
+    // The poster decides open applications first, so no applicant is left
+    // waiting on a listing that vanished. Admins moderating someone else's
+    // listing may still remove it.
+    if (isPoster(listing, req.user)) {
+      const { count, error: countErr } = await supabase
+        .from('adoption_requests').select('id', { count: 'exact', head: true })
+        .eq('listing_id', listing.id).eq('status', 'pending');
+      if (countErr) throw countErr;
+      if (count > 0) {
+        const message = count === 1
+          ? 'This listing has 1 pending application. Approve or decline it first.'
+          : `This listing has ${count} pending applications. Approve or decline them first.`;
+        return fail(res, 409, message, {
+          code: 'pending_applications',
+          pending_count: count,
+        });
+      }
+    }
 
     const { error } = await supabase.from('adoption_listings').delete().eq('id', listing.id);
     if (error) throw error;
@@ -655,7 +673,7 @@ const updateRequestStatus = async (req, res) => {
       .eq('id', request.id).eq('status', 'pending')
       .select('*').maybeSingle();
     if (aErr || !approved) {
-      // Applicant withdrew in the meantime — put the listing back.
+      // Applicant withdrew in the meantime - put the listing back.
       const { error: revertErr } = await supabase.from('adoption_listings')
         .update({ status: listing.status, adopted_by: null, updated_at: nowIso() })
         .eq('id', listing.id);

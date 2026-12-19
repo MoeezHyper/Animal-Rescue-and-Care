@@ -1,5 +1,5 @@
 -- =============================================
--- Migration 004 — Schema hardening
+-- Migration 004 - Schema hardening
 --   A. Drop redundant columns (users.google_id, pets.microchip_id, donations.purpose)
 --   B. Defaults and new columns (donations.currency → PKR, pets.updated_at)
 --   C. Foreign keys with explicit ON DELETE behaviour
@@ -23,9 +23,9 @@ BEGIN;
 -- =============================================
 -- A. DROP REDUNDANT COLUMNS (verified empty and unused by the app)
 -- =============================================
--- users.google_id   — Google sign-in goes through Supabase Auth (auth.identities); never written.
--- pets.microchip_id — never shown or entered in the app.
--- donations.purpose — duplicated the campaign title; read it via campaign_id instead.
+-- users.google_id   - Google sign-in goes through Supabase Auth (auth.identities); never written.
+-- pets.microchip_id - never shown or entered in the app.
+-- donations.purpose - duplicated the campaign title; read it via campaign_id instead.
 ALTER TABLE public.users     DROP COLUMN IF EXISTS google_id;
 ALTER TABLE public.pets      DROP COLUMN IF EXISTS microchip_id;
 ALTER TABLE public.donations DROP COLUMN IF EXISTS purpose;

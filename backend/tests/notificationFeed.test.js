@@ -79,7 +79,7 @@ test('mapReportUpdate: titles by status / note; actor suffix; handling wording',
   const resolved = F.mapReportUpdate({ ...base, status: 'resolved', note: 'Treated' }, report, n, ctx());
   assert.equal(resolved.title, 'Report resolved');
   assert.equal(resolved.tone, 'mint');
-  assert.equal(resolved.body, 'RPT-1 · Treated — Hope NGO');
+  assert.equal(resolved.body, 'RPT-1 · Treated · Hope NGO');
   assert.equal(F.mapReportUpdate({ ...base, status: 'closed', note: 'dup' }, report, n, ctx()).title, 'Report closed');
   assert.equal(F.mapReportUpdate({ ...base, status: null, note: 'hi' }, report, n, ctx()).title, 'New note on your report');
   assert.equal(F.mapReportUpdate({ ...base, status: null, note: 'hi' }, report, n, ctx(), { handling: true }).title, "New note on a case you're handling");
@@ -141,7 +141,7 @@ test('mapVaccineDue: stages, deterministic PKT-midnight `at`, undated / not_star
   assert.equal(F.mapVaccineDue(v(1), ctx()).title, 'Vaccine due in 1 day');
   assert.equal(soon.pushed, true);
   assert.equal(F.mapVaccineDue(v(3), ctx({ role: 'vet' })).pushed, false);
-  assert.deepEqual(soon.target, { tab: 'HomeTab', screen: 'Vaccination', params: { petId: 'p' } });
+  assert.deepEqual(soon.target, { tab: 'HomeTab', screen: 'Vaccination', params: { petId: 'p', vaccineKey: 'rabies' } });
   assert.equal(F.mapVaccineDue(v(8), ctx()), null);
   assert.equal(F.mapVaccineDue({ ...v(0), next_due_date: null, days_until: null, status: 'not_started' }, ctx()), null);
 });

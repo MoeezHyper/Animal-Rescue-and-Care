@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { View, Text, StyleSheet, Alert } from "react-native";
+import { View, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
@@ -29,31 +29,39 @@ function HeroIcon({ icon, tone, badge }) {
   );
 }
 
-export default function ForgotPasswordScreen({ navigation }) {
+export default function ForgotPasswordScreen({ navigation, route }) {
   const { theme, type } = useTheme();
   const { sendPasswordResetEmail } = useAuth();
-  const [email, setEmail] = useState("");
+  // Starts with the email typed on the sign-in screen.
+  const [email, setEmail] = useState(route?.params?.email || "");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   // Blocks a second submit (keyboard "send" + button tap) that lands before `loading` re-renders.
   const busyRef = useRef(false);
   const [sent, setSent] = useState(false);
 
   const handleSubmit = async () => {
-    if (!email.trim()) return Alert.alert("Error", "Please enter your email");
-    if (!/\S+@\S+\.\S+/.test(email.trim()))
-      return Alert.alert("Error", "Please enter a valid email");
+    if (!email.trim()) return setError("Enter your email");
+    if (!/\S+@\S+\.\S+/.test(email.trim())) return setError("Enter a valid email");
     if (busyRef.current) return;
     busyRef.current = true;
     setLoading(true);
+    setError("");
     try {
       await sendPasswordResetEmail(email.trim());
       setSent(true);
     } catch (err) {
-      Alert.alert("Error", getErrorMessage(err, "Could not send the reset email."));
+      setError(getErrorMessage(err, "Couldn't send the link. Please try again."));
     } finally {
       busyRef.current = false;
       setLoading(false);
     }
+  };
+
+  // Back to the sign-in screen already in the stack, with this email.
+  const backToSignIn = () => {
+    const typed = email.trim().toLowerCase();
+    navigation.popTo("Login", typed ? { email: typed } : undefined);
   };
 
   return (
@@ -74,22 +82,19 @@ export default function ForgotPasswordScreen({ navigation }) {
             style={[type.h1, styles.center, { color: theme.text }]}
             accessibilityRole="header"
           >
-            Forgot Password
+            Check your email
           </Animated.Text>
           <Animated.View entering={enter(80)} style={styles.stretch}>
             <Card tint="sky" style={styles.sentCard}>
-              <Text style={[type.title, styles.center, { color: theme.pastel.sky.fg }]}>
-                Check your inbox 📬
-              </Text>
-              <Text style={[type.body, styles.center, styles.sentText, { color: theme.text }]}>
-                Password reset email sent. Please check your inbox and open the link
-                in this app.
+              <Text style={[type.body, styles.center, { color: theme.text }]}>
+                We sent a reset link to{" "}
+                <Text style={{ fontWeight: "700" }}>{email.trim()}</Text>. Open it on this phone.{" "}
               </Text>
             </Card>
             <Button
-              title="Back to Login"
+              title="Back to sign in"
               icon="arrow-back"
-              onPress={() => navigation.navigate("Login")}
+              onPress={backToSignIn}
               size="lg"
               fullWidth
               style={styles.gapTop}
@@ -108,13 +113,13 @@ export default function ForgotPasswordScreen({ navigation }) {
             style={[type.h1, styles.center, { color: theme.text }]}
             accessibilityRole="header"
           >
-            Forgot Password
+            Forgot password
           </Animated.Text>
           <Animated.Text
             entering={enter(80)}
             style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
           >
-            Enter your email and we'll send a reset link. It happens to the best of us!
+            Enter your email and we'll send you a reset link.
           </Animated.Text>
 
           <Animated.View entering={enter(120)} style={styles.stretch}>
@@ -124,15 +129,19 @@ export default function ForgotPasswordScreen({ navigation }) {
                 placeholder="you@example.com"
                 leftIcon="mail-outline"
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={(v) => {
+                  setEmail(v);
+                  if (error) setError("");
+                }}
                 keyboardType="email-address"
                 autoComplete="email"
                 textContentType="emailAddress"
                 returnKeyType="send"
                 onSubmitEditing={handleSubmit}
+                error={error}
               />
               <Button
-                title="Send Reset Link"
+                title="Send reset link"
                 icon="paper-plane-outline"
                 onPress={handleSubmit}
                 loading={loading}
@@ -141,8 +150,8 @@ export default function ForgotPasswordScreen({ navigation }) {
               />
             </Card>
             <Button
-              title="Back to Login"
-              onPress={() => navigation.navigate("Login")}
+              title="Back to sign in"
+              onPress={backToSignIn}
               variant="ghost"
               fullWidth
               style={styles.gapTop}
@@ -181,6 +190,5 @@ const styles = StyleSheet.create({
   stretch: { alignSelf: "stretch" },
   formCard: { marginVertical: 0 },
   sentCard: { marginTop: 20, paddingVertical: 20 },
-  sentText: { marginTop: 6 },
   gapTop: { marginTop: 12 },
 });

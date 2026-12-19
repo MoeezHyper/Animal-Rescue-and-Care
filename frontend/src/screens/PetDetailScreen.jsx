@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { View, Text, StyleSheet } from "react-native";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { InteractionManager, Pressable, View, Text, StyleSheet } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
-import { aiApi, petApi } from "../api/index";
+import { useAuth } from "../context/AuthContext";
+import { adoptionApi, aiApi, petApi, vaccinationApi } from "../api/index";
 import {
   AnimatedListItem,
   Badge,
@@ -15,25 +17,28 @@ import {
   FadeInView,
   fadeIn,
   FullScreenLoader,
+  IconButton,
   PawPattern,
+  PetFace,
   PetHeroAvatar,
   Screen,
   SectionTitle,
   SkeletonList,
   StatCard,
 } from "../ui";
-import { getCachedAIPet, peekCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
+import { getCachedAIPet, invalidatePetsCache, peekCachedAIPet, setCachedAIPet } from "../utils/petHealthCache";
 import { parseResult, parseServerDate } from "./ai/aiHelpers";
 import { getErrorMessage } from "../api/axiosClient";
 import { scanSync, usePendingPredictions } from "../services/scanSync";
 import { PendingSyncBadge } from "./ai/aiUi";
-
-// Health status → Badge look (labels unchanged).
-const HEALTH_LOOK = {
-  Critical: { tone: "rose", icon: "medkit" },
-  "Needs Attention": { tone: "butter", icon: "alert-circle" },
-  Healthy: { tone: "mint", icon: "heart" },
-};
+import { CHECKS, CHECK_ORDER, checkTitle, openScan, possessive } from "./ai/checks";
+import PetEditSheet from "../components/PetEditSheet";
+import { formatWeight } from "../components/PetFormParts";
+import { findOpenListingForPet } from "../utils/adoption";
+import { petCheckStatus, petVaccineStatus, statusBadgeProps, vaccineSummary } from "../utils/petStatus";
+import { useCachedQuery } from "../hooks/useCachedQuery";
+import { qk, TTL } from "../utils/queryKeys";
+import { syncVaccineReminders } from "../utils/vaccineReminders";
 
 // Pastel per prediction family (AI = lavender, eye = sky, breed = butter).
 const typeTone = (type = "") =>
@@ -63,14 +68,27 @@ const toNumber = (v) => {
   return v == null || v === "" || !Number.isFinite(n) ? null : n;
 };
 
+// The fields this screen shows. The server doesn't bump updated_at on edits,
+// so compare them too: an unchanged pet keeps the same object (no re-render).
+const PET_FIELDS = ["id", "updated_at", "name", "species", "breed", "age_years", "weight_kg", "avatar_url"];
+
+// Roles that can post a pet for adoption.
+const ADOPTION_POSTER_ROLES = ["user", "ngo", "admin"];
+const samePet = (a, b) => !!a && !!b && PET_FIELDS.every((k) => String(a[k] ?? "") === String(b[k] ?? ""));
+
 
 export default function PetDetailScreen({ navigation, route }) {
   const { theme, type, radius } = useTheme();
+  const { user, role } = useAuth();
+  const userId = user?.id;
   const params = route.params || {};
   const { petId } = params;
+  const [editing, setEditing] = useState(false);
   // Route params are a snapshot; the live pet record (fetched below) wins so
   // edits made elsewhere (name, species, photo, breed) show up here.
   const [pet, setPet] = useState(null);
+  // The pet was removed (e.g. on another device): show a way back to the list.
+  const [gone, setGone] = useState(false);
   const petName = pet?.name || params.petName || "Your pet";
   const petSpecies = pet?.species || params.petSpecies || "";
   const petBreed = pet?.breed ?? params.petBreed;
@@ -79,7 +97,9 @@ export default function PetDetailScreen({ navigation, route }) {
   const isDog = speciesKey === "dog";
   const isCat = speciesKey === "cat";
   const speciesLabel = isDog ? "Dog" : isCat ? "Cat" : petSpecies || "Pet";
-  const petEmoji = isDog ? "🐶" : isCat ? "🐱" : "🐾";
+  // Avatar fallback without a photo: the drawn cat/dog face, sized like
+  // Avatar's own species face (68% of the 88 pt hero avatar).
+  const petEmoji = isDog || isCat ? <PetFace species={speciesKey} size={60} /> : "🐾";
 
   // Decided synchronously on the first render: history already fresh in memory
   // shows at once; anything else (AsyncStorage copy or a network fetch) starts
@@ -94,7 +114,7 @@ export default function PetDetailScreen({ navigation, route }) {
   const [loadingHistory, setLoadingHistory] = useState(initialHistory === null);
   const [isCacheMiss, setIsCacheMiss] = useState(initialHistory === null);
   const [historyError, setHistoryError] = useState(null);
-  // petBreed can be updated live after a breed scan — start from route params
+  // petBreed can be updated live after a breed scan - start from route params
   const [livePetBreed, setLivePetBreed] = useState(petBreed || null);
   const mountedRef = useRef(true);
   const hasLoadedRef = useRef(initialHistory !== null);
@@ -110,41 +130,83 @@ export default function PetDetailScreen({ navigation, route }) {
     };
   }, []);
 
-  // Register a 'focus' listener — fires every time this screen becomes active,
-  // including when the user presses Back from any scan screen in the same stack.
-  // Scan screens invalidate the per-pet cache after a successful prediction,
-  // so a cache-first load here is always fresh.
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', () => {
-      if (loadHistoryRef.current) {
-        loadHistoryRef.current();
-      }
-      petApi
-        .getOne(petId)
-        .then((res) => {
-          if (!mountedRef.current || !res.data?.pet) return;
-          setPet(res.data.pet);
-          if (res.data.pet.breed) setLivePetBreed(res.data.pet.breed);
-        })
-        .catch(() => {});
-    });
-    return unsubscribe;
-  }, [navigation, petId]);
+  // Vaccine badge and the Vaccinations row: the same cached list (and
+  // fetcher) Home and Pet health use.
+  const vaccQ = useCachedQuery(
+    qk.vaccinationsUpcoming(),
+    async () => {
+      const res = await vaccinationApi.getUpcoming();
+      const due = res?.data?.vaccinations || [];
+      syncVaccineReminders(due, userId);
+      return due;
+    },
+    { ttl: TTL.vaccinations },
+  );
+  const upcomingVaccines = vaccQ.hasData ? vaccQ.data : null;
+
+  // "Find a new home" row: only for the owner of the live pet record. The
+  // owner's listings (same cache and fetcher as Adoption) tell whether this
+  // pet is already listed.
+  const showHomeRow =
+    !!pet && !!userId && pet.owner_id === userId && ADOPTION_POSTER_ROLES.includes(role);
+  const listingsQ = useCachedQuery(
+    showHomeRow ? qk.myAdoptionListings() : null,
+    () => adoptionApi.getMyListings().then((res) => res.data.listings || []),
+    { ttl: TTL.adoptions },
+  );
+  const openListing = showHomeRow ? findOpenListingForPet(listingsQ.data, pet) : null;
+
+  // Live pet record. An unchanged pet keeps the current object, so coming
+  // back to this screen doesn't re-render it for nothing.
+  const applyPet = useCallback((next) => {
+    if (!next) return;
+    setPet((cur) => (samePet(cur, next) ? cur : next));
+    if (next.breed) setLivePetBreed(next.breed);
+  }, []);
+  const fetchPet = useCallback(() => {
+    petApi
+      .getOne(petId)
+      .then((res) => {
+        if (mountedRef.current) applyPet(res.data?.pet);
+      })
+      .catch((err) => {
+        if (!mountedRef.current || (err?.status ?? err?.response?.status) !== 404) return;
+        setGone(true);
+        invalidatePetsCache().catch(() => {});
+      });
+  }, [petId, applyPet]);
+
+  // Every time this screen becomes active (also Back from a scan screen):
+  // reload after the transition has finished, so the screen doesn't re-render
+  // mid-animation. Scan screens invalidate the per-pet cache after a saved
+  // check, so a cache-first load here is always fresh.
+  useFocusEffect(
+    useCallback(() => {
+      const task = InteractionManager.runAfterInteractions(() => {
+        if (loadHistoryRef.current) loadHistoryRef.current();
+        fetchPet();
+      });
+      return () => task.cancel();
+    }, [fetchPet])
+  );
 
   // A background save for this pet finished: reload the history (the cache
   // was invalidated) and the pet (a breed scan updates its breed).
   useEffect(() => scanSync.subscribe((event) => {
     if (event.type !== "saved" || event.entry?.kind !== "ai" || event.entry?.fields?.pet_id !== String(petId)) return;
     if (loadHistoryRef.current) loadHistoryRef.current();
-    petApi
-      .getOne(petId)
-      .then((res) => {
-        if (!mountedRef.current || !res.data?.pet) return;
-        setPet(res.data.pet);
-        if (res.data.pet.breed) setLivePetBreed(res.data.pet.breed);
-      })
-      .catch(() => {});
-  }), [petId]);
+    fetchPet();
+  }), [petId, fetchPet]);
+
+  // Opened with { edit: true } (e.g. "Add Bella's age" on Vaccinations): open
+  // the edit sheet once the pet has loaded, then drop the param so Back and
+  // refocus don't open it again.
+  const wantsEdit = params.edit === true;
+  useEffect(() => {
+    if (!wantsEdit || !pet) return;
+    setEditing(true);
+    navigation.setParams({ edit: undefined });
+  }, [wantsEdit, pet, navigation]);
 
   const loadHistory = async ({ forceRefresh = false } = {}) => {
     // ── 1. Try per-pet cache first (only when NOT force-refreshing) ────
@@ -185,7 +247,7 @@ export default function PetDetailScreen({ navigation, route }) {
       }
     } catch (e) {
       // Don't fall through to a misleading "No predictions yet".
-      if (mountedRef.current) setHistoryError(getErrorMessage(e, "Couldn't load predictions."));
+      if (mountedRef.current) setHistoryError(getErrorMessage(e, "Couldn't load the health checks."));
     }
     if (mountedRef.current) {
       setLoadingHistory(false);
@@ -201,61 +263,42 @@ export default function PetDetailScreen({ navigation, route }) {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await loadHistory({ forceRefresh: true });
+      fetchPet();
+      await Promise.all([loadHistory({ forceRefresh: true }), vaccQ.refetch()]);
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }
   };
 
 
-  // The AI models only support cats and dogs.
-  const AI_MODULES = !(isCat || isDog) ? [] : [
-    {
-      icon: "mic-outline",
-      label: `${speciesLabel} Emotion Detection`,
-      screen: isCat ? "EmotionDetectionCat" : "EmotionDetectionDog",
-      desc: `Analyze ${petName}'s sounds to detect emotions`,
-    },
-    {
-      icon: "eye-outline",
-      label: `${speciesLabel} Eye Disease Scan`,
-      screen: isCat ? "EyeDiseaseCat" : "EyeDiseaseDog",
-      desc: `Detect eye conditions from ${petName}'s photos`,
-    },
-    {
-      icon: "dna",
-      iconFamily: "mci",
-      label: `${speciesLabel} Breed Identification`,
-      screen: isCat ? "BreedDetectionCat" : "BreedDetectionDog",
-      desc: `Identify ${petName}'s breed`,
-    },
-  ];
+  // The AI models only support cats and dogs. Each check opens the scan
+  // screen for this pet, so the result goes to this pet's health history.
+  const MODULE_DESC = {
+    mood: `Hear how ${petName} is feeling from a short sound`,
+    eye: "Look for eye problems in a close-up photo",
+    breed: `Find ${possessive(petName)} likely breed from a photo`,
+  };
+  const AI_MODULES = !(isCat || isDog) ? [] : CHECK_ORDER.map((k) => ({
+    key: k,
+    icon: CHECKS[k].icon,
+    iconFamily: CHECKS[k].iconFamily,
+    tone: CHECKS[k].tone,
+    label: CHECKS[k].name,
+    desc: MODULE_DESC[k],
+  }));
 
   const getTypeIcon = (type) =>
     ({
       emotion: "😺",
-      emotion_cat: "🐱",
-      emotion_dog: "🐶",
+      emotion_cat: <PetFace species="cat" size={26} />,
+      emotion_dog: <PetFace species="dog" size={26} />,
       eye_disease: "👁️",
       eye_disease_cat: "👁️",
       eye_disease_dog: "👁️",
       breed: "🐾",
-      breed_cat: "🐱",
-      breed_dog: "🐶",
+      breed_cat: <PetFace species="cat" size={26} />,
+      breed_dog: <PetFace species="dog" size={26} />,
     })[type] || "🤖";
-
-  const getTypeLabel = (type) =>
-    ({
-      emotion: "Emotion",
-      emotion_cat: "Cat Emotion",
-      emotion_dog: "Dog Emotion",
-      eye_disease: "Eye Disease",
-      eye_disease_cat: "Cat Eye Disease",
-      eye_disease_dog: "Dog Eye Disease",
-      breed: "Breed",
-      breed_cat: "Cat Breed",
-      breed_dog: "Dog Breed",
-    })[type] || type;
 
   const getResultSummary = (prediction) => {
     const r = parseResult(prediction.result);
@@ -263,36 +306,9 @@ export default function PetDetailScreen({ navigation, route }) {
     return r.emotion || r.disease || r.breed || "See result";
   };
 
-  // Compute health status from latest AI predictions
-  const getHealthStatus = () => {
-    // Check last eye disease scan
-    const lastEyeScan = history.find((h) =>
-      h.prediction_type?.startsWith("eye_disease")
-    );
-    const eyeResult = parseResult(lastEyeScan?.result);
-    if (eyeResult?.disease) {
-      const disease = String(eyeResult.disease).toLowerCase();
-      if (disease !== "healthy") {
-        return { label: "Critical" };
-      }
-    }
-
-    // Check last emotion scan
-    const lastEmotionScan = history.find((h) =>
-      h.prediction_type?.startsWith("emotion")
-    );
-    const emotionResult = parseResult(lastEmotionScan?.result);
-    if (emotionResult?.emotion) {
-      const emotion = String(emotionResult.emotion).toLowerCase();
-      if (emotion === "angry" || emotion === "distressed") {
-        return { label: "Needs Attention" };
-      }
-    }
-
-    return { label: "Healthy" };
-  };
-
-  const healthStatus = getHealthStatus();
+  const checkStatus = petCheckStatus(history);
+  const vaccineStatus = petVaccineStatus(upcomingVaccines, petId);
+  const vaccinesLine = vaccineSummary(upcomingVaccines, petId);
 
   const formatDate = (dateStr) => {
     // Server timestamps are UTC; parseServerDate makes sure zone-less ones are
@@ -311,6 +327,24 @@ export default function PetDetailScreen({ navigation, route }) {
     return d.toLocaleDateString();
   };
 
+  if (gone) {
+    const backToPets = () => navigation.popTo("PetHealth");
+    return (
+      <Screen>
+        <View style={styles.topRow}>
+          <BackButton onPress={() => navigation.goBack()} />
+        </View>
+        <EmptyState
+          mascot="cat"
+          tone="sky"
+          title={`${petName} was removed`}
+          message="This pet is no longer on your account."
+          action={{ label: "See your pets", onPress: backToPets }}
+        />
+      </Screen>
+    );
+  }
+
   if (loadingHistory && isCacheMiss) {
     return <FullScreenLoader message="Loading pet details..." />;
   }
@@ -319,177 +353,249 @@ export default function PetDetailScreen({ navigation, route }) {
   const hero = theme.pastel[heroTone];
   // Species badge must contrast with the hero card (never the hero's own tone).
   const speciesTone = isDog ? "peach" : isCat ? "lavender" : "sky";
-  const healthLook = HEALTH_LOOK[healthStatus.label] || HEALTH_LOOK.Healthy;
-  const highConfidence = history.filter((h) => (toNumber(h.confidence) || 0) >= 80).length;
+  const weightLabel = formatWeight(pet?.weight_kg);
+  // Not the hero's tone, and not the species badge's.
+  const weightTone = isCat ? "peach" : "lavender";
+  const lastCheck = history.length ? formatDate(history[0].created_at) || "Just now" : "None yet";
+  const openHistory = () => navigation.navigate("AllPredictions", { petId, petName, petSpecies });
+  const onPetRemoved = () => {
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.navigate("PetHealth");
+  };
 
   return (
-    <Screen refreshing={refreshing} onRefresh={onRefresh}>
-      <BackButton onPress={() => navigation.goBack()} style={styles.back} />
-
-      {/* Pet hero */}
-      <FadeInView from="down">
-        <View
-          style={[
-            styles.hero,
-            { backgroundColor: hero.bg, borderColor: hero.border, borderRadius: radius.xl },
-          ]}
-        >
-          <PawPattern color={hero.fg} opacity={0.08} />
-          <PetHeroAvatar
-            uri={petAvatar}
-            name={petName}
-            emoji={petAvatar ? undefined : petEmoji}
-            species={speciesKey}
-            size={88}
-            tone={heroTone}
-            ring
+    <View style={styles.flex1}>
+      <Screen refreshing={refreshing} onRefresh={onRefresh}>
+        <View style={styles.topRow}>
+          <BackButton onPress={() => navigation.goBack()} />
+          <IconButton
+            name="create-outline"
+            variant="surface"
+            size="sm"
+            onPress={() => setEditing(true)}
+            disabled={!pet}
+            accessibilityLabel={`Edit ${petName}`}
           />
-          <Text style={[type.h1, styles.center, { color: theme.text, marginTop: 12 }]} accessibilityRole="header">
-            {petName}{' '}
-          </Text>
-          {/* Badges fade in together, just after the avatar. */}
-          <Animated.View entering={fadeIn(160)} style={styles.badgeRow}>
-            <Badge label={healthStatus.label} tone={healthLook.tone} icon={healthLook.icon} />
-            <Badge label={speciesLabel} tone={speciesTone} />
-            {livePetBreed ? (
-              <Badge label={livePetBreed} tone="mint" icon="ribbon-outline" />
-            ) : null}
-          </Animated.View>
         </View>
-      </FadeInView>
 
-      {/* Stats */}
-      <View style={styles.statsRow}>
-        <StatCard value={history.length} label="Total Scans" icon="scan-outline" tone="lavender" countUp index={1} />
-        <StatCard value={highConfidence} label="High Confidence" icon="checkmark-done" tone="mint" countUp index={2} />
-      </View>
+        {/* Pet hero */}
+        <FadeInView from="down">
+          <View
+            style={[
+              styles.hero,
+              { backgroundColor: hero.bg, borderColor: hero.border, borderRadius: radius.xl },
+            ]}
+          >
+            <PawPattern color={hero.fg} opacity={0.08} />
+            <PetHeroAvatar
+              uri={petAvatar}
+              name={petName}
+              emoji={petAvatar ? undefined : petEmoji}
+              species={speciesKey}
+              size={88}
+              tone={heroTone}
+              ring
+            />
+            <Text style={[type.h1, styles.center, { color: theme.text, marginTop: 12 }]} accessibilityRole="header">
+              {petName}{' '}
+            </Text>
+            {/* Badges fade in together, just after the avatar. */}
+            <Animated.View entering={fadeIn(160)} style={styles.badgeRow}>
+              <Badge label={checkStatus.label} {...statusBadgeProps(checkStatus)} icon={checkStatus.icon} />
+              {vaccineStatus ? (
+                <Badge label={vaccineStatus.label} tone={vaccineStatus.tone} icon={vaccineStatus.icon} />
+              ) : null}
+              <Badge label={speciesLabel} tone={speciesTone} />
+              {livePetBreed ? (
+                <Badge label={livePetBreed} tone="mint" icon="ribbon-outline" />
+              ) : null}
+              {weightLabel ? (
+                <Badge label={weightLabel} tone={weightTone} icon="scale-outline" />
+              ) : null}
+            </Animated.View>
+          </View>
+        </FadeInView>
 
-      {/* AI Health Modules */}
-      <SectionTitle title="AI Health Modules" icon="sparkles" subtitle={`Quick checks for ${petName}`} />
-      {AI_MODULES.length === 0 && (
-        <Card tint="butter" elevated={false} style={styles.infoCard}>
-          <Ionicons name="information-circle-outline" size={20} color={theme.pastel.butter.fg} />
-          <Text style={[type.small, styles.flex1, { color: theme.text }]}>
-            AI health checks currently support cats and dogs only.
-          </Text>
-        </Card>
-      )}
-      {AI_MODULES.map((mod, i) => (
+        {/* Stats */}
+        <View style={styles.statsRow}>
+          <StatCard value={history.length} label="Health checks" icon="scan-outline" tone="lavender" countUp index={1} />
+          <StatCard value={lastCheck} label="Last check" icon="time-outline" tone="mint" index={2} />
+        </View>
+
+        {/* AI health checks */}
+        <SectionTitle
+          title="AI health checks"
+          subtitle={`Results go to ${possessive(petName)} health history`}
+        />
+        {AI_MODULES.length === 0 && (
+          <Card tint="butter" elevated={false} style={styles.infoCard}>
+            <Ionicons name="information-circle-outline" size={20} color={theme.pastel.butter.fg} />
+            <Text style={[type.small, styles.flex1, { color: theme.text }]}>
+              AI checks support cats and dogs.
+            </Text>
+          </Card>
+        )}
+        {AI_MODULES.map((mod, i) => (
+          <ModuleCard
+            key={mod.key}
+            icon={mod.icon}
+            iconFamily={mod.iconFamily}
+            tone={mod.tone}
+            title={mod.label}
+            desc={mod.desc}
+            index={3 + i}
+            onPress={() =>
+              openScan(navigation, {
+                check: mod.key,
+                pet: { id: petId, name: petName, species: petSpecies, avatar_url: petAvatar },
+              })
+            }
+          />
+        ))}
+
+        <SectionTitle title="Care and records" />
+        {/* Medical records (Module 7) */}
         <ModuleCard
-          key={mod.screen}
-          icon={mod.icon}
-          iconFamily={mod.iconFamily}
-          tone="lavender"
-          title={mod.label}
-          desc={mod.desc}
-          index={3 + i}
-          onPress={() =>
-            navigation.navigate(mod.screen, {
-              petId,
-              petName,
-              petSpecies,
-            })
-          }
+          icon="document-text-outline"
+          tone="sky"
+          title="Medical records"
+          desc="Vet reports, prescriptions and lab results"
+          onPress={() => navigation.navigate("MedicalRecords", { petId, petName, initialTab: "history" })}
         />
-      ))}
+        {/* Vet visits (Module 9) */}
+        <ModuleCard
+          icon="medkit-outline"
+          tone="sky"
+          title="Vet visits"
+          desc={`Book or see ${possessive(petName)} visits`}
+          onPress={() => navigation.navigate("ConsultationHistory", { petId, petName })}
+        />
+        {/* Vaccinations (Module 10) */}
+        <ModuleCard
+          icon="needle"
+          iconFamily="mci"
+          tone={vaccineStatus === null ? "butter" : vaccineStatus.tone}
+          title="Vaccinations"
+          desc={vaccinesLine || "Schedule, due dates and full history"}
+          onPress={() => navigation.navigate("Vaccination", { petId, petName })}
+        />
+        {/* Nutrition (Module 8) */}
+        <ModuleCard
+          icon="nutrition-outline"
+          tone="peach"
+          title="Nutrition"
+          desc={`Meals and daily goal for ${petName}`}
+          onPress={() => navigation.navigate("Nutrition", { petId, petName })}
+        />
+        {/* Adoption: post this pet (the owner reviews the form first), or open its listing */}
+        {showHomeRow ? (
+          openListing ? (
+            <ModuleCard
+              icon="home-outline"
+              tone="lavender"
+              title={`${possessive(petName)} adoption listing`}
+              desc="Listed for adoption. See applications and details"
+              onPress={() => navigation.navigate("AdoptionDetail", { id: openListing.id })}
+            />
+          ) : (
+            <ModuleCard
+              icon="home-outline"
+              tone="lavender"
+              title={`Find ${petName} a new home`}
+              desc="Post a listing. You check it before it goes live"
+              onPress={() => navigation.navigate("PostAdoption", { petId })}
+            />
+          )
+        ) : null}
 
-      <SectionTitle title="Care & Records" icon="folder-open-outline" />
-      {/* Medical records / OCR history (Module 7) */}
-      <ModuleCard
-        icon="document-text-outline"
-        tone="sky"
-        title="Medical Records"
-        desc="Scanned vet reports, prescriptions & lab results"
-        onPress={() => navigation.navigate("MedicalRecords", { petId, petName, initialTab: "history" })}
-      />
-      {/* Vet consultations (Module 9) */}
-      <ModuleCard
-        icon="library-outline"
-        tone="sky"
-        title="Consultation History"
-        desc="Diagnoses & prescriptions from past vet visits"
-        onPress={() => navigation.navigate("ConsultationHistory", { petId, petName })}
-      />
-      {/* Vaccinations (Module 10) */}
-      <ModuleCard
-        icon="needle"
-        iconFamily="mci"
-        tone="butter"
-        title="Vaccinations"
-        desc="Schedule, due dates & full vaccination history"
-        onPress={() => navigation.navigate("Vaccination", { petId, petName })}
-      />
+        {/* Recent health checks */}
+        <SectionTitle title="Recent health checks" />
+        {loadingHistory ? (
+          <SkeletonList count={2} />
+        ) : historyError && history.length === 0 ? (
+          <ErrorState
+            message={historyError}
+            onRetry={() => loadHistory({ forceRefresh: true })}
+          />
+        ) : history.length === 0 ? (
+          <EmptyState
+            mascot="paw"
+            compact
+            title="No checks yet"
+            message={`Run a check above to start ${possessive(petName)} health history.`}
+          />
+        ) : (
+          <Card padding={6}>
+            {history.slice(0, 3).map((h, i) => {
+              const conf = toNumber(h.confidence);
+              const p = theme.pastel[typeTone(h.prediction_type)];
+              const summary = getResultSummary(h);
+              return (
+                <AnimatedListItem key={h.id || i} index={i}>
+                  {i > 0 ? <Divider inset /> : null}
+                  <Pressable
+                    onPress={openHistory}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${checkTitle(h.prediction_type)}, ${summary}`}
+                    style={({ pressed }) => [styles.histRow, pressed && styles.pressed]}
+                  >
+                    <View style={[styles.histBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+                      {typeof getTypeIcon(h.prediction_type) === "string" ? (
+                        <Text style={styles.histEmoji}>{getTypeIcon(h.prediction_type)}</Text>
+                      ) : (
+                        getTypeIcon(h.prediction_type)
+                      )}
+                    </View>
+                    <View style={styles.flex1}>
+                      <Text style={[type.caption, { color: p.fg }]}>{checkTitle(h.prediction_type)}</Text>
+                      <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>
+                        {summary}
+                      </Text>
+                      <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
+                      {h.pending ? <PendingSyncBadge state={h.syncState} style={styles.pendingBadge} /> : null}
+                    </View>
+                    {conf != null && (
+                      <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
+                    )}
+                  </Pressable>
+                </AnimatedListItem>
+              );
+            })}
+            {history.length >= 1 && (
+              <Card
+                elevated={false}
+                onPress={openHistory}
+                accessibilityLabel="View all checks"
+                style={[styles.viewAll, { backgroundColor: theme.primaryLight, borderColor: theme.primaryLight }]}
+              >
+                <Text style={[type.button, { color: theme.primary }]}>View all checks{' '}</Text>
+                <Ionicons name="arrow-forward" size={16} color={theme.primary} />
+              </Card>
+            )}
+          </Card>
+        )}
+      </Screen>
 
-      {/* Recent AI Predictions */}
-      <SectionTitle title="Recent AI Predictions" icon="time-outline" />
-      {loadingHistory ? (
-        <SkeletonList count={2} />
-      ) : historyError && history.length === 0 ? (
-        <ErrorState
-          message={historyError}
-          onRetry={() => loadHistory({ forceRefresh: true })}
-        />
-      ) : history.length === 0 ? (
-        <EmptyState
-          mascot="paw"
-          compact
-          title="No predictions yet"
-          message={`Use an AI module above to analyze ${petName}'s health`}
-        />
-      ) : (
-        <Card padding={6}>
-          {history.slice(0, 3).map((h, i) => {
-            const conf = toNumber(h.confidence);
-            const p = theme.pastel[typeTone(h.prediction_type)];
-            return (
-              <AnimatedListItem key={h.id || i} index={i}>
-                {i > 0 ? <Divider inset /> : null}
-                <View style={styles.histRow}>
-                  <View style={[styles.histBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-                    <Text style={styles.histEmoji}>{getTypeIcon(h.prediction_type)}</Text>
-                  </View>
-                  <View style={styles.flex1}>
-                    <Text style={[type.caption, { color: p.fg }]}>{getTypeLabel(h.prediction_type)}</Text>
-                    <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>
-                      {getResultSummary(h)}
-                    </Text>
-                    <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
-                    {h.pending ? <PendingSyncBadge state={h.syncState} style={styles.pendingBadge} /> : null}
-                  </View>
-                  {conf != null && (
-                    <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
-                  )}
-                </View>
-              </AnimatedListItem>
-            );
-          })}
-          {history.length >= 1 && (
-            <Card
-              elevated={false}
-              onPress={() =>
-                navigation.navigate("AllPredictions", {
-                  petId,
-                  petName,
-                  petSpecies,
-                })
-              }
-              accessibilityLabel="View Details"
-              style={[styles.viewAll, { backgroundColor: theme.primaryLight, borderColor: theme.primaryLight }]}
-            >
-              <Text style={[type.button, { color: theme.primary }]}>View Details{' '}</Text>
-              <Ionicons name="arrow-forward" size={16} color={theme.primary} />
-            </Card>
-          )}
-        </Card>
-      )}
-    </Screen>
+      <PetEditSheet
+        visible={editing && !!pet}
+        pet={pet}
+        onClose={() => setEditing(false)}
+        onSaved={(updated) => {
+          if (!mountedRef.current || !updated) return;
+          setPet(updated);
+          setLivePetBreed(updated.breed || null);
+        }}
+        onRemoved={onPetRemoved}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   center: { textAlign: "center" },
-  back: { marginBottom: 14 },
+  topRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
+  pressed: { opacity: 0.7 },
 
   hero: {
     alignItems: "center",

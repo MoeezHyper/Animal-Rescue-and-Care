@@ -1,10 +1,8 @@
 // Small visual building blocks shared by the donation screens only
 // (composed from the design system; no business logic here).
-import React, { useEffect } from "react";
+import React from "react";
 import { View, Text, Image, StyleSheet } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import Svg, { Circle } from "react-native-svg";
-import Animated, { Easing, useAnimatedProps, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { PawIcon, Skeleton } from "../../ui";
 import { CATEGORY_META } from "../../utils/donationFormat";
@@ -102,55 +100,6 @@ export function CampaignSkeleton({ withCover = true }) {
         <Skeleton width="45%" height={11} />
         <Skeleton height={10} radius={5} style={{ marginTop: 6 }} />
       </View>
-    </View>
-  );
-}
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-/**
- * Ring that fills (once, on mount / when the value changes) to `percent`.
- * Children render in the centre.
- */
-export function ProgressRing({ percent = 0, size = 104, stroke = 11, color, trackColor, children }) {
-  const { theme } = useTheme();
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const target = Math.max(0, Math.min(100, Number(percent) || 0)) / 100;
-  const progress = useSharedValue(0);
-
-  useEffect(() => {
-    progress.value = withTiming(target, { duration: 500, easing: Easing.out(Easing.cubic) });
-  }, [target, progress]);
-
-  // Hide the round cap at 0 % (it would otherwise show as a lone dot).
-  const animatedProps = useAnimatedProps(() => ({
-    strokeDashoffset: c * (1 - progress.value),
-    strokeOpacity: progress.value > 0.004 ? 1 : 0,
-  }));
-
-  return (
-    <View
-      style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}
-      accessibilityRole="progressbar"
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(target * 100) }}
-    >
-      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke={trackColor || theme.primaryLight} strokeWidth={stroke} fill="none" />
-        <AnimatedCircle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          stroke={color || theme.primary}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          fill="none"
-          strokeDasharray={`${c} ${c}`}
-          animatedProps={animatedProps}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      </Svg>
-      {children}
     </View>
   );
 }

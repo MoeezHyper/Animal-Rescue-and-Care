@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { adoptionApi } from '../../api/index';
 import {
@@ -12,10 +11,15 @@ import {
 } from '../../ui';
 import { SheetOverlay } from '../../components/ReportActionModal';
 import {
-  HOME_TYPE_OPTIONS, LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatDate, callPhone, speciesEmoji,
+  HOME_TYPE_OPTIONS, LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS, formatDate, callPhone, SpeciesGlyph, meetingCaption,
 } from '../../utils/adoption';
+import { possessive } from '../ai/checks';
 import { errorMessage, useMountedRef, useSingleFlight } from '../../utils/screenHelpers';
-import { invalidateAdoptionQueries } from '../../utils/queryKeys';
+import { invalidateAdoptionQueries, qk, TTL } from '../../utils/queryKeys';
+import { useCachedQuery } from '../../hooks/useCachedQuery';
+import { useStaleErrorToast } from '../../hooks/useStaleErrorToast';
+
+const EMPTY_LIST = [];
 
 // Request statuses the theme has no colour for get a neutral one.
 const REQUEST_BADGE_STATUS = { withdrawn: 'closed' };
@@ -54,54 +58,51 @@ const FILTERS = ['all', 'pending', 'approved', 'rejected', 'withdrawn'];
 export default function ManageAdoptionRequestsScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
   const { listingId, petName } = route.params || {};
-  const [listing, setListing] = useState(null);
-  const [requests, setRequests] = useState([]);
   const [filter, setFilter] = useState('all');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [decision, setDecision] = useState(null); // { request, status }
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const mounted = useMountedRef();
   const guard = useSingleFlight();
-  const reqId = useRef(0);
   const [burst, setBurst] = useState(0);
   const pendingAlert = useRef(null); // shown once the approve celebration finishes
 
   // If the screen goes away before the celebration ends (its timer is cleared
-  // on unmount), still show the result — it's the only place auto_rejected is reported.
+  // on unmount), still show the result - it's the only place auto_rejected is reported.
   useEffect(() => () => {
     const a = pendingAlert.current;
     pendingAlert.current = null;
     if (a) Alert.alert(a[0], a[1]);
   }, []);
 
-  const load = useCallback(async () => {
-    const id = ++reqId.current;
-    try {
-      const res = await adoptionApi.getRequests(listingId);
-      if (!mounted.current || id !== reqId.current) return;
-      setListing(res.data.listing || null);
-      setRequests(res.data.requests || []);
-      setError('');
-    } catch (e) {
-      if (mounted.current && id === reqId.current) setError(errorMessage(e, 'Could not load applications.'));
-    } finally {
-      if (mounted.current && id === reqId.current) setLoading(false);
-    }
-  }, [listingId, mounted]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await load();
-    if (mounted.current) setRefreshing(false);
-  };
-
-  const retry = () => { setLoading(true); setError(''); load(); };
-
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Cached per listing: instant on return, refetched on focus when stale and
+  // after any adoption change (invalidateAdoptionQueries), including the
+  // decisions and status toggles made here.
+  const {
+    data,
+    error: loadError,
+    loading,
+    refreshing,
+    refresh: onRefresh,
+    refetch: load,
+  } = useCachedQuery(
+    listingId ? qk.adoptionListingRequests(listingId) : null,
+    () => adoptionApi.getRequests(listingId).then((res) => ({
+      listing: res.data.listing || null,
+      requests: res.data.requests || [],
+    })),
+    { ttl: TTL.adoptions },
+  );
+  const listing = data?.listing || null;
+  const requests = data?.requests || EMPTY_LIST;
+  // The listing was deleted (or never existed): nothing to retry, even if an
+  // older copy is cached.
+  const removed = !listingId || loadError?.status === 404;
+  // A failed refresh keeps the cached applications on screen and toasts once.
+  const error = loadError && !data ? errorMessage(loadError, 'Could not load applications.') : '';
+  useStaleErrorToast(removed ? null : loadError, !!data);
+  const retry = onRefresh;
 
   const name = listing?.pet_name || petName || 'this pet';
   const pendingCount = requests.filter((r) => r.status === 'pending').length;
@@ -132,22 +133,14 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
     }
   });
 
-  // Approving is irreversible — confirm before sending.
+  // The sheet itself is the confirmation (its warning explains what approving
+  // does), so the button sends straight away.
   const confirmDecision = () => {
     const current = decision;
     if (!current || saving) return;
-    if (current.status !== 'approved') {
-      doDecide(current);
-      return;
-    }
-    const others = pendingCount - 1;
-    Alert.alert(
-      'Approve this adoption?',
-      `${name} will be marked as adopted by ${current.request.requester?.name || 'this applicant'}.` +
-        (others > 0 ? ` The other ${others} pending application${others === 1 ? '' : 's'} will be declined automatically.` : ''),
-      [{ text: 'Cancel', style: 'cancel' }, { text: 'Approve', onPress: () => doDecide(current) }],
-    );
+    doDecide(current);
   };
+  const otherPending = decision?.request?.status === 'pending' ? pendingCount - 1 : pendingCount;
 
   const closeDecision = () => { if (!saving) setDecision(null); };
 
@@ -174,14 +167,27 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
   const homeLabel = (v) => HOME_TYPE_OPTIONS.find((h) => h.value === v)?.label;
   const approving = decision?.status === 'approved';
 
+  if (removed) {
+    return (
+      <Screen>
+        <ScreenHeader title="Applications" />
+        <EmptyState
+          mascot="heart"
+          tone="rose"
+          title="This listing was removed"
+          message="Its applications were removed with it."
+          action={<Button title="Go back" icon="arrow-back" size="sm" onPress={() => navigation.goBack()} />}
+        />
+      </Screen>
+    );
+  }
+
   return (
     <View style={[styles.flex1, { backgroundColor: theme.background }]}>
       <Screen refreshing={refreshing} onRefresh={onRefresh}>
         <ScreenHeader
-          title="Applications"
-          emoji="📨"
-          tone="rose"
-          subtitle={`for ${name}${pendingCount ? ` · ${pendingCount} awaiting review` : ''}`}
+          title={`${possessive(listing?.pet_name || petName)} applications`}
+          subtitle={pendingCount ? `${pendingCount} to review` : 'No applications to review'}
         />
 
         {listing && (canDecide ? (
@@ -191,7 +197,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
                 <Image source={{ uri: listing.images[0] }} style={[styles.listingThumb, { borderRadius: radius.md }]} accessibilityIgnoresInvertColors />
               ) : (
                 <View style={[styles.listingThumb, styles.center, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}>
-                  <Text style={{ fontSize: 24 }}>{speciesEmoji(listing.species)}</Text>
+                  <SpeciesGlyph species={listing.species} size={24} />
                 </View>
               )}
               <View style={styles.flex1}>
@@ -201,7 +207,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
             </View>
             {/* Own row so the name and status pill keep their width on narrow phones. */}
             <Button
-              title={listing.status === 'available' ? 'Meeting arranged' : 'Reopen'}
+              title={listing.status === 'available' ? 'Mark meeting arranged' : 'Mark available again'}
               icon={listing.status === 'available' ? 'people-outline' : 'refresh'}
               size="sm"
               variant="secondary"
@@ -210,6 +216,9 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
               fullWidth
               style={{ marginTop: space.md }}
             />
+            <Text style={[type.caption, { color: theme.textMuted, marginTop: space.xs }]}>
+              {meetingCaption(listing.status)}
+            </Text>
           </Card>
         ) : (
           <Card index={0} tint="lavender">
@@ -226,18 +235,20 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
+          contentContainerStyle={[styles.chipRow, { paddingHorizontal: space.screen }]}
           style={{ flexGrow: 0, marginHorizontal: -space.screen }}
         >
           {FILTERS.map((f) => {
             const n = f === 'all' ? requests.length : requests.filter((r) => r.status === f).length;
+            const label = f === 'all' ? 'All' : REQUEST_STATUS_LABELS[f].charAt(0) + REQUEST_STATUS_LABELS[f].slice(1).toLowerCase();
             return (
               <Chip
                 key={f}
                 size="sm"
-                label={`${f === 'all' ? 'All' : REQUEST_STATUS_LABELS[f].charAt(0) + REQUEST_STATUS_LABELS[f].slice(1).toLowerCase()} (${n})`}
+                label={`${label} (${n})`}
                 selected={filter === f}
                 onPress={() => setFilter(f)}
+                accessibilityLabel={`Status: ${label}, ${n}`}
               />
             );
           })}
@@ -249,13 +260,20 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
           <ErrorState message={error} onRetry={retry} />
         ) : shown.length === 0 ? (
           requests.length ? (
-            <EmptyState emoji="🔍" tone="sky" compact title="No applications with this status" message="Try another filter above." />
+            <EmptyState
+              emoji="🔍"
+              tone="sky"
+              compact
+              title="No applications with this status"
+              message="Try another filter, or see them all."
+              action={{ label: 'Show all', onPress: () => setFilter('all') }}
+            />
           ) : (
             <EmptyState
-              mascot="heart"
+              mascot="cat"
               tone="rose"
               title="No applications yet"
-              message={`The right human for ${name} is out there — new applications will appear here.`}
+              message={`The right human for ${name} is out there. New applications will appear here.`}
             />
           )
         ) : shown.map((r, i) => (
@@ -314,7 +332,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
       {/* Approve celebration (the confirmation alert follows when it ends). */}
       <SuccessBurst play={burst} size={280} onDone={showPendingAlert} />
 
-      {/* Decision sheet with optional note — an in-screen overlay, not an RN Modal
+      {/* Decision sheet with optional note - an in-screen overlay, not an RN Modal
           (dev builds forward hardware-keyboard keys typed in a Modal to the reload shortcut). */}
       <SheetOverlay visible={!!decision} onRequestClose={closeDecision}>
         <View
@@ -349,6 +367,9 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
               <Ionicons name="information-circle-outline" size={16} color={theme.pastel.butter.fg} style={{ marginTop: 1 }} />
               <Text style={[type.caption, styles.flex1, { color: theme.pastel.butter.fg }]}>
                 Approving marks {name} as adopted and can't be undone.
+                {otherPending > 0
+                  ? ` The other ${otherPending} pending application${otherPending === 1 ? '' : 's'} will be declined automatically.`
+                  : ''}
               </Text>
             </View>
           )}
@@ -385,7 +406,7 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   listingRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   listingThumb: { width: 52, height: 52 },
-  chipRow: { gap: 8, paddingVertical: 10, paddingHorizontal: 20 },
+  chipRow: { gap: 8, paddingBottom: 10 },
   applicantRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   message: { flexDirection: 'row', gap: 8, padding: 12, marginVertical: 12 },
   quoteIcon: { marginTop: 3 },

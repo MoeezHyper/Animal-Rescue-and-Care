@@ -1,7 +1,7 @@
 /**
  * nutritionCache.js
  *
- * TTL cache for nutrition logs and calorie summaries — a thin wrapper over
+ * TTL cache for nutrition logs and calorie summaries - a thin wrapper over
  * the generic utils/queryCache.js, so entries are scoped to the signed-in
  * user and wiped on logout (they used to be keyed by pet id only and
  * survived sign-out on a shared device).

@@ -39,7 +39,7 @@ export const shiftYmd = (ymd, { days = 0, months = 0, years = 0 } = {}) => {
 
 /** "2026-12-20" → "20 Dec 2026" */
 export const formatYmd = (ymd) => {
-  if (!isIsoDate(ymd)) return ymd || "—";
+  if (!isIsoDate(ymd)) return ymd || "-";
   const [y, m, d] = ymd.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 };

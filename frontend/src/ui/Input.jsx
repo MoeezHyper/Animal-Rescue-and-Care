@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { exitFade, fadeIn, timing } from './motion';
+import { notifyInputFocused } from './keyboardScroll';
 
 const MSG_IN = fadeIn(0, 160);
 const MSG_OUT = exitFade(120);
@@ -114,6 +115,7 @@ export const Input = ({
             accessibilityLabel={rest.accessibilityLabel || label || placeholder}
             onFocus={(e) => {
               setFocused(true);
+              notifyInputFocused();
               if (onFocus) onFocus(e);
             }}
             onBlur={(e) => {
@@ -158,7 +160,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1.5,
     paddingHorizontal: 14,
-    minHeight: 52,
+    minHeight: 48,
   },
   multilineRow: { alignItems: 'flex-start', paddingVertical: 4 },
   input: { flex: 1, paddingVertical: 12 },
@@ -168,7 +170,7 @@ const styles = StyleSheet.create({
   passToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 8, paddingVertical: 6 },
   msgRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6, marginLeft: 2 },
   msg: { flexShrink: 1 },
-  // flex: 1 (not flexShrink) — Android otherwise measures the text too narrow in a row
+  // flex: 1 (not flexShrink) - Android otherwise measures the text too narrow in a row
   msgFlex: { flex: 1 },
 });
 

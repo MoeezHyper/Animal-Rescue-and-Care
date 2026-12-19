@@ -1,5 +1,5 @@
 -- =============================================
--- Migration 003 — Modules 10–12
+-- Migration 003 - Modules 10–12
 --   10. Pet Vaccination Management
 --   11. Pet Adoption Platform
 --   12. Donation and Fundraising Management

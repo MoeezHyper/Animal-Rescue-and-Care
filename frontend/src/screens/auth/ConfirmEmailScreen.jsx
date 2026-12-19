@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Animated from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { Screen, BackButton, Card, Button, PawIcon, enteringFor, enter, popCute } from '../../ui';
+import { Screen, BackButton, Card, Button, PawIcon, enteringFor, enter, popCute, useToast } from '../../ui';
 import { getErrorMessage } from '../../api/axiosClient';
 
 const STEPS = [
@@ -16,6 +16,7 @@ export default function ConfirmEmailScreen({ route, navigation }) {
   const { theme, type, radius } = useTheme();
   const { email } = route.params || {};
   const { resendConfirmation } = useAuth();
+  const toast = useToast();
   const [resending, setResending] = useState(false);
   // Blocks a second tap that lands before `resending` re-renders the button.
   const busyRef = useRef(false);
@@ -26,10 +27,10 @@ export default function ConfirmEmailScreen({ route, navigation }) {
     setResending(true);
     try {
       await resendConfirmation(email);
-      Alert.alert('Email Sent', 'A new confirmation link is on its way.');
+      toast.success('New link sent. Check your email.');
     } catch (err) {
       // Supabase rate-limits resends (about one per minute).
-      Alert.alert('Could Not Resend', getErrorMessage(err));
+      Alert.alert("Couldn't resend the email", getErrorMessage(err));
     } finally {
       busyRef.current = false;
       setResending(false);
@@ -105,14 +106,14 @@ export default function ConfirmEmailScreen({ route, navigation }) {
           entering={enter(160)}
           style={[type.caption, styles.center, styles.tip, { color: theme.textSecondary }]}
         >
-          Can't find it? Peek in your spam folder 🐾
+          Can't find it? Peek in your spam folder.
         </Animated.Text>
       </View>
 
       <Animated.View entering={enter(160)} style={styles.actions}>
         {email ? (
           <Button
-            title="Resend Email"
+            title="Resend email"
             icon="refresh"
             onPress={handleResend}
             loading={resending}
@@ -122,8 +123,8 @@ export default function ConfirmEmailScreen({ route, navigation }) {
         ) : null}
 
         <Button
-          title="Back to Sign In"
-          onPress={() => navigation.navigate('Login')}
+          title="Back to sign in"
+          onPress={() => navigation.popTo('Login', email ? { email } : undefined)}
           variant="secondary"
           size="lg"
           fullWidth

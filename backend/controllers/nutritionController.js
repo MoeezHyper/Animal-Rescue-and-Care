@@ -5,8 +5,8 @@ const { handleError } = require('../utils/http');
 const { isValidDate } = require('../utils/validation');
 
 // Cache TTLs
-const LOGS_TTL_SECONDS    = 60;   // nutrition logs — refresh every 60 s
-const SUMMARY_TTL_SECONDS = 120;  // daily summary — refresh every 2 min
+const LOGS_TTL_SECONDS    = 60;   // nutrition logs - refresh every 60 s
+const SUMMARY_TTL_SECONDS = 120;  // daily summary - refresh every 2 min
 
 const logsKey          = (petId) => `nutrition_logs_${petId}`;
 const summaryPrefix    = (petId) => `nutrition_summary_${petId}_`;
@@ -19,7 +19,7 @@ const invalidatePetCaches = (petId) => {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const MAX_LOGS = 1000; // newest first; also PostgREST's default row cap
-const NUMERIC_MAX = 100000; // grams / kcal per entry — anything above is a typo
+const NUMERIC_MAX = 100000; // grams / kcal per entry - anything above is a typo
 
 /** YYYY-MM-DD in the server's local timezone (fallback when the client sends none). */
 const localDateStr = (d = new Date()) =>

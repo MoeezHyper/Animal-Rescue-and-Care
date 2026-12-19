@@ -1,6 +1,6 @@
 // Immediate local "Donation received" notification shown after a successful
 // payment. Best-effort: on web, in builds without expo-notifications, or when
-// permission is denied it silently does nothing — it never throws.
+// permission is denied it silently does nothing - it never throws.
 
 import { Platform } from "react-native";
 import { ensureNotificationPermission, initAppointmentReminders } from "./appointmentReminders";
@@ -41,7 +41,7 @@ function ensureChannel() {
 }
 
 /**
- * Show "Donation received — thank you!" right away.
+ * Show "Donation received. Thank you!" right away.
  * @param {object} receipt  receipt object returned by POST /donations
  * @param {{ userId?: string }} [opts]  signed-in donor (tap opens their receipt only)
  * @returns {Promise<boolean>} true only when a notification was actually posted:
@@ -66,7 +66,7 @@ export async function notifyDonationReceived(receipt, opts) {
     if (opts?.userId) data.uid = opts.userId;
     const request = {
       content: {
-        title: "❤️ Donation received — thank you!",
+        title: "❤️ Donation received. Thank you!",
         body: `${formatRs(receipt.amount)} to ${cause}. Receipt ${receipt.receipt_number}`,
         data,
       },

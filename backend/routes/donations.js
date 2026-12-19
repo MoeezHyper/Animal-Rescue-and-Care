@@ -6,7 +6,6 @@ const {
   getCampaign,
   createCampaign,
   updateCampaign,
-  addUtilization,
   getMyDonations,
   getReceipt,
   getAllDonations,
@@ -26,7 +25,6 @@ router.get('/campaigns', listCampaigns);
 router.post('/campaigns', staffOnly, upload.single('image'), createCampaign);
 router.get('/campaigns/:id', getCampaign);
 router.patch('/campaigns/:id', staffOnly, upload.single('image'), updateCampaign);
-router.post('/campaigns/:id/utilizations', staffOnly, upload.single('receipt'), addUtilization);
 
 router.get('/mine', getMyDonations);
 router.get('/donors', staffOnly, getDonors);

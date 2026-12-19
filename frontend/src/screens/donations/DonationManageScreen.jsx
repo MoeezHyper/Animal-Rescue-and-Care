@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, RefreshControl, KeyboardAvoidingView } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, KeyboardAvoidingView, InteractionManager, Pressable } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { RefreshScrollView } from "../../ui/PawRefresh";
 import { Ionicons } from "@expo/vector-icons";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
@@ -27,8 +28,10 @@ import {
 } from "../../ui";
 import ProgressBar from "./ProgressBar";
 import { CampaignSkeleton, toneForCategory } from "./donationUi";
-import { formatRs, formatDate, formatDateTime, methodLabel, isIsoDate, CATEGORY_META } from "../../utils/donationFormat";
+import { formatRs, formatRsShort, formatDate, formatDateTime, methodLabel, isIsoDate, CATEGORY_META } from "../../utils/donationFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { qk, TTL } from "../../utils/queryKeys";
 
 const TABS = [
   { key: "overview", label: "Overview", icon: "stats-chart-outline" },
@@ -37,33 +40,64 @@ const TABS = [
   { key: "donors", label: "Donors", icon: "people-outline" },
 ];
 const STATUS_FILTERS = ["", "completed", "failed", "pending", "refunded"];
+// Status chips carry a coloured dot and a matching tint ("All" has neither).
+const STATUS_LOOK = {
+  completed: { dot: "#22C55E", tone: "mint" },
+  failed: { dot: "#EF4444", tone: "rose" },
+  pending: { dot: "#EAB308", tone: "butter" },
+  refunded: { dot: "#3B82F6", tone: "sky" },
+};
 const PAGE = 20;
 const MEDALS = ["🥇", "🥈", "🥉"];
 const DATE_ERROR = "Dates must be YYYY-MM-DD.";
 // Long campaign titles are shortened so the chip keeps its rounded edge.
 const chipTitle = (t) => (t.length > 24 ? `${t.slice(0, 23)}…` : t);
+const EMPTY_LIST = [];
 
-// Admin / NGO: stats, campaigns (create, utilization), donations with filters, donor list.
+// Refetch the first page when the screen comes back into focus (e.g. back from
+// a receipt), but not on the first focus: the mount effect already loads it.
+// Runs after the transition so going back stays smooth.
+function useRefocusReload(reload) {
+  const seen = useRef(false);
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  useFocusEffect(useCallback(() => {
+    if (!seen.current) { seen.current = true; return undefined; }
+    const task = InteractionManager.runAfterInteractions(() => reloadRef.current());
+    return () => task.cancel();
+  }, []));
+}
+
+// Same shape as the Donations screen's entry for qk.campaigns("all").
+const fetchAllCampaigns = () =>
+  donationApi.getCampaigns({ status: "all" }).then((res) => ({
+    campaigns: res.data.campaigns || [],
+    generalFund: res.data.general_fund || null,
+  }));
+
+// Admin / NGO: stats, campaigns (create, edit), donations with filters, donor list.
 export default function DonationManageScreen({ navigation }) {
   const { theme, space } = useTheme();
   const { role } = useAuth();
   const [tab, setTab] = useState("overview");
+  // Campaign filter the Donations tab opens with (set by an Overview row).
+  const [donationsCampaign, setDonationsCampaign] = useState("");
+  const openTab = (key) => { setDonationsCampaign(""); setTab(key); };
+  const showDonationsFor = (campaignId) => { setDonationsCampaign(campaignId); setTab("donations"); };
 
   const header = (
     <View>
       <View style={{ paddingHorizontal: space.screen }}>
         <ScreenHeader
-          title="Donations & Fundraising"
-          emoji="💰"
-          tone="peach"
-          subtitle={role === "admin" ? "Admin view — anonymous donors are visible to you only." : "NGO view — anonymous donors are hidden."}
+          title="Manage donations"
+          subtitle={role === "admin" ? "You can see anonymous donors" : "Anonymous donors stay hidden"}
           style={styles.headerTight}
         />
       </View>
       {/* Tab chips run edge to edge so it's clear the row scrolls. */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={[styles.tabs, { paddingHorizontal: space.screen }]}>
         {TABS.map((t) => (
-          <Chip key={t.key} label={t.label} icon={t.icon} selected={tab === t.key} onPress={() => setTab(t.key)} />
+          <Chip key={t.key} label={t.label} icon={t.icon} selected={tab === t.key} onPress={() => openTab(t.key)} />
         ))}
       </ScrollView>
     </View>
@@ -73,9 +107,9 @@ export default function DonationManageScreen({ navigation }) {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
       <Screen scroll={false} padded={false} keyboard={false} header={header}>
         <Animated.View key={tab} entering={fadeIn(0, 160)} style={styles.flex}>
-          {tab === "overview" && <Overview />}
+          {tab === "overview" && <Overview navigation={navigation} onShowDonations={showDonationsFor} />}
           {tab === "campaigns" && <Campaigns navigation={navigation} />}
-          {tab === "donations" && <Donations navigation={navigation} />}
+          {tab === "donations" && <Donations navigation={navigation} initialCampaignId={donationsCampaign} />}
           {tab === "donors" && <Donors />}
         </Animated.View>
       </Screen>
@@ -83,59 +117,37 @@ export default function DonationManageScreen({ navigation }) {
   );
 }
 
-const useRefresh = () => {
-  const { theme } = useTheme();
-  return (refreshing, onRefresh) => (
-    <RefreshControl
-      refreshing={refreshing}
-      onRefresh={onRefresh}
-      tintColor={theme.primary}
-      colors={[theme.primary]}
-      progressBackgroundColor={theme.surface}
-    />
-  );
-};
-
 // ── Overview ────────────────────────────────────────────────────────────────
-function Overview() {
+function Overview({ navigation, onShowDonations }) {
   const { theme, type } = useTheme();
-  const refresh = useRefresh();
-  const [stats, setStats] = useState(null);
-  const [error, setError] = useState(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const mounted = useMountedRef();
-
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const res = await donationApi.getStats();
-      if (mounted.current) setStats(normaliseStats(res.data.stats));
-    } catch (e) {
-      if (mounted.current) setError(errorMessage(e, "Could not load donation stats."));
-    }
-  }, [mounted]);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
+  const { role } = useAuth();
+  // Same cache entry as the admin dashboard's donation total: instant on
+  // return, refetched on focus when stale and after any donation / campaign
+  // change (invalidateDonationQueries).
+  const statsQ = useCachedQuery(
+    qk.donationStats(role),
+    () => donationApi.getStats().then((res) => res?.data?.stats || null),
+    { ttl: TTL.staffStats },
+  );
+  const stats = useMemo(() => normaliseStats(statsQ.data), [statsQ.data]);
+  const error = statsQ.error ? errorMessage(statsQ.error, "Could not load donation stats.") : null;
+  const { refreshing, refresh: onRefresh } = statsQ;
+  const load = statsQ.refresh;
 
   if (!stats && !error) return <PawLoader label="Crunching the numbers…" style={styles.loader} />;
   const num = (v) => (typeof v === "number" ? v : Number(v) || 0);
   return (
-    <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} refreshControl={refresh(refreshing, onRefresh)}>
+    <RefreshScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} refreshing={refreshing} onRefresh={onRefresh}>
       {error ? <ErrorState compact message={error} onRetry={load} /> : null}
       {!!stats && (
         <>
           <View style={styles.statRow}>
-            <StatCard index={0} icon="cash-outline" tone="peach" value={formatRs(stats.total_raised)} label="Total raised" />
-            <StatCard index={1} icon="calendar-outline" tone="peach" value={formatRs(stats.this_month.raised)} label={`This month (${stats.this_month.count})`} />
+            <StatCard index={0} icon="cash-outline" tone="peach" value={formatRsShort(stats.total_raised)} label="Total raised" accessibilityLabel={`Total raised: ${formatRs(stats.total_raised)}`} />
+            <StatCard index={1} icon="calendar-outline" tone="peach" value={formatRsShort(stats.this_month.raised)} label={`This month (${stats.this_month.count})`} accessibilityLabel={`This month: ${formatRs(stats.this_month.raised)} from ${stats.this_month.count} donations`} />
           </View>
           <View style={styles.statRow}>
             <StatCard index={2} icon="people-outline" tone="mint" value={num(stats.donor_count)} label="Donors" countUp />
             <StatCard index={3} icon="receipt-outline" tone="mint" value={num(stats.donation_count)} label="Donations" countUp />
-          </View>
-          <View style={styles.statRow}>
-            <StatCard index={4} icon="arrow-up-circle-outline" tone="sky" value={formatRs(stats.total_spent)} label="Spent" />
-            <StatCard index={5} icon="wallet-outline" tone="sky" value={formatRs(stats.unspent_balance)} label="Unspent" />
           </View>
           <View style={[styles.summary, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
             <Ionicons name="information-circle-outline" size={16} color={theme.textSecondary} />
@@ -147,8 +159,16 @@ function Overview() {
 
           <SectionTitle title="By campaign" emoji="🎯" />
           {stats.by_campaign.length === 0 ? <EmptyState compact mascot="heart" tone="peach" title="No donations yet." /> : null}
+          {/* A campaign opens its page; the general fund (no page) opens its donations. */}
           {stats.by_campaign.map((c, i) => (
-            <Card key={c.campaign_id || "general"} index={i}>
+            <Card
+              key={c.campaign_id || "general"}
+              index={i}
+              onPress={() => (c.campaign_id
+                ? navigation.navigate("CampaignDetail", { campaignId: c.campaign_id })
+                : onShowDonations("general"))}
+              accessibilityLabel={c.campaign_id ? `Open campaign ${c.title}` : "Show general fund donations"}
+            >
               <ProgressBar
                 percent={c.percent ?? 100}
                 label={c.title || "General fund"}
@@ -160,7 +180,7 @@ function Overview() {
 
           <SectionTitle title="By payment method" emoji="💳" />
           <Card>
-            {stats.by_method.length === 0 ? <Text style={[type.small, { color: theme.textSecondary }]}>—</Text> : null}
+            {stats.by_method.length === 0 ? <Text style={[type.small, { color: theme.textSecondary }]}>-</Text> : null}
             {stats.by_method.map((m, i) => (
               <ProgressBar
                 key={m.method}
@@ -179,19 +199,27 @@ function Overview() {
               {stats.recent.map((d, i) => (
                 <AnimatedListItem key={d.id || i} index={i}>
                   {i > 0 ? <Divider inset /> : null}
-                  <PersonRow
-                    name={d.donor?.name || (d.is_anonymous ? "Anonymous" : "Deleted user")}
-                    anonymous={d.is_anonymous}
-                    subtitle={`${d.campaign?.title || "General fund"} · ${formatDate(d.completed_at || d.created_at)}`}
-                    right={<Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.amount)}{' '}</Text>}
-                  />
+                  <Pressable
+                    onPress={() => d.id && navigation.navigate("DonationReceipt", { donationId: d.id })}
+                    disabled={!d.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Donation of ${formatRs(d.amount)}`}
+                    style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                  >
+                    <PersonRow
+                      name={d.donor?.name || (d.is_anonymous ? "Anonymous" : "Deleted user")}
+                      anonymous={d.is_anonymous}
+                      subtitle={`${d.campaign?.title || "General fund"} · ${formatDate(d.completed_at || d.created_at)}`}
+                      right={<Text style={[type.bodyStrong, { color: theme.primary }]} numberOfLines={1}>{formatRs(d.amount)}{' '}</Text>}
+                    />
+                  </Pressable>
                 </AnimatedListItem>
               ))}
             </Card>
           ) : null}
         </>
       )}
-    </ScrollView>
+    </RefreshScrollView>
   );
 }
 
@@ -227,29 +255,25 @@ function PersonRow({ name, anonymous, subtitle, extra, right, medal }) {
 // ── Campaigns ───────────────────────────────────────────────────────────────
 function Campaigns({ navigation }) {
   const { theme, type } = useTheme();
-  const refresh = useRefresh();
-  const [campaigns, setCampaigns] = useState(null);
-  const [error, setError] = useState(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const mounted = useMountedRef();
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const res = await donationApi.getCampaigns({ status: "all" });
-      if (mounted.current) setCampaigns(res.data.campaigns || []);
-    } catch (e) {
-      if (mounted.current) setError(errorMessage(e, "Could not load campaigns."));
-    }
-  }, [mounted]);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
+  const { role } = useAuth();
+  // Same cache entry as the public Donations screen; refetched on focus when
+  // stale and after creating / editing a campaign.
+  const campaignsQ = useCachedQuery(qk.campaigns("all"), fetchAllCampaigns, { ttl: TTL.campaigns });
+  const campaigns = campaignsQ.data ? campaignsQ.data.campaigns : null;
+  const error = campaignsQ.error ? errorMessage(campaignsQ.error, "Could not load campaigns.") : null;
+  const { refreshing, refresh: onRefresh } = campaignsQ;
+  const load = campaignsQ.refresh;
 
   return (
-    <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} refreshControl={refresh(refreshing, onRefresh)}>
+    <RefreshScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} refreshing={refreshing} onRefresh={onRefresh}>
       <Button title="New campaign" icon="add-circle-outline" onPress={() => navigation.navigate("CampaignForm")} fullWidth />
       <View style={styles.hintRow}>
         <Ionicons name="bulb-outline" size={14} color={theme.textSecondary} />
-        <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>Open a campaign to record spending (fund utilization) or edit it.</Text>
+        <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
+          {role === "admin"
+            ? "Open a campaign to see its supporters or edit it."
+            : "Open a campaign to see its supporters. You can edit the ones you started."}
+        </Text>
       </View>
       {error ? <ErrorState compact message={error} onRetry={load} /> : null}
       {!campaigns && !error ? (
@@ -274,19 +298,20 @@ function Campaigns({ navigation }) {
               <Badge status={ended ? "closed" : c.status} label={ended ? "ENDED" : undefined} size="sm" />
             </View>
             <ProgressBar percent={c.percent} rightLabel={`${formatRs(c.raised)} / ${formatRs(c.goal_amount)} (${c.percent ?? 0}%)`} label="Raised" style={styles.barGap} />
-            <ProgressBar percent={c.spent_percent} tone="sky" label="Spent" rightLabel={`${formatRs(c.spent)} · ${formatRs(c.available)} left`} style={styles.barGap} />
           </Card>
         );
       })}
-    </ScrollView>
+    </RefreshScrollView>
   );
 }
 
 // ── Donations (filters + pagination) ────────────────────────────────────────
-function Donations({ navigation }) {
+function Donations({ navigation, initialCampaignId = "" }) {
   const { theme, type } = useTheme();
-  const [filters, setFilters] = useState({ status: "", campaign_id: "", from: "", to: "", search: "" });
-  const [campaigns, setCampaigns] = useState([]);
+  const [filters, setFilters] = useState({ status: "", campaign_id: initialCampaignId, from: "", to: "", search: "" });
+  const [refreshing, setRefreshing] = useState(false);
+  const campaignsQ = useCachedQuery(qk.campaigns("all"), fetchAllCampaigns, { ttl: TTL.campaigns });
+  const campaigns = campaignsQ.data?.campaigns || EMPTY_LIST;
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -297,12 +322,6 @@ function Donations({ navigation }) {
   // Filters behind the rows on screen. "Load more" pages with these, not with
   // text typed into the inputs but not yet applied.
   const appliedRef = useRef(filters);
-
-  useEffect(() => {
-    donationApi.getCampaigns({ status: "all" })
-      .then((r) => { if (mounted.current) setCampaigns(r.data.campaigns || []); })
-      .catch(() => {});
-  }, [mounted]);
 
   const fetchPage = useCallback(async (p, f) => {
     const from = f.from.trim();
@@ -333,24 +352,65 @@ function Donations({ navigation }) {
 
   useEffect(() => { fetchPage(1, filters); }, [filters.status, filters.campaign_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pull to refresh and coming back reload the rows on screen (applied filters).
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchPage(1, appliedRef.current);
+    if (mounted.current) setRefreshing(false);
+  };
+  useRefocusReload(() => fetchPage(1, appliedRef.current));
+
   const set = (k, v) => setFilters((f) => ({ ...f, [k]: v }));
-  const campaignChips = [{ id: "", title: "All" }, { id: "general", title: "General fund" }, ...campaigns.map((c) => ({ id: c.id, title: c.title }))];
+  // "All campaigns" first ("" = all), then the general fund and each campaign.
+  const campaignChips = [
+    { id: "", title: "All campaigns" },
+    { id: "general", title: "General fund" },
+    ...campaigns.map((c) => ({ id: c.id, title: c.title })),
+  ];
 
   return (
-    <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <RefreshScrollView
+      contentContainerStyle={styles.body}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+    >
+      {/* Row 1: payment status (one always selected). */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.bleedPad}>
+        {STATUS_FILTERS.map((s) => {
+          const label = s ? s[0].toUpperCase() + s.slice(1) : "All";
+          const look = STATUS_LOOK[s] || {};
+          return (
+            <Chip
+              key={s || "all"}
+              size="sm"
+              label={label}
+              dot={look.dot}
+              tone={look.tone}
+              selected={filters.status === s}
+              onPress={() => set("status", s)}
+              accessibilityLabel={`Status: ${label}`}
+            />
+          );
+        })}
+      </ScrollView>
+      {/* Row 2: campaign (one always selected). */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={[styles.bleedPad, styles.filterRow2]}>
+        {campaignChips.map((c) => (
+          <Chip
+            key={c.id || "all"}
+            size="sm"
+            label={chipTitle(c.title)}
+            icon={c.id === "" ? undefined : c.id === "general" ? "wallet-outline" : "flag-outline"}
+            tone={c.id === "" ? undefined : "sky"}
+            selected={filters.campaign_id === c.id}
+            onPress={() => set("campaign_id", c.id)}
+            accessibilityLabel={`Campaign: ${c.title}`}
+          />
+        ))}
+      </ScrollView>
       <Card>
-        <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Status</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chipRow}>
-          {STATUS_FILTERS.map((s) => (
-            <Chip key={s || "all"} size="sm" selected={filters.status === s} label={s ? s[0].toUpperCase() + s.slice(1) : "All"} onPress={() => set("status", s)} />
-          ))}
-        </ScrollView>
-        <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Campaign</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chipRow}>
-          {campaignChips.map((c) => (
-            <Chip key={c.id || "all"} size="sm" selected={filters.campaign_id === c.id} label={chipTitle(c.title)} accessibilityLabel={c.title} onPress={() => set("campaign_id", c.id)} />
-          ))}
-        </ScrollView>
         <View style={styles.twoCol}>
           <Input style={styles.flex} label="From" placeholder="YYYY-MM-DD" leftIcon="calendar-outline" value={filters.from} onChangeText={(v) => set("from", v)} />
           <Input style={styles.flex} label="To" placeholder="YYYY-MM-DD" leftIcon="calendar-outline" value={filters.to} onChangeText={(v) => set("to", v)} />
@@ -392,7 +452,7 @@ function Donations({ navigation }) {
             )}
             right={(
               <View style={styles.rightCol}>
-                <Text style={[type.bodyStrong, { color: theme.text }]}>{formatRs(d.amount)}{' '}</Text>
+                <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>{formatRs(d.amount)}{' '}</Text>
                 <Badge status={d.status} size="sm" />
               </View>
             )}
@@ -403,7 +463,7 @@ function Donations({ navigation }) {
       {!loading && rows.length < total ? (
         <Button title="Load more" icon="chevron-down" variant="secondary" size="sm" onPress={() => { if (!loading) fetchPage(page + 1, appliedRef.current); }} />
       ) : null}
-    </ScrollView>
+    </RefreshScrollView>
   );
 }
 
@@ -417,6 +477,7 @@ function Donors() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
   // Search text behind the rows on screen (medals only make sense unfiltered).
   const [appliedQuery, setAppliedQuery] = useState("");
   const mounted = useMountedRef();
@@ -443,13 +504,28 @@ function Donors() {
 
   useEffect(() => { fetchPage(1, sort, search); }, [sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pull to refresh and coming back reload the list on screen (applied search).
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchPage(1, sort, appliedQuery);
+    if (mounted.current) setRefreshing(false);
+  };
+  useRefocusReload(() => fetchPage(1, sort, appliedQuery));
+
   return (
-    <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <RefreshScrollView
+      contentContainerStyle={styles.body}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+    >
       <Input label="Search donors" placeholder="Name or email" leftIcon="search" value={search} onChangeText={setSearch} />
-      <View style={[styles.chipRow, styles.wrapRow]}>
-        <Chip selected={sort === "total"} label="Top donors" onPress={() => setSort("total")} />
-        <Chip selected={sort === "recent"} label="Most recent" onPress={() => setSort("recent")} />
-        <Chip selected={false} icon="search" label="Search" onPress={() => fetchPage(1, sort, search)} />
+      <View style={[styles.chipRow, styles.wrapRow, styles.filterRow2]}>
+        <Chip size="sm" selected={sort === "total"} label="Top donors" onPress={() => setSort("total")} accessibilityLabel="Sort: Top donors" />
+        <Chip size="sm" selected={sort === "recent"} label="Most recent" onPress={() => setSort("recent")} accessibilityLabel="Sort: Most recent" />
+        <View style={[styles.filterDivider, { backgroundColor: theme.border }]} />
+        <Chip size="sm" selected={false} icon="search" label="Search" onPress={() => fetchPage(1, sort, search)} accessibilityLabel="Search donors" />
       </View>
       <Text style={[type.caption, styles.count, { color: theme.textSecondary }]}>{total} donor{total === 1 ? "" : "s"}</Text>
       {error ? <ErrorState compact message={error} onRetry={() => fetchPage(1, sort, search)} /> : null}
@@ -476,7 +552,7 @@ function Donors() {
                   {d.anonymous_count ? <Text style={[type.caption, { color: theme.pastel.butter.fg }]}>{d.anonymous_count} given anonymously</Text> : null}
                 </>
               )}
-              right={<Text style={[type.bodyStrong, { color: theme.primary }]}>{formatRs(d.total)}{' '}</Text>}
+              right={<Text style={[type.bodyStrong, { color: theme.primary }]} numberOfLines={1}>{formatRs(d.total)}{' '}</Text>}
             />
           </Card>
         );
@@ -485,7 +561,7 @@ function Donors() {
       {!loading && donors.length < total ? (
         <Button title="Load more" icon="chevron-down" variant="secondary" size="sm" onPress={() => { if (!loading) fetchPage(page + 1, sort, search); }} />
       ) : null}
-    </ScrollView>
+    </RefreshScrollView>
   );
 }
 
@@ -506,9 +582,13 @@ const styles = StyleSheet.create({
   catBubble: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   catEmoji: { fontSize: 17 },
   barGap: { marginTop: 10 },
-  label: { marginBottom: 6 },
   chipRow: { flexDirection: "row", gap: 8, paddingBottom: 10 },
   wrapRow: { flexWrap: "wrap" },
+  // Horizontal filter rows bleed to the screen edges (body padding is 20).
+  bleed: { flexGrow: 0, marginHorizontal: -20 },
+  bleedPad: { paddingHorizontal: 20, gap: 8, paddingBottom: 10 },
+  filterRow2: { alignItems: "center" },
+  filterDivider: { width: StyleSheet.hairlineWidth * 2, height: 18, marginHorizontal: 2 },
   twoCol: { flexDirection: "row", gap: 8 },
   count: { marginTop: 12, marginBottom: 4 },
   moreLoader: { marginVertical: 12 },

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Image, Share, Alert, Linking, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
@@ -13,11 +13,13 @@ import {
   FadeInView, useToast, AnimatedPressable, usePressScale, timingConfig, fadeIn,
 } from '../ui';
 import ReportActionModal from '../components/ReportActionModal';
+import AssignRescuerSheet from '../components/AssignRescuerSheet';
 import {
-  STATUS_STEPS, STATUS_LABELS, hasCoords, openInMaps, formatDateTime,
+  STATUS_STEPS, STATUS_LABELS, hasCoords, hideStartFor, openInMaps, formatDateTime,
 } from '../utils/streetReports';
 import { errorMessage, useMountedRef, useSingleFlight } from '../utils/screenHelpers';
-import { invalidateReportQueries } from '../utils/queryKeys';
+import { invalidateReportQueries, qk, TTL } from '../utils/queryKeys';
+import { useCachedQuery } from '../hooks/useCachedQuery';
 
 const STEP_ICON = {
   pending: 'time',
@@ -66,7 +68,7 @@ function areaCity(address) {
   const area = shortArea(address);
   if (!area) return '';
   const parts = area.split(',').map((p) => p.trim());
-  // A bare "City, Country" address is kept whole by shortArea — the city is the first part.
+  // A bare "City, Country" address is kept whole by shortArea - the city is the first part.
   if (parts.length === 2 && area === String(address).trim()) return parts[0];
   return parts[parts.length - 1];
 }
@@ -192,13 +194,18 @@ function FactLine({ icon, children, strong }) {
   );
 }
 
-// Tappable section header + body, collapsed by default. The header carries a
-// short hint on the right and a chevron that rotates as the section opens.
-function Collapsible({ icon, title, hint, first = false, children }) {
+// Tappable section header + body, collapsed unless defaultExpanded. The header
+// carries a short hint on the right and a chevron that rotates as the section
+// opens. A new openSignal value (a counter) opens it, e.g. after a save.
+function Collapsible({ icon, title, hint, first = false, defaultExpanded = false, openSignal = 0, children }) {
   const { theme, type, radius } = useTheme();
-  const [expanded, setExpanded] = useState(false);
-  const turn = useSharedValue(0);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const turn = useSharedValue(defaultExpanded ? 1 : 0);
   const { animatedStyle, handlers } = usePressScale(0.985, false, { opacityTo: 0.85 });
+
+  useEffect(() => {
+    if (openSignal) setExpanded(true);
+  }, [openSignal]);
 
   useEffect(() => {
     turn.value = withTiming(expanded ? 1 : 0, timingConfig(240));
@@ -244,48 +251,51 @@ export default function ReportDetailScreen({ route, navigation }) {
   const { user, role } = useAuth();
   const toast = useToast();
   const { id, reportNumber } = route?.params || {};
-  const [report, setReport] = useState(route?.params?.report || null);
-  const [loading, setLoading] = useState(!report?.timeline);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
+  // A report handed over by the list shows at once; the full one (timeline,
+  // notes) comes from the cache or the server.
+  const seeded = route?.params?.report || null;
+  const reportId = id || seeded?.id;
+  // Cached per report: instant on return, refetched on focus when stale and
+  // after any report change (invalidateReportQueries).
+  const reportQ = useCachedQuery(
+    reportId || reportNumber ? qk.report(reportId, reportNumber) : null,
+    () => (reportId ? reportApi.getOne(reportId) : reportApi.track(reportNumber)).then((res) => res.data.report || null),
+    { ttl: TTL.reports },
+  );
+  const report = reportQ.data || seeded;
+  const loading = !report?.timeline && reportQ.loading;
+  const { refreshing, refresh: onRefresh, setData: setReport, refetch: load } = reportQ;
+  const loadError = reportQ.error;
+  const notFound = loadError?.status === 404;
+  const error = loadError
+    ? (notFound ? 'Report not found' : errorMessage(loadError, 'Could not load this report.'))
+    : null;
   const [modal, setModal] = useState(null); // 'status' | 'note' | null
+  const [assigning, setAssigning] = useState(false); // admin rescuer picker
+  const [timelineOpen, setTimelineOpen] = useState(0); // bumped after a save to open the Timeline
   const [accepting, setAccepting] = useState(false);
   const mounted = useMountedRef();
   const guard = useSingleFlight();
-  const reqId = useRef(0);
 
   const staff = role === 'ngo' || role === 'admin';
   const isReporter = report && user?.id && report.reporter_id === user.id;
   const canEditStatus = staff && report && (role === 'admin' || !report.assigned_to || report.assigned_to === user?.id);
   const canAccept = role === 'ngo' && report && !report.assigned_to && ['pending', 'in_progress'].includes(report.status);
+  const canAssign = role === 'admin' && report && ['pending', 'in_progress'].includes(report.status);
   const canNote = report && (staff || isReporter);
+  const writesAsReporter = !!isReporter && !staff;
 
-  const reportId = id || report?.id;
-  const load = useCallback(async () => {
-    const rid = ++reqId.current;
-    try {
-      setError(null);
-      if (!reportId && !reportNumber) throw Object.assign(new Error('Report not found'), { status: 404 });
-      const res = reportId
-        ? await reportApi.getOne(reportId)
-        : await reportApi.track(reportNumber);
-      if (!mounted.current || rid !== reqId.current) return;
-      setReport(res.data.report);
-    } catch (err) {
-      if (!mounted.current || rid !== reqId.current) return;
-      setError(err.status === 404 ? 'Report not found, or you do not have access to it.' : errorMessage(err, 'Could not load this report.'));
-    } finally {
-      if (mounted.current && rid === reqId.current) setLoading(false);
-    }
-  }, [reportId, reportNumber, mounted]);
+  // After a save: show the new version and open the Timeline so the change is visible.
+  const afterSave = (updated) => {
+    if (updated) setReport(updated);
+    else load();
+    setTimelineOpen((n) => n + 1);
+  };
 
-  useEffect(() => { load(); }, [id, reportNumber]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
-  const retry = () => { setLoading(true); load(); };
+  const retry = onRefresh;
 
   const share = () => Share.share({
-    message: `Street animal report ${report.report_number}${report.species ? ` (${report.species})` : ''} — status: ${STATUS_LABELS[report.status]}.${hasCoords(report) ? `\nLocation: https://www.google.com/maps/search/?api=1&query=${report.latitude},${report.longitude}` : ''}`,
+    message: `Street animal report ${report.report_number}${report.species ? ` (${report.species})` : ''}, status: ${STATUS_LABELS[report.status]}.${hasCoords(report) ? `\nLocation: https://www.google.com/maps/search/?api=1&query=${report.latitude},${report.longitude}` : ''}`,
   }).catch(() => {});
 
   const accept = () => guard(async () => {
@@ -293,12 +303,14 @@ export default function ReportDetailScreen({ route, navigation }) {
     try {
       const res = await reportApi.assign(report.id);
       invalidateReportQueries();
-      if (mounted.current && res.data?.report) {
-        setReport(res.data.report);
-        toast.success('Case accepted — thank you for helping!', { emoji: '🐾' });
+      if (mounted.current) {
+        afterSave(res.data?.report || null);
+        toast.success(`${report.report_number} accepted. Thank you for helping!`);
       }
     } catch (err) {
       Alert.alert('Could not accept case', errorMessage(err));
+      // Someone may have taken it meanwhile: show the latest version.
+      if (mounted.current) load();
     } finally {
       if (mounted.current) setAccepting(false);
     }
@@ -320,17 +332,22 @@ export default function ReportDetailScreen({ route, navigation }) {
   }
 
   if (!report) {
+    const missing = notFound || !error;
     return (
-      <Screen>
+      <Screen refreshing={refreshing} onRefresh={onRefresh}>
         <View style={styles.topRow}><BackButton onPress={goBack} /></View>
         <EmptyState
           mascot="oops"
-          title={error || 'Report not found'}
-          message="Double-check the Report ID, or try again in a moment."
+          title={missing ? 'Report not found' : error}
+          message={missing
+            ? (reportNumber
+              ? `No report with the ID ${reportNumber}. Check the ID and try again.`
+              : 'It may have been removed. Pull to refresh or go back.')
+            : 'Pull to refresh or try again in a moment.'}
           action={(
             <View style={styles.emptyActions}>
-              <Button title="Try again" icon="refresh" onPress={retry} />
-              <Button title="Go Back" icon="arrow-back" variant="secondary" onPress={goBack} />
+              <Button title="Try again" icon="refresh" size="sm" onPress={retry} />
+              <Button title="Go back" icon="arrow-back" size="sm" variant="secondary" onPress={goBack} />
             </View>
           )}
         />
@@ -345,21 +362,26 @@ export default function ReportDetailScreen({ route, navigation }) {
   const facts = [report.species, shortCondition(report.animal_condition), shortArea(report.address)].filter(Boolean).join(' · ');
   const city = areaCity(report.address);
 
-  // Staff / reporter actions — same conditions as before, always visible.
+  // Staff / reporter actions - same conditions as before, always visible.
   const actions = [];
   if (canAccept) {
     actions.push(
-      <Button key="accept" title="Accept Case" icon="hand-left-outline" onPress={accept} loading={accepting} fullWidth />,
+      <Button key="accept" title="Accept case" icon="hand-left-outline" onPress={accept} loading={accepting} fullWidth />,
+    );
+  }
+  if (canAssign) {
+    actions.push(
+      <Button key="assign" title="Assign rescuer" icon="people-outline" onPress={() => setAssigning(true)} fullWidth />,
     );
   }
   if (canEditStatus && report.status !== 'closed') {
     actions.push(
-      <Button key="status" title="Update Status" icon="swap-horizontal" variant={canAccept ? 'secondary' : 'primary'} onPress={() => setModal('status')} fullWidth style={styles.actionBtn} />,
+      <Button key="status" title="Change status" icon="swap-horizontal" variant={canAccept || canAssign ? 'secondary' : 'primary'} onPress={() => setModal('status')} fullWidth style={styles.actionBtn} />,
     );
   }
   if (canNote) {
     actions.push(
-      <Button key="note" title="Add Note" icon="create-outline" variant="secondary" onPress={() => setModal('note')} fullWidth style={styles.actionBtn} />,
+      <Button key="note" title="Add note" icon="create-outline" variant="secondary" onPress={() => setModal('note')} fullWidth style={styles.actionBtn} />,
     );
   }
   // Three buttons: the first gets its own full-width line, the other two share one.
@@ -377,7 +399,6 @@ export default function ReportDetailScreen({ route, navigation }) {
         <FadeInView>
           <Text style={[type.overline, { color: theme.textSecondary }]}>Report ID</Text>
           <View style={styles.idRow}>
-            <PawIcon size={22} color={theme.primary} />
             <Text style={[type.h1, styles.flex, { color: theme.text }]} selectable accessibilityRole="header">
               {report.report_number}
             </Text>
@@ -434,7 +455,7 @@ export default function ReportDetailScreen({ route, navigation }) {
           {(!!facts || !!assigneeName) && (
             <View style={styles.facts}>
               {!!facts && <FactLine icon="paw">{facts}</FactLine>}
-              {!!assigneeName && <FactLine icon="shield-checkmark" strong>Rescue team: {assigneeName}</FactLine>}
+              {!!assigneeName && <FactLine icon="shield-checkmark" strong>Rescuer: {assigneeName}</FactLine>}
             </View>
           )}
         </Card>
@@ -524,6 +545,8 @@ export default function ReportDetailScreen({ route, navigation }) {
           <Collapsible
             icon="time"
             title="Timeline"
+            defaultExpanded={timeline.length > 1 || !!isReporter}
+            openSignal={timelineOpen}
             hint={timeline.length ? `${timeline.length} update${timeline.length === 1 ? '' : 's'}` : 'None yet'}
           >
             {timeline.length === 0 && (
@@ -586,9 +609,20 @@ export default function ReportDetailScreen({ route, navigation }) {
         visible={!!modal}
         mode={modal || 'status'}
         report={report}
+        hideStart={hideStartFor(report, role)}
+        isReporter={writesAsReporter}
         onClose={() => setModal(null)}
-        onDone={(updated) => (updated ? setReport(updated) : load())}
+        onDone={afterSave}
       />
+
+      {role === 'admin' && (
+        <AssignRescuerSheet
+          visible={assigning}
+          report={report}
+          onClose={() => setAssigning(false)}
+          onAssigned={afterSave}
+        />
+      )}
     </View>
   );
 }

@@ -1,5 +1,5 @@
 -- =============================================
--- Migration 005 — Notifications inbox: who cancelled, goal reached, read state
+-- Migration 005 - Notifications inbox: who cancelled, goal reached, read state
 --   A. appointments.cancelled_by / cancelled_at  (who cancelled a booking, and when)
 --   B. fundraising_campaigns.goal_reached_at     (+ backfill from completed donations)
 --   C. notification_reads                         (per-user inbox read state, synced across devices)

@@ -3,7 +3,8 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { Screen, ScreenHeader, SectionTitle, Card, ListRow, Divider, Mascot, FadeInView, fadeIn } from '../ui';
+import { Screen, ScreenHeader, SectionTitle, Card, ListRow, Divider, Mascot, FadeInView, fadeIn, PetFace } from '../ui';
+import { possessive } from './ai/checks';
 
 /** Numbered step bubble for the formula walkthrough. */
 function StepBubble({ n }) {
@@ -39,20 +40,22 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
   // Determine weight used and its source (prefer the exact value the tracker used)
   const profileWeight = toPositive(weight_kg);
   const weightUsed = toPositive(weightUsedParam) ?? profileWeight ?? toPositive(avgWeight) ?? 0;
+  // "Cat (Generic)" is the fallback when the breed isn't known: say "cat".
+  const sp = species?.toLowerCase();
+  const breedText = /\(generic\)/i.test(breedName) ? (sp || 'pet') : (breedName || 'pet');
   const weightSource = profileWeight && weightUsed === profileWeight
-    ? `Profile Weight (${profileWeight} kg)`
-    : `Breed Average Weight (${toPositive(avgWeight) ?? '—'} kg)`;
+    ? `From ${possessive(petName)} profile (${profileWeight} kg)`
+    : `Average for a ${breedText} (${toPositive(avgWeight) ?? '-'} kg)`;
 
   const factor = toPositive(factorParam) ?? 1.0;
   const breedFactor = toPositive(breedFactorParam) ?? factor;
   const lifeStageAdjusted = Math.abs(breedFactor - factor) > 1e-9;
 
-  // Math breakdown — RER = 70 × kg^0.75, MER = RER × factor (kcal/day)
+  // Math breakdown - RER = 70 × kg^0.75, MER = RER × factor (kcal/day)
   const rerVal = weightUsed > 0 ? 70 * Math.pow(weightUsed, 0.75) : 0;
   const merVal = rerVal * factor;
 
-  const sp = species?.toLowerCase();
-  const speciesLabel = sp === 'cat' ? '🐱 Cat' : sp === 'dog' ? '🐶 Dog' : '🐾 Other';
+  const speciesLabel = sp === 'cat' ? 'Cat' : sp === 'dog' ? 'Dog' : '🐾 Other';
   const strong = font.extrabold ? { fontFamily: font.extrabold } : { fontWeight: '800' };
 
   const valueText = (text, extra) => (
@@ -64,23 +67,15 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
   return (
     <Screen>
       <ScreenHeader
-        title="Calorie Plan Details"
-        emoji="🐾"
-        tone="peach"
-        subtitle={isGeneric ? (
-          'Generic Tracker Mode Calculations'
-        ) : (
-          <>
-            Calorie target breakdown for <Text style={[type.bodyStrong, { color: theme.text }]}>{petName}</Text>
-          </>
-        )}
+        title={isGeneric ? 'Daily goal estimate' : `${possessive(petName)} daily goal`}
+        subtitle={isGeneric ? `Estimate for a typical ${breedText}` : 'How it is worked out'}
       />
 
       {/* ── Daily Energy Requirement Banner ──────────────────────── */}
       <FadeInView>
         <View style={[styles.hero, { backgroundColor: theme.primaryLight, borderColor: theme.primarySoft, borderRadius: radius.xl }]}>
           <View style={styles.flex1}>
-            <Text style={[type.overline, { color: theme.primary }]}>Daily energy requirement</Text>
+            <Text style={[type.overline, { color: theme.primary }]}>Daily goal</Text>
             <Animated.Text entering={fadeIn(120)} style={[type.display, { color: theme.primary, marginTop: space.xs }]}>
               {dailyCalorieTarget}
             </Animated.Text>
@@ -91,19 +86,28 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
       </FadeInView>
 
       {/* ── Pet & Breed Parameters Section ────────────────────────── */}
-      <SectionTitle title="Calculated Parameters" emoji="📋" />
+      <SectionTitle title="What it is based on" />
       <FadeInView index={1}>
         <Card padding={4} style={{ marginTop: 0 }}>
-          <ListRow icon="paw" tone="mint" title="Species" right={valueText(speciesLabel)} />
+          <ListRow icon="paw" tone="mint" title="Species" right={
+              sp === 'cat' || sp === 'dog' ? (
+                <View style={styles.speciesValue}>
+                  <PetFace species={sp} size={20} />
+                  {valueText(speciesLabel, styles.speciesText)}
+                </View>
+              ) : (
+                valueText(speciesLabel)
+              )
+            } />
           <Divider inset />
-          <ListRow icon="ribbon-outline" tone="lavender" title="Breed" right={valueText(breedName || 'Generic Breed')} />
+          <ListRow icon="ribbon-outline" tone="lavender" title="Breed" right={valueText(/\(generic\)/i.test(breedName) ? 'Not set' : (breedName || 'Not set'))} />
           <Divider inset />
-          <ListRow icon="scale-outline" tone="sky" title="Weight Used" right={valueText(`${weightUsed.toFixed(1)} kg`)} />
+          <ListRow icon="scale-outline" tone="sky" title="Weight used" right={valueText(`${weightUsed.toFixed(1)} kg`)} />
           <Divider inset />
           <ListRow
             icon="information-circle-outline"
             tone="sky"
-            title="Weight Source"
+            title="Weight source"
             subtitle={weightSource}
           />
           <Divider inset />
@@ -123,14 +127,14 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
           <ListRow
             icon="calculator-outline"
             tone="butter"
-            title="Formula Model"
+            title="Formula"
             subtitle="70 × W⁰.⁷⁵ × Factor"
           />
         </Card>
       </FadeInView>
 
       {/* ── Scientific Breakdown ─────────────────────────────────── */}
-      <SectionTitle title="How is this calculated?" emoji="🧪" />
+      <SectionTitle title="How it is worked out" />
       <FadeInView index={2}>
         <Card style={{ marginTop: 0 }}>
           <View style={styles.stepHeader}>
@@ -173,14 +177,14 @@ export default function NutritionCaloriePlanDetailScreen({ navigation, route }) 
           <View style={[styles.noteBox, { backgroundColor: theme.primaryLight, borderRadius: radius.md }]}>
             <Ionicons name="checkmark-circle" size={18} color={theme.primary} />
             <Text style={[type.smallStrong, { color: theme.primary }]}>
-              Target Rounded to: <Text style={strong}>{dailyCalorieTarget} kcal/day</Text>{' '}
+              Daily goal: <Text style={strong}>{dailyCalorieTarget} kcal a day</Text>{' '}
             </Text>
           </View>
         </Card>
       </FadeInView>
 
       <Text style={[type.caption, styles.footnote, { color: theme.textMuted }]}>
-        Estimates follow WSAVA / NRC guidelines. Your vet knows your pet best — check in before big diet changes.
+        Estimates follow WSAVA / NRC guidelines. Your vet knows your pet best. Check in before big diet changes.
       </Text>
     </Screen>
   );
@@ -190,6 +194,8 @@ const styles = StyleSheet.create({
   flex1: { flex: 1 },
   hero: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 20, borderWidth: 1 },
   value: { maxWidth: '55%', textAlign: 'right' },
+  speciesValue: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  speciesText: { maxWidth: undefined },
   stepHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   stepBubble: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   stepBody: { marginTop: 6, marginBottom: 10 },

@@ -9,6 +9,7 @@ import { formatFee } from "../../utils/appointmentFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateVetQueries } from "../../utils/queryKeys";
 
+const sameForm = (a, b) => !!a && !!b && Object.keys(EMPTY).every((k) => String(a[k] ?? "").trim() === String(b[k] ?? "").trim());
 const EMPTY = { specialization: "", clinic_name: "", clinic_address: "", phone: "", bio: "", experience_years: "", consultation_fee: "" };
 
 export default function VetProfileEditScreen({ navigation }) {
@@ -23,6 +24,23 @@ export default function VetProfileEditScreen({ navigation }) {
   const [loadError, setLoadError] = useState(null);
   const mounted = useMountedRef();
   const inFlight = useRef(false);
+  // The profile as loaded; anything else is unsaved work. allowLeave skips the
+  // question right after a successful save.
+  const [saved, setSaved] = useState(null);
+  const allowLeave = useRef(false);
+  const dirty = !loading && !loadError && !!saved && !sameForm(form, saved);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+
+  // Leaving with unsaved changes asks first (Back, swipe, tab).
+  useEffect(() => navigation.addListener("beforeRemove", (e) => {
+    if (allowLeave.current || !dirtyRef.current) return;
+    e.preventDefault();
+    Alert.alert("Discard your changes?", undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -31,7 +49,9 @@ export default function VetProfileEditScreen({ navigation }) {
       const res = await vetApi.getMyProfile();
       const p = res.data.profile || {};
       if (mounted.current) {
-        setForm(Object.fromEntries(Object.keys(EMPTY).map((k) => [k, p[k] === null || p[k] === undefined ? "" : String(p[k])])));
+        const next = Object.fromEntries(Object.keys(EMPTY).map((k) => [k, p[k] === null || p[k] === undefined ? "" : String(p[k])]));
+        setForm(next);
+        setSaved(next);
       }
     } catch (e) {
       if (mounted.current) setLoadError(errorMessage(e, "Could not load your profile."));
@@ -67,11 +87,13 @@ export default function VetProfileEditScreen({ navigation }) {
       });
       invalidateVetQueries();
       if (mounted.current) {
-        toast.success("Your public profile has been updated.");
+        setSaved(form);
+        toast.success("Clinic profile saved");
+        allowLeave.current = true;
         navigation.goBack();
       }
     } catch (e) {
-      Alert.alert("Could not save", errorMessage(e));
+      Alert.alert("Couldn't save your profile", errorMessage(e));
     } finally {
       inFlight.current = false;
       if (mounted.current) setSaving(false);
@@ -83,7 +105,7 @@ export default function VetProfileEditScreen({ navigation }) {
   if (loadError) {
     return (
       <Screen pattern>
-        <ScreenHeader title="My Vet Profile" compact />
+        <ScreenHeader title="Clinic profile" compact />
         <EmptyState
           mascot="oops"
           title="Oops! Ruff moment."
@@ -99,12 +121,12 @@ export default function VetProfileEditScreen({ navigation }) {
   const previewFee = /^\d+(\.\d{1,2})?$/.test(form.consultation_fee.trim()) ? formatFee(form.consultation_fee.trim()) : null;
   const previewExp = /^\d{1,2}$/.test(form.experience_years.trim()) ? `${form.experience_years.trim()} yrs exp.` : null;
 
-  const footer = <Button title="Save Profile" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />;
+  const footer = <Button title="Save profile" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
       <Screen keyboard={false} footer={footer}>
-        <ScreenHeader title="My Vet Profile" emoji="🩺" tone="sky" subtitle="Pet owners see this when choosing a vet." />
+        <ScreenHeader title="Clinic profile" tone="sky" subtitle="Owners see this when choosing a vet" />
 
         {/* Live preview of how the profile card reads to owners */}
         <FadeInView>
@@ -158,14 +180,17 @@ export default function VetProfileEditScreen({ navigation }) {
           <Input label="Phone" placeholder="+92 300 1234567" leftIcon="call-outline" value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" error={errors.phone} />
         </Card>
 
-        <Button
-          title="Preview public profile"
-          icon="eye-outline"
-          variant="ghost"
-          fullWidth
-          style={{ marginTop: space.md }}
-          onPress={() => navigation.navigate("VetProfile", { vetId: user?.id })}
-        />
+        {/* The public page shows the saved profile, so offer it only when nothing is unsaved. */}
+        {!dirty && (
+          <Button
+            title="Preview public profile"
+            icon="eye-outline"
+            variant="ghost"
+            fullWidth
+            style={{ marginTop: space.md }}
+            onPress={() => navigation.navigate("VetProfile", { vetId: user?.id })}
+          />
+        )}
       </Screen>
     </KeyboardAvoidingView>
   );

@@ -427,7 +427,7 @@ test('inbox: 🎉 item for every donor (anonymous too) and the creator; nobody e
   }
   const creator = byType(await feed(ngo), 'campaign_goal');
   assert.deepEqual(creator.map((i) => i.id), [`campaign_goal:${c.id}`]);
-  assert.equal(creator[0].body, 'Your campaign raised its Rs 1,000 goal. Post an update to thank your donors.');
+  assert.equal(creator[0].body, 'Your campaign raised its Rs 1,000 goal.');
   assert.deepEqual(byType(await feed(admin), 'campaign_goal').map((i) => i.id), [`campaign_goal:${own.id}`]);
   assert.equal(byType(await feed(stranger), 'campaign_goal').length, 0, 'a failed donation does not count');
   assert.equal(byType(await feed(vet), 'campaign_goal').length, 0);

@@ -1,7 +1,7 @@
-// In-screen tab switcher with a sliding pill (e.g. Browse / My Listings /
+// In-screen tab switcher with a sliding pill (e.g. Browse / My listings /
 // Applications). Keep the existing label text when migrating.
 //   <SegmentedTabs
-//     options={[{ key: 'browse', label: 'Browse' }, { key: 'mine', label: 'My Listings' }]}
+//     options={[{ key: 'browse', label: 'Browse' }, { key: 'mine', label: 'My listings' }]}
 //     value={tab}
 //     onChange={setTab}
 //   />

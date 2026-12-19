@@ -221,7 +221,7 @@ const mapReportUpdate = (u, report, names, ctx, { handling = false } = {}) => {
   const number = report?.report_number || 'Your report';
   let body = note ? `${number} · ${cut(note)}` : number;
   // The accept / assign notes already name the rescuer.
-  if (actorName && !note.includes(actorName)) body += ` — ${actorName}`;
+  if (actorName && !note.includes(actorName)) body += ` · ${actorName}`;
   return makeItem({
     id: `report_update:${u.id}`,
     type: 'report_update',
@@ -369,7 +369,7 @@ const mapVaccineDue = (v, ctx) => {
     tone: 'butter',
     pushed: ctx.role === 'user',
     screen: 'Vaccination',
-    params: { petId: v.pet_id },
+    params: { petId: v.pet_id, ...(v.vaccine_key ? { vaccineKey: v.vaccine_key } : {}) },
     meta: { petId: v.pet_id, petName: v.pet_name, status: stage, date: due },
   }, ctx);
 };
@@ -472,22 +472,6 @@ const mapDonation = (d, names, ctx) => {
     }, ctx);
   }
   return null;
-};
-
-const mapCampaignUpdate = (u, names, ctx) => {
-  const title = names.campaigns.get(u.campaign_id) || 'a campaign you supported';
-  return makeItem({
-    id: `campaign_update:${u.id}`,
-    type: 'campaign_update',
-    title: `Update from ${title}`,
-    body: cut(`${formatRs(u.amount)} spent: ${u.description || ''}`),
-    at: u.created_at,
-    icon: 'document-text-outline',
-    tone: 'peach',
-    screen: 'CampaignDetail',
-    params: { campaignId: u.campaign_id },
-    meta: { campaignId: u.campaign_id, amount: Number(u.amount) },
-  }, ctx);
 };
 
 // ── vet ──
@@ -633,7 +617,7 @@ const mapCampaignGoal = (c, ctx) => {
     type: 'campaign_goal',
     title: `🎉 ${title} reached its goal`,
     body: mine
-      ? `Your campaign raised its ${goal} goal. Post an update to thank your donors.`
+      ? `Your campaign raised its ${goal} goal.`
       : `Your donation helped it reach its ${goal} goal. Thank you!`,
     at: c.goal_reached_at,
     icon: 'trophy-outline',
@@ -747,7 +731,6 @@ module.exports = {
   mapAdoptionDecision,
   mapAdoptionApplication,
   mapDonation,
-  mapCampaignUpdate,
   mapVetBooking,
   mapVetChange,
   mapVetToday,

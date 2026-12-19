@@ -5,14 +5,14 @@ import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi, runDeviceFirst } from "../../api/index";
 import { Badge, Button, Screen, ScreenHeader, fadeIn } from "../../ui";
-import { PetPicker } from "../../components/PetPicker";
+import AttachToPetSheet from "../../components/AttachToPetSheet";
 import { invalidateAICache } from "../../utils/petHealthCache";
 import { backgroundSaver, useScanSaveStatus } from "../../services/scanSync";
 import { useOnDevicePrewarm } from "../../hooks/useOnDeviceAi";
 import {
   pickImageAsset,
   imageFilePart,
-  describeAiError,
+  scanErrorInfo,
   extractPrediction,
   toPercent,
   toFraction,
@@ -25,13 +25,15 @@ import {
   OnDeviceBadge,
   ResultCard,
   ResultHero,
-  SaveStatusNote,
+  ResultSaveNote,
+  ScanTargetBar,
   ScoreBar,
   TipBox,
-  UnsavedNote,
   confLabel,
   confTone,
+  useScanTarget,
 } from "./aiUi";
+import { changeTarget, possessive, speciesLabel, switchSpecies } from "./checks";
 
 // Pastel tone per severity level the model reports.
 const SEVERITY_TONES = {
@@ -44,16 +46,19 @@ const SEVERITY_TONES = {
 export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   const { theme, type, radius } = useTheme();
   const petType = route?.params?.petType || "cat";
-  const routePetId = route?.params?.petId || null;
-  const [selectedPetId, setSelectedPetId] = useState("");
-  const petId = routePetId || selectedPetId || null;
-  const petLabel = petType === "dog" ? "Dog" : "Cat";
-  const petEmoji = petType === "dog" ? "🐶" : "🐱";
-  const [imageAsset, setImageAsset] = useState(null);
+  // Who this check is for: a pet from the route params, or a quick check.
+  const target = useScanTarget(route, petType);
+  const check = target.check || "eye";
+  // "Check as a cat" hands the same photo over in the params.
+  const [imageAsset, setImageAsset] = useState(() => route?.params?.imageAsset || null);
   const imageUri = imageAsset?.uri || null;
   // Load the models while the screen is open and analyse a picked photo ahead of the tap.
   useOnDevicePrewarm({ feature: "eye", species: petType, uri: imageUri });
   const [result, setResult] = useState(null);
+  // Who the shown result was for (captured when Analyze was pressed).
+  const [resultTarget, setResultTarget] = useState(null);
+  // response.data of a synchronous save (prediction + server warning).
+  const [serverData, setServerData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorNote, setErrorNote] = useState(null);
   // On-device result the backend couldn't save (offline).
@@ -61,16 +66,29 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   // On-device result being saved in the background (services/scanSync).
   const [saveId, setSaveId] = useState(null);
   const save = useScanSaveStatus(saveId);
+  // "Add to a pet" sheet for a quick check, and the pet it was added to.
+  const [attachFor, setAttachFor] = useState(null);
+  const [linkedPet, setLinkedPet] = useState(null);
   const mountedRef = useRef(true);
   // Refs, not state: a fast double tap fires before `loading` re-renders.
   const analyzingRef = useRef(false);
   const pickingRef = useRef(false);
+  const autoRanRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  // Opened by "Check as a cat/dog": analyse the passed photo once.
+  useEffect(() => {
+    if (autoRanRef.current || !route?.params?.autoRun || !imageUri) return;
+    autoRanRef.current = true;
+    navigation.setParams({ autoRun: undefined });
+    analyze();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const pickImage = async (fromCamera = false) => {
@@ -81,6 +99,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
       if (asset && mountedRef.current) {
         setImageAsset(asset);
         setResult(null);
+        setServerData(null);
         setErrorNote(null);
         setUnsaved(false);
         setSaveId(null);
@@ -91,29 +110,29 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
   };
 
   const analyze = async () => {
-    if (!imageUri)
-      return Alert.alert(
-        "No Image",
-        `Please select or capture a ${petLabel.toLowerCase()} eye image first.`,
-      );
+    if (!imageUri) return Alert.alert("Add a photo first", "Take or choose a close-up photo of the eye.");
     if (analyzingRef.current) return;
     analyzingRef.current = true;
+    const scanTarget = target;
+    const scanAsset = imageAsset;
     setResult(null);
+    setServerData(null);
     setErrorNote(null);
     setUnsaved(false);
     setSaveId(null);
+    setLinkedPet(null);
     setLoading(true);
     try {
       // On the phone when possible: the result shows at once and the photo +
       // result are uploaded in the background, so the scan is saved to the
       // pet's history exactly as before. Otherwise the server analyses it.
-      const imagePart = imageFilePart(imageAsset, "eye");
+      const imagePart = imageFilePart(scanAsset, "eye");
       const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
         runOnDevice: (ondevice) => ondevice.detectEyeDisease(petType, imageUri),
         buildForm: () => {
           const formData = new FormData();
           formData.append("image", imagePart);
-          if (petId) formData.append("pet_id", petId);
+          if (scanTarget.petId) formData.append("pet_id", scanTarget.petId);
           return formData;
         },
         upload: petType === "cat" ? aiApi.detectCatEyeDisease : aiApi.detectDogEyeDisease,
@@ -122,7 +141,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
           endpoint: `ai/eye-disease/${petType}`,
           fileField: "image",
           file: imagePart,
-          fields: { pet_id: petId },
+          fields: { pet_id: scanTarget.petId || null },
           meta: { predictionType: `eye_disease_${petType}` },
         }),
       });
@@ -133,15 +152,41 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
       if (!mountedRef.current) return;
       setUnsaved(saveError || false);
       setSaveId(queued?.id || null);
+      setServerData(response?.data || null);
+      setResultTarget(scanTarget);
       setResult(prediction);
-      // New scan saved — drop cached history so dashboards show it.
+      // New scan saved - drop cached history so dashboards show it.
       // (A background save does this itself once it is stored.)
-      if (response) Promise.resolve(invalidateAICache(petId)).catch(() => {});
+      if (response) Promise.resolve(invalidateAICache(scanTarget.petId)).catch(() => {});
     } catch (err) {
       if (!mountedRef.current) return;
-      const info = describeAiError(err, `${petLabel} eye`);
-      if (info.inline) setErrorNote(info);
-      Alert.alert(info.title, info.message);
+      const info = scanErrorInfo(err, {
+        species: petType,
+        petName: scanTarget.petName,
+        isQuick: scanTarget.isQuick,
+        input: "image",
+      });
+      // Quick check of the other animal: offer the same photo as a cat/dog check.
+      const switchLabel = info.switchTo ? `Check as a ${info.switchTo}` : null;
+      const doSwitch = info.switchTo
+        ? () =>
+            switchSpecies(navigation, {
+              check: scanTarget.check || "eye",
+              species: info.switchTo,
+              media: {
+                imageAsset: { uri: scanAsset?.uri, fileName: scanAsset?.fileName, mimeType: scanAsset?.mimeType },
+              },
+            })
+        : null;
+      if (info.inline) setErrorNote({ ...info, action: doSwitch ? { label: switchLabel, onPress: doSwitch } : null });
+      if (doSwitch) {
+        Alert.alert(info.title, info.message, [
+          { text: "Not now", style: "cancel" },
+          { text: switchLabel, onPress: doSwitch },
+        ]);
+      } else {
+        Alert.alert(info.title, info.message);
+      }
     } finally {
       analyzingRef.current = false;
       if (mountedRef.current) setLoading(false);
@@ -230,160 +275,175 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
 
   const confFraction = confidencePct / 100;
 
+  const headerTitle = target.isQuick
+    ? `${speciesLabel(petType)} eye check`
+    : `${possessive(target.petName)} eye check`;
+  const dropHint = target.isQuick
+    ? `Tap to pick a sharp close-up of the ${petType}'s eye`
+    : `Tap to pick a sharp close-up of ${possessive(target.petName)} eye`;
+  const resultKicker =
+    resultTarget && !resultTarget.isQuick ? `${possessive(resultTarget.petName)} eye check` : "Screening result";
+
   return (
-    <Screen>
-      <ScreenHeader
-        title={`${petLabel} Eye Disease Detection`}
-        emoji="👁️"
-        tone="sky"
-        subtitle={`Upload or capture your ${petLabel.toLowerCase()}'s eye photo for AI analysis`}
-      />
-
-      {!routePetId && (
-        <PetPicker
-          label="Save result to (optional)"
-          optional
-          noneLabel="Don't link a pet"
-          species={petType}
-          value={selectedPetId}
-          onChange={setSelectedPetId}
+    <View style={styles.flex1}>
+      <Screen>
+        <ScreenHeader
+          title={headerTitle}
+          emoji="👁️"
+          tone="sky"
+          subtitle="A sharp close-up of one eye works best"
         />
-      )}
 
-      <ImageDropZone
-        uri={imageUri}
-        placeholderEmoji="👁️"
-        label="No image selected"
-        hint={`Tap to pick a sharp close-up of your ${petLabel.toLowerCase()}'s eye ${petEmoji}`}
-        onPress={() => pickImage(false)}
-        disabled={loading}
-        scanning={loading}
-        tone="sky"
-      />
+        <ScanTargetBar target={target} disabled={loading} onChange={() => changeTarget(navigation, check)} />
 
-      <View style={styles.buttonRow}>
-        <Button
-          title="Camera"
-          icon="camera-outline"
-          onPress={() => pickImage(true)}
-          disabled={loading}
-          variant="secondary"
-          style={styles.flex1}
-        />
-        <Button
-          title="Gallery"
-          icon="images-outline"
+        <ImageDropZone
+          uri={imageUri}
+          placeholderEmoji="👁️"
+          label="No image selected"
+          hint={dropHint}
           onPress={() => pickImage(false)}
           disabled={loading}
-          variant="secondary"
-          style={styles.flex1}
+          scanning={loading}
+          tone="sky"
         />
-      </View>
-      <Button
-        title="Analyze Eye"
-        icon="sparkles"
-        onPress={analyze}
-        disabled={!imageUri}
-        loading={loading}
-        size="lg"
-        fullWidth
-        style={styles.mainCta}
-      />
 
-      {loading && <AnalyzingCard label="Scanning for eye diseases..." />}
-
-      {errorNote && !loading && (
-        <AiNoticeCard
-          title={errorNote.title}
-          message={errorNote.message}
-          mascot={errorNote.code === "no_detection" ? "cat" : "oops"}
-          tip="Tip: hold the camera close, in good light, with the eye open and in focus 📸"
+        <View style={styles.buttonRow}>
+          <Button
+            title="Camera"
+            icon="camera-outline"
+            onPress={() => pickImage(true)}
+            disabled={loading}
+            variant="secondary"
+            style={styles.flex1}
+          />
+          <Button
+            title="Gallery"
+            icon="images-outline"
+            onPress={() => pickImage(false)}
+            disabled={loading}
+            variant="secondary"
+            style={styles.flex1}
+          />
+        </View>
+        <Button
+          title="Analyze photo"
+          icon="sparkles"
+          onPress={analyze}
+          disabled={!imageUri}
+          loading={loading}
+          size="lg"
+          fullWidth
+          style={styles.mainCta}
         />
-      )}
 
-      {result && (
-        <ResultCard tone={isHealthy ? "mint" : "rose"}>
-          <ResultHero
-            icon={isHealthy ? "checkmark-circle" : "alert-circle"}
-            tone={isHealthy ? "mint" : "rose"}
-            kicker="Screening result"
-            title={detectedDisease}
-            titleColor={isHealthy ? theme.success : theme.error}
-          >
-            <Badge label={confLabel(confFraction)} tone={confTone(confFraction)} icon="pulse" />
-            {severity ? (
-              <Badge
-                label={`Severity: ${severity}`}
-                tone={SEVERITY_TONES[severity.toLowerCase()] || "sky"}
-                icon="speedometer-outline"
-              />
-            ) : null}
-            <OnDeviceBadge result={result} />
-          </ResultHero>
+        {loading && <AnalyzingCard label="Checking the eyes..." />}
 
-          <View style={styles.blockGap}>
-            <ScoreBar label="Confidence" value={confFraction} tone={confTone(confFraction)} strong />
-            <Text style={[type.caption, styles.center, { color: theme.textSecondary }]}>
-              Confidence: {confidencePct.toFixed(1)}%
-            </Text>
-          </View>
+        {errorNote && !loading && (
+          <AiNoticeCard
+            title={errorNote.title}
+            message={errorNote.message}
+            mascot={errorNote.code === "no_detection" ? "cat" : "oops"}
+            tip="Tip: hold the camera close, in good light, with the eye open and in focus 📸"
+            action={errorNote.action || undefined}
+          />
+        )}
 
-          {result.recommendation ? (
-            <TipBox icon="bulb-outline" tone="sky" style={styles.blockGap}>
-              {result.recommendation}
-            </TipBox>
-          ) : null}
-
-          {!isHealthy && (
-            <Animated.View
-              entering={fadeIn(160, 220)}
-              style={[styles.alertBox, { backgroundColor: theme.errorSoft, borderRadius: radius.md }]}
+        {result && (
+          <ResultCard tone={isHealthy ? "mint" : "rose"}>
+            <ResultHero
+              icon={isHealthy ? "checkmark-circle" : "alert-circle"}
+              tone={isHealthy ? "mint" : "rose"}
+              kicker={resultKicker}
+              title={detectedDisease}
+              titleColor={isHealthy ? theme.success : theme.error}
             >
-              <View style={styles.alertHeader}>
-                <Ionicons name="medkit-outline" size={18} color={theme.error} />
-                <Text style={[type.bodyStrong, styles.flex1, { color: theme.error }]}>
-                  Please contact a vet as soon as possible.
-                </Text>
-              </View>
-              <Text style={[type.small, { color: theme.text, marginBottom: 8 }]}>
-                If a vet is not available right now, follow these precautions:
-              </Text>
-              {precautionTips.map((tip) => (
-                <View key={tip} style={styles.bulletRow}>
-                  <Ionicons name="checkmark-circle-outline" size={15} color={theme.error} style={styles.bulletIcon} />
-                  <Text style={[type.small, styles.flex1, { color: theme.text }]}>{tip}</Text>
-                </View>
-              ))}
-            </Animated.View>
-          )}
-
-          {otherFindings.length > 1 && (
-            <View style={styles.blockGap}>
-              <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 10 }]}>
-                Detection Scores
-              </Text>
-              {otherFindings.map(([name, score], i) => (
-                <ScoreBar
-                  key={name}
-                  label={name}
-                  value={score}
-                  tone={name.toLowerCase() === "healthy" ? "mint" : "rose"}
-                  index={i}
-                  stacked
-                  strong={name.toLowerCase() === normalizedDisease}
+              <Badge label={confLabel(confFraction)} tone={confTone(confFraction)} icon="pulse" />
+              {severity ? (
+                <Badge
+                  label={`Severity: ${severity}`}
+                  tone={SEVERITY_TONES[severity.toLowerCase()] || "sky"}
+                  icon="speedometer-outline"
                 />
-              ))}
-            </View>
-          )}
+              ) : null}
+              <OnDeviceBadge result={result} />
+            </ResultHero>
 
-          {saveId ? (
-            <SaveStatusNote state={save.state} message={save.message} onRetry={save.retry} onDiscard={save.discard} />
-          ) : null}
-          {unsaved ? <UnsavedNote error={unsaved} /> : null}
-          <InfoNote>AI screening only — not a diagnosis. Please confirm with a veterinarian.</InfoNote>
-        </ResultCard>
-      )}
-    </Screen>
+            <View style={styles.blockGap}>
+              <ScoreBar label="Confidence" value={confFraction} tone={confTone(confFraction)} strong />
+              <Text style={[type.caption, styles.center, { color: theme.textSecondary }]}>
+                Confidence: {confidencePct.toFixed(1)}%
+              </Text>
+            </View>
+
+            {result.recommendation ? (
+              <TipBox icon="bulb-outline" tone="sky" style={styles.blockGap}>
+                {result.recommendation}
+              </TipBox>
+            ) : null}
+
+            {!isHealthy && (
+              <Animated.View
+                entering={fadeIn(160, 220)}
+                style={[styles.alertBox, { backgroundColor: theme.errorSoft, borderRadius: radius.md }]}
+              >
+                <View style={styles.alertHeader}>
+                  <Ionicons name="medkit-outline" size={18} color={theme.error} />
+                  <Text style={[type.bodyStrong, styles.flex1, { color: theme.error }]}>
+                    Please contact a vet as soon as possible.
+                  </Text>
+                </View>
+                <Text style={[type.small, { color: theme.text, marginBottom: 8 }]}>
+                  If a vet is not available right now, follow these precautions:
+                </Text>
+                {precautionTips.map((tip) => (
+                  <View key={tip} style={styles.bulletRow}>
+                    <Ionicons name="checkmark-circle-outline" size={15} color={theme.error} style={styles.bulletIcon} />
+                    <Text style={[type.small, styles.flex1, { color: theme.text }]}>{tip}</Text>
+                  </View>
+                ))}
+              </Animated.View>
+            )}
+
+            {otherFindings.length > 1 && (
+              <View style={styles.blockGap}>
+                <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 10 }]}>
+                  Detection Scores
+                </Text>
+                {otherFindings.map(([name, score], i) => (
+                  <ScoreBar
+                    key={name}
+                    label={name}
+                    value={score}
+                    tone={name.toLowerCase() === "healthy" ? "mint" : "rose"}
+                    index={i}
+                    stacked
+                    strong={name.toLowerCase() === normalizedDisease}
+                  />
+                ))}
+              </View>
+            )}
+
+            <ResultSaveNote
+              navigation={navigation}
+              check="eye"
+              target={resultTarget}
+              response={serverData}
+              save={saveId ? save : null}
+              unsaved={unsaved}
+              linkedPet={linkedPet}
+              onAddToPet={setAttachFor}
+            />
+            <InfoNote>AI screening only, not a diagnosis. Please confirm with a veterinarian.</InfoNote>
+          </ResultCard>
+        )}
+      </Screen>
+      <AttachToPetSheet
+        visible={Boolean(attachFor)}
+        prediction={attachFor}
+        onClose={() => setAttachFor(null)}
+        onAttached={(pet) => setLinkedPet(pet)}
+      />
+    </View>
   );
 }
 

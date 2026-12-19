@@ -11,7 +11,7 @@ let lastRateLimitToastAt = -Infinity;
 // A 429 ("slow down") from background work (polling, focus refetch flagged
 // `background`) is never toasted; one from the user's own refresh shows the
 // server's wait message instead, at most once per 30 s.
-export function useStaleErrorToast(error, hasData, message = "Couldn't refresh — showing saved data.") {
+export function useStaleErrorToast(error, hasData, message = "Couldn't refresh. Showing saved data.") {
   const toast = useToast();
   const lastShown = useRef(null);
   useEffect(() => {

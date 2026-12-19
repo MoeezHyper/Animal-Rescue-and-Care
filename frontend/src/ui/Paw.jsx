@@ -31,13 +31,14 @@ export const PawIcon = memo(function PawIcon({ size = 20, color = '#16A34A', hea
 
 // Hand-placed (not tiled) so it looks scattered and stays cheap: 9 paws.
 // [x%, y%, size, rotation]
+// No spot near the middle: centred loaders and empty states sit there, and a
+// background paw next to them reads as part of the loader.
 const SPOTS = [
   [6, 4, 34, -18],
   [78, 9, 26, 22],
   [44, 20, 20, -6],
   [88, 33, 30, -28],
   [10, 41, 24, 16],
-  [58, 52, 34, 12],
   [22, 68, 28, -22],
   [84, 74, 22, 30],
   [46, 88, 26, -10],

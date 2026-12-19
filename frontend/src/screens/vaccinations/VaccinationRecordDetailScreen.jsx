@@ -10,12 +10,13 @@ import { useAuth } from '../../context/AuthContext';
 import { vaccinationApi } from '../../api/index';
 import {
   Screen, ScreenHeader, Card, Button, Badge, SectionTitle, Divider, EmptyState, ErrorState, IconButton,
-  Skeleton, SkeletonText, FadeInView, AnimatedPressable, usePressScale, fadeIn,
+  Skeleton, SkeletonText, FadeInView, AnimatedPressable, usePressScale, fadeIn, useToast,
 } from '../../ui';
-import { invalidateVaccinationsCache } from '../../utils/petHealthCache';
+import { invalidateVaccinationQueries } from '../../utils/queryKeys';
 import { refreshVaccineReminders } from '../../utils/vaccineReminders';
 import { formatYmd, dueLabel, isIsoDate, todayYmd } from '../../utils/vaccineFormat';
 import { errorMessage, localDateKey, useMountedRef, useSingleFlight } from '../../utils/screenHelpers';
+import { possessive } from '../ai/checks';
 
 const NOT_FOUND_MSG = 'This record no longer exists.';
 
@@ -99,6 +100,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
   const { theme, type, radius } = useTheme();
   const insets = useSafeAreaInsets();
   const { user, role } = useAuth();
+  const toast = useToast();
   const { recordId, record: initial, petName, petSpecies } = route?.params || {};
   const [record, setRecord] = useState(initial || null);
   const [loading, setLoading] = useState(!initial);
@@ -166,8 +168,9 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
             return;
           }
           // The record is gone; cache / reminder refresh is best-effort.
-          await invalidateVaccinationsCache().catch(() => {});
+          await invalidateVaccinationQueries().catch(() => {});
           refreshVaccineReminders(user?.id);
+          toast.success(`${record.vaccine_name} record deleted`);
           if (mounted.current) navigation.goBack();
         }),
       },
@@ -177,16 +180,16 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
   if (loading || !record || notFound) {
     return (
       <Screen>
-        <ScreenHeader title="Vaccination record" emoji="💉" tone="butter" subtitle={petName ? `🐾 ${petName}` : undefined} />
+        <ScreenHeader title="Vaccination record" subtitle={petName ? `${possessive(petName)} record` : undefined} />
         {loading ? <DetailSkeleton /> : (
           <EmptyState
             mascot={error ? 'oops' : 'cat'}
             tone={error ? undefined : 'butter'}
-            title={error ? 'Oops! Ruff moment.' : 'Record not available.'}
+            title={notFound ? 'Record not found' : error ? 'Oops! Ruff moment.' : 'Record not available.'}
             message={error || 'This record could not be shown.'}
             action={(
               <View style={styles.emptyActions}>
-                {id ? <Button title="Try again" icon="refresh" onPress={retry} /> : null}
+                {id && !notFound ? <Button title="Try again" icon="refresh" onPress={retry} /> : null}
                 <Button title="Back" icon="chevron-back" variant="secondary" onPress={() => navigation.goBack()} />
               </View>
             )}
@@ -203,9 +206,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
     <Screen>
       <ScreenHeader
         title={record.vaccine_name}
-        emoji="💉"
-        tone="butter"
-        subtitle={petName ? `🐾 ${petName}` : undefined}
+        subtitle={petName ? `${possessive(petName)} record` : undefined}
       />
 
       {error ? <ErrorState compact message={error} onRetry={retry} /> : null}
@@ -226,8 +227,8 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
           <DateTile
             icon={nextOverdue ? 'alert-circle' : 'alarm'}
             label="Next due"
-            value={record.next_due_date ? formatYmd(record.next_due_date) : 'Not set'}
-            meta={record.next_due_date ? dueLabel(nextDays) : 'Uses schedule'}
+            value={record.next_due_date ? formatYmd(record.next_due_date) : 'No next dose recorded'}
+            meta={record.next_due_date ? dueLabel(nextDays) : canEdit ? 'Edit to add one' : null}
             tone={nextOverdue ? 'rose' : 'butter'}
           />
         </FadeInView>
@@ -303,7 +304,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
         </FadeInView>
       )}
 
-      {/* Image viewer only — no text input inside, so an RN Modal is fine here. */}
+      {/* Image viewer only - no text input inside, so an RN Modal is fine here. */}
       <Modal
         visible={viewer && !!record.certificate_url}
         transparent

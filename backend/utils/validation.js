@@ -14,8 +14,8 @@ const isValidDate = (value) => {
 };
 
 /**
- * Trim a free-text value and cap its length. Blank input — and the literal
- * "null"/"undefined" strings FormData sends for missing values — become null.
+ * Trim a free-text value and cap its length. Blank input - and the literal
+ * "null"/"undefined" strings FormData sends for missing values - become null.
  */
 const cleanText = (value, max = 255) => {
   if (value === undefined || value === null) return null;

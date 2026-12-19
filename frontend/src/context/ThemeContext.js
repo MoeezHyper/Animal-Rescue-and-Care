@@ -69,7 +69,7 @@ export const useTheme = () => {
   return ctx;
 };
 
-// Same as useTheme() but never throws — returns light-mode tokens when used
+// Same as useTheme() but never throws - returns light-mode tokens when used
 // outside ThemeProvider. Only needed by components that may render above the
 // provider (e.g. the ErrorBoundary fallback).
 export const useThemeSafe = () => useContext(ThemeContext) || FALLBACK_VALUE;

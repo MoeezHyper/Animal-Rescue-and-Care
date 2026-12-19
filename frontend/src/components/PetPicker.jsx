@@ -13,6 +13,8 @@ import { qk, TTL } from '../utils/queryKeys';
 // Lets the user choose one of their own pets instead of typing a pet ID.
 // Pass `optional` to show a "None" choice (value becomes '').
 // Pass `species` ("cat" / "dog") to only list pets of that species.
+// Pass `noDefault` so a null / undefined value selects nothing (not even
+// the None chip): the user has to make the choice.
 export const PetPicker = ({
   label = 'Select Pet',
   value,
@@ -20,7 +22,8 @@ export const PetPicker = ({
   optional = false,
   noneLabel = 'None',
   species,
-  emptyText = 'No pets yet — add a pet first',
+  emptyText = 'No pets yet. Add a pet first',
+  noDefault = false,
 }) => {
   const { theme, type } = useTheme();
   // Shared, cached pet list (same entry as the Pet Health dashboard), so the
@@ -69,7 +72,7 @@ export const PetPicker = ({
       ) : (
         <View style={styles.list}>
           {options.map(p => {
-            const selected = (value || '') === p.id;
+            const selected = noDefault && value == null ? false : (value || '') === p.id;
             return (
               <Chip
                 key={p.id || 'none'}

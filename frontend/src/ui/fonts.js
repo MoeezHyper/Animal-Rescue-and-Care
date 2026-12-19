@@ -9,7 +9,7 @@
 // configurable object-literal getters (`get Text() {…}`), and app code compiles
 // `import { Text } from 'react-native'` to a live `_reactNative.Text` lookup.
 // We redefine that one getter to return a thin wrapper that adds the right
-// Nunito face — every screen picks it up without being edited.
+// Nunito face - every screen picks it up without being edited.
 // (RN-internal components that import Text by file path keep the system font.)
 //
 // Rules the wrapper follows:

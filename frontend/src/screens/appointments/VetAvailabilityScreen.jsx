@@ -28,6 +28,11 @@ const slotCount = (r) => {
   return from !== null && to !== null && to > from ? Math.floor((to - from) / r.slot_minutes) : 0;
 };
 
+// One string for the whole week, to tell whether anything changed since the last load or save.
+const snapshot = (schedule) => DISPLAY_ORDER
+  .map((dow) => (schedule[dow] || []).map((r) => `${normalise(r.start_time)}-${normalise(r.end_time)}-${r.slot_minutes}`).join(","))
+  .join("|");
+
 /** Returns an error string for a day's ranges, or null. */
 const validateDay = (ranges) => {
   const parsed = [];
@@ -84,6 +89,20 @@ export default function VetAvailabilityScreen({ navigation }) {
   const [loadError, setLoadError] = useState(null);
   const mounted = useMountedRef();
   const inFlight = useRef(false);
+  // The week as last loaded or saved; anything else is unsaved work.
+  const savedRef = useRef(null);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = !loading && !loadError && savedRef.current !== null && snapshot(schedule) !== savedRef.current;
+
+  // Leaving with unsaved hours asks first (Back, swipe, tab).
+  useEffect(() => navigation.addListener("beforeRemove", (e) => {
+    if (!dirtyRef.current) return;
+    e.preventDefault();
+    Alert.alert("Discard your changes?", undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,7 +118,10 @@ export default function VetAvailabilityScreen({ navigation }) {
           slot_minutes: r.slot_minutes,
         });
       }
-      if (mounted.current) setSchedule(next);
+      if (mounted.current) {
+        savedRef.current = snapshot(next);
+        setSchedule(next);
+      }
     } catch (e) {
       if (mounted.current) setLoadError(errorMessage(e, "Could not load your hours."));
     } finally {
@@ -154,15 +176,17 @@ export default function VetAvailabilityScreen({ navigation }) {
       end_time: normalise(r.end_time),
       slot_minutes: r.slot_minutes,
     })));
+    const saved = snapshot(schedule);
     const doSave = async () => {
       inFlight.current = true;
       setSaving(true);
       try {
         await vetApi.updateMyAvailability(availability);
         invalidateVetQueries();
-        toast.success(availability.length ? "Your weekly hours are live. Owners can now book these slots." : "All hours cleared — you won't receive new bookings.");
+        savedRef.current = saved;
+        toast.success(availability.length ? "Hours saved. Owners can book these slots now." : "All hours cleared. You won't get new bookings.");
       } catch (e) {
-        Alert.alert("Could not save", errorMessage(e));
+        Alert.alert("Couldn't save your hours", errorMessage(e));
       } finally {
         inFlight.current = false;
         if (mounted.current) setSaving(false);
@@ -182,7 +206,7 @@ export default function VetAvailabilityScreen({ navigation }) {
   if (loadError) {
     return (
       <Screen pattern>
-        <ScreenHeader title="My Availability" compact />
+        <ScreenHeader title="My hours" compact />
         <EmptyState
           mascot="oops"
           title="Oops! Ruff moment."
@@ -198,13 +222,13 @@ export default function VetAvailabilityScreen({ navigation }) {
   const weeklySlots = DISPLAY_ORDER.reduce((sum, dow) => sum + (schedule[dow] || []).reduce((s, r) => s + slotCount(r), 0), 0);
 
   const footer = (
-    <Button title="Save Weekly Schedule" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />
+    <Button title="Save hours" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />
   );
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
       <Screen keyboard={false} footer={footer}>
-        <ScreenHeader title="My Availability" emoji="🕒" tone="sky" subtitle="Set the weekly hours owners can book" />
+        <ScreenHeader title="My hours" tone="sky" subtitle="Set the weekly hours owners can book" />
 
         {/* Week at a glance */}
         <FadeInView>
@@ -232,7 +256,7 @@ export default function VetAvailabilityScreen({ navigation }) {
               })}
             </View>
             <Text style={[type.smallStrong, styles.centerText, { color: theme.pastel.sky.fg, marginTop: space.md }]}>
-              {openDays.length ? `${openDays.length} open ${openDays.length === 1 ? "day" : "days"} · ${weeklySlots} bookable slots a week` : "No hours yet — add some below to start receiving bookings."}
+              {openDays.length ? `${openDays.length} open ${openDays.length === 1 ? "day" : "days"} · ${weeklySlots} bookable slots a week` : "No hours yet. Add some below to start receiving bookings."}
             </Text>
           </Card>
         </FadeInView>
@@ -257,7 +281,7 @@ export default function VetAvailabilityScreen({ navigation }) {
               </View>
 
               {ranges.length === 0 && (
-                <Text style={[type.small, { color: theme.textMuted, marginTop: space.xs }]}>Closed — enjoy the day off 🐾</Text>
+                <Text style={[type.small, { color: theme.textMuted, marginTop: space.xs }]}>Closed, enjoy the day off 🐾</Text>
               )}
 
               {ranges.map((r) => {

@@ -18,7 +18,7 @@ const AuthContext = createContext(null);
 const RECOVERY_FLAG_KEY = "auth:recovery-session";
 const APP_SCHEME = "animalrescue";
 // Last role /auth/me returned, per user id. Only a UI fallback for when the
-// backend is briefly unreachable — every request is still checked server-side.
+// backend is briefly unreachable - every request is still checked server-side.
 const ROLE_CACHE_PREFIX = "auth:role:";
 const KNOWN_ROLES = ["user", "vet", "ngo", "admin"];
 // Retry delays after a transient /auth/me failure (503, 5xx, 429, timeout,
@@ -36,6 +36,10 @@ export const AuthProvider = ({ children }) => {
   const [passwordResetCompleted, setPasswordResetCompleted] = useState(false);
   const [hasSeenWelcome, setHasSeenWelcome] = useState(false);
   const [needsRoleSelection, setNeedsRoleSelection] = useState(false);
+  // Role tapped on Create account before "Continue with Google": the role
+  // screen starts with it selected. Memory only; cleared on logout and once
+  // the role is saved.
+  const [pendingRole, setPendingRole] = useState(null);
   // Role from public.users (via GET /auth/me). This is what the backend enforces;
   // user_metadata is user-editable and must not decide what the UI shows.
   const [role, setRole] = useState("user");
@@ -97,7 +101,7 @@ export const AuthProvider = ({ children }) => {
       parsed?.hostname === "reset-password" ||
       normalizedUrl.includes("reset-password");
 
-    // Not an auth link — nothing to do.
+    // Not an auth link - nothing to do.
     if (!(accessToken && refreshToken) && !code && !tokenHash && !linkError) {
       return {};
     }
@@ -137,14 +141,23 @@ export const AuthProvider = ({ children }) => {
   };
 
   useEffect(() => {
+    // Plain words instead of Supabase's raw message; the way forward is the
+    // sign-in screen (Forgot password or Resend email).
+    const showLinkError = (err) => {
+      const expired = /expired|invalid/i.test(String(err?.message || ""));
+      Alert.alert(
+        expired ? "Link expired" : "Link problem",
+        expired
+          ? "This link has expired. Ask for a new one from the sign-in screen."
+          : "This link didn't work. Ask for a new one from the sign-in screen.",
+      );
+    };
     const handleDeepLink = (url) => {
       consumeAuthUrl(url)
         .then(({ error }) => {
-          if (error) Alert.alert("Link Problem", error.message);
+          if (error) showLinkError(error);
         })
-        .catch((err) => {
-          Alert.alert("Link Problem", err?.message || "Could not open this link.");
-        });
+        .catch(showLinkError);
     };
 
     bootstrapRef.current = Promise.all([
@@ -297,10 +310,28 @@ export const AuthProvider = ({ children }) => {
       // with that user's token (set just above). Also retries any that waited
       // for a sign-in / token refresh.
       scanSync.setUser(userObj?.id || null);
-      // A token refresh doesn't change who the user is — only the header —
+      // A token refresh doesn't change who the user is - only the header -
       // unless the last role lookup failed and is still worth retrying.
       if (event !== "TOKEN_REFRESHED") {
-        await loadProfileRole(userObj?.id);
+        // This account's role from its last sign-in on this phone: open Home
+        // with it straight away and confirm it with the server in the
+        // background (loadProfileRole switches the UI if it changed). Only a
+        // first sign-in on this phone waits for /auth/me, so it never shows
+        // the wrong role's screens.
+        let cachedRole = null;
+        if (userObj?.id) {
+          try {
+            cachedRole = await AsyncStorage.getItem(`${ROLE_CACHE_PREFIX}${userObj.id}`);
+          } catch (_storageErr) {
+            cachedRole = null;
+          }
+        }
+        if (KNOWN_ROLES.includes(cachedRole)) {
+          setRole(cachedRole);
+          loadProfileRole(userObj?.id);
+        } else {
+          await loadProfileRole(userObj?.id);
+        }
       } else if (roleFetchFailedRef.current) {
         retryProfileRole();
       }
@@ -446,7 +477,11 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const googleLogin = async () => {
+  const googleLogin = async ({ role: tappedRole } = {}) => {
+    // A new Google account asks for its role next; start it on the one the
+    // user already tapped (sign-up), never on a guess.
+    setPendingRole(["user", "vet", "ngo"].includes(tappedRole) ? tappedRole : null);
+
     // 1. Create a native redirect URL for your Expo App
     const redirectUrl = createAppRedirectUrl("/auth/callback");
 
@@ -474,7 +509,7 @@ export const AuthProvider = ({ children }) => {
         const { error: linkError } = await consumeAuthUrl(result.url);
         if (linkError) throw linkError;
       }
-      // "cancel" / "dismiss": the user closed the browser — not an error.
+      // "cancel" / "dismiss": the user closed the browser - not an error.
     }
     return data;
   };
@@ -485,10 +520,10 @@ export const AuthProvider = ({ children }) => {
     const validRoles = ["user", "vet", "ngo"];
     const safeRole = validRoles.includes(selectedRole) ? selectedRole : "user";
 
-    // 1. Save the role in public.users — the only place the backend reads it from.
+    // 1. Save the role in public.users - the only place the backend reads it from.
     //    Errors propagate so RoleSelectionScreen can show them. A 403 means a
     //    role was already saved on an earlier attempt (e.g. step 2 failed last
-    //    time) — finish the flow instead of trapping the user on this screen.
+    //    time) - finish the flow instead of trapping the user on this screen.
     try {
       await axiosClient.post("/auth/sync-role", { role: safeRole });
     } catch (err) {
@@ -509,12 +544,14 @@ export const AuthProvider = ({ children }) => {
 
     // 4. Clear the flag so the navigator proceeds to the main app
     setNeedsRoleSelection(false);
+    setPendingRole(null);
   };
 
   const logout = async () => {
     await setRecoveryMode(false);
     setPasswordResetCompleted(false);
     setNeedsRoleSelection(false);
+    setPendingRole(null);
     // Don't leave this account's appointment reminders on a shared device.
     try {
       await clearAppointmentReminders();
@@ -549,6 +586,7 @@ export const AuthProvider = ({ children }) => {
         passwordResetCompleted,
         hasSeenWelcome,
         needsRoleSelection,
+        pendingRole,
         login,
         register,
         resendConfirmation,

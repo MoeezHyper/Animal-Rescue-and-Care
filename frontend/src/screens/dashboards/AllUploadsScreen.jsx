@@ -1,20 +1,29 @@
 import React, { useState, useMemo } from "react";
-import { View, Text, StyleSheet, FlatList } from "react-native";
+import { View, Text, StyleSheet, ScrollView } from "react-native";
+import { RefreshFlatList } from "../../ui/PawRefresh";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { parseServerDate } from "../ai/aiHelpers";
+import { checkTitle } from "../ai/checks";
 import {
   Screen,
   ScreenHeader,
   Card,
   Badge,
+  Button,
   Chip,
-  SegmentedTabs,
   ProgressBar,
   EmptyState,
+  ErrorState,
+  SkeletonList,
   AnimatedListItem,
   useScreenPadding,
 } from "../../ui";
+import { getErrorMessage } from "../../api/axiosClient";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { useStaleErrorToast } from "../../hooks/useStaleErrorToast";
+import { qk, TTL } from "../../utils/queryKeys";
+import { fetchHealthOverview } from "./HealthOverviewScreen";
 
 // Server timestamps are UTC (zone-less ones included); compare as epoch ms.
 const toTime = (value) => parseServerDate(value)?.getTime() || 0;
@@ -25,25 +34,15 @@ const SORT_OPTIONS = [
   { key: "confidence", label: "Confidence" },
 ];
 
+// Optional type filter: tap a chip again to show every type.
 const TYPE_FILTERS = [
-  { key: "all", label: "All" },
-  { key: "emotion", label: "Emotion" },
-  { key: "eye_disease", label: "Eye Disease" },
-  { key: "breed", label: "Breed" },
+  { key: "emotion", label: "Mood check", tone: "lavender" },
+  { key: "eye_disease", label: "Eye check", tone: "sky" },
+  { key: "breed", label: "Breed check", tone: "mint" },
 ];
 
-const TYPE_LABELS = {
-  emotion_cat: "Cat Emotion",
-  emotion_dog: "Dog Emotion",
-  eye_disease: "Eye Disease",
-  eye_disease_cat: "Cat Eye Disease",
-  eye_disease_dog: "Dog Eye Disease",
-  breed: "Breed",
-  breed_cat: "Cat Breed",
-  breed_dog: "Dog Breed",
-};
-
-const getTypeLabel = (type) => TYPE_LABELS[type] || type?.replace(/_/g, " ") || "Unknown";
+// "eye_disease_cat" -> "Cat eye check" (same names as the rest of the app).
+const getTypeLabel = (u) => checkTitle(u?.prediction_type, { withSpecies: true, result: u?.result });
 
 // Icon + pastel per prediction family.
 const getTypeVisual = (type) => {
@@ -67,9 +66,20 @@ const formatDate = (dateStr) => {
 };
 
 export default function AllUploadsScreen({ route }) {
-  const { theme, type, radius } = useTheme();
+  const { theme, type, radius, space } = useTheme();
   const pad = useScreenPadding();
-  const { uploads: rawUploads } = route.params || {};
+  // Same cache entry as Health overview (already in memory when opened from
+  // there), so the list is instant and pull-to-refresh / invalidation keep it
+  // current. `uploads` in the params is only a fallback for older callers.
+  const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
+    qk.adminHealthOverview(),
+    fetchHealthOverview,
+    { ttl: TTL.staffStats },
+  );
+  const rawUploads = data ? data.recentUploads : route.params?.uploads;
+  const hasList = !!data || Array.isArray(route.params?.uploads);
+  const error = loadError && !hasList ? getErrorMessage(loadError, "Couldn't load the checks.") : null;
+  useStaleErrorToast(loadError, hasList);
   const uploads = useMemo(
     () =>
       (Array.isArray(rawUploads) ? rawUploads : []).map((u) => {
@@ -104,6 +114,10 @@ export default function AllUploadsScreen({ route }) {
     return items;
   }, [uploads, sortBy, filterType]);
 
+  // Horizontal chip rows bleed to the screen edges.
+  const bleed = { flexGrow: 0, marginHorizontal: -space.screen };
+  const bleedPad = { paddingHorizontal: space.screen, gap: 8, paddingBottom: 10 };
+
   const confidenceColor = (c) => (c >= 70 ? theme.success : c >= 40 ? theme.warning : theme.error);
 
   const renderItem = ({ item: u, index }) => {
@@ -117,7 +131,7 @@ export default function AllUploadsScreen({ route }) {
               <Ionicons name={visual.icon} size={20} color={p.fg} />
             </View>
             <View style={styles.flex}>
-              <Badge label={getTypeLabel(u.prediction_type)} tone={visual.tone} size="sm" />
+              <Badge label={getTypeLabel(u)} tone={visual.tone} size="sm" />
               <Text style={[type.title, styles.result, { color: theme.text }]} numberOfLines={2}>
                 {u.result_summary || "N/A"}
               </Text>
@@ -149,7 +163,7 @@ export default function AllUploadsScreen({ route }) {
   // FlatList (not ScrollView + map): this repository can hold every upload.
   return (
     <Screen scroll={false} padded={false} edges={[]}>
-      <FlatList
+      <RefreshFlatList
         style={styles.flex}
         contentContainerStyle={pad}
         showsVerticalScrollIndicator={false}
@@ -158,45 +172,79 @@ export default function AllUploadsScreen({ route }) {
         renderItem={renderItem}
         initialNumToRender={10}
         windowSize={7}
+        refreshing={refreshing}
+        onRefresh={refresh}
+        refreshOffset={pad.paddingTop}
         ListHeaderComponent={
           <>
             <ScreenHeader
-              title="All Uploads"
-              emoji="🗂️"
-              tone="lavender"
-              subtitle={`Complete repository of AI predictions (${uploads.length} total)`}
+              title="Recent checks"
+              subtitle={uploads.length === 1 ? "Latest health check" : `Latest ${uploads.length} health checks`}
             />
 
-            {/* Sort Controls */}
-            <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>Sort by</Text>
-            <SegmentedTabs options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
-
-            {/* Filter Controls */}
-            <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>Filter by type</Text>
-            <View style={styles.chipRow}>
+            {/* Row 1: sort (one always selected). */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={bleed}
+              contentContainerStyle={bleedPad}
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <Chip
+                  key={opt.key}
+                  size="sm"
+                  label={opt.label}
+                  selected={sortBy === opt.key}
+                  onPress={() => setSortBy(opt.key)}
+                  accessibilityLabel={`Sort: ${opt.label}`}
+                />
+              ))}
+            </ScrollView>
+            {/* Row 2: optional type filter; tap a selected chip again to clear. */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={bleed}
+              contentContainerStyle={bleedPad}
+            >
               {TYPE_FILTERS.map((opt) => (
                 <Chip
                   key={opt.key}
-                  label={opt.label}
-                  selected={filterType === opt.key}
-                  onPress={() => setFilterType(opt.key)}
                   size="sm"
+                  label={opt.label}
+                  dot={theme.pastel[opt.tone].fg}
+                  tone={opt.tone}
+                  selected={filterType === opt.key}
+                  onPress={() => setFilterType(filterType === opt.key ? "all" : opt.key)}
+                  accessibilityLabel={`Type: ${opt.label}`}
                 />
               ))}
-            </View>
+            </ScrollView>
 
             {/* Results Count Info */}
             <Text style={[type.caption, styles.resultCount, { color: theme.textSecondary }]}>
-              Showing {filteredAndSorted.length} of {uploads.length} uploads
+              Showing {filteredAndSorted.length} of {uploads.length} {uploads.length === 1 ? "check" : "checks"}
             </Text>
           </>
         }
         ListEmptyComponent={
-          <EmptyState
-            mascot="cat"
-            title="No uploads match your filter"
-            message="Try changing your filter settings to view more uploads."
-          />
+          loading && !hasList ? (
+            <SkeletonList count={4} />
+          ) : error ? (
+            <ErrorState message={error} onRetry={refresh} retrying={refreshing} />
+          ) : filterType === "all" ? (
+            <EmptyState
+              mascot="cat"
+              title="No health checks yet"
+              message="Checks run in the app show up here."
+            />
+          ) : (
+            <EmptyState
+              mascot="cat"
+              title={`No ${(TYPE_FILTERS.find((t) => t.key === filterType)?.label || "check").toLowerCase()}s in the recent checks`}
+              action={<Button title="Show all types" size="sm" variant="secondary" onPress={() => setFilterType("all")} />}
+            />
+          )
         }
       />
     </Screen>
@@ -205,8 +253,6 @@ export default function AllUploadsScreen({ route }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  controlLabel: { marginTop: 8, marginBottom: 2 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8, marginBottom: 12 },
   resultCount: { marginBottom: 6 },
   uploadTop: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   typeIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },

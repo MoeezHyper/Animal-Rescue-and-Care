@@ -584,7 +584,7 @@ export function createScanQueue({
 
     const cur = entries.get(e.id);
     if (!cur) {
-      // Discarded meanwhile (only allowed when not saving) — nothing to update.
+      // Discarded meanwhile (only allowed when not saving) - nothing to update.
       return;
     }
     if (!error) {

@@ -1,5 +1,5 @@
 /**
- * Lightweight in-memory TTL cache (single process — no Redis).
+ * Lightweight in-memory TTL cache (single process - no Redis).
  *
  * Usage:
  *   const cache = require('../utils/cache');
@@ -10,7 +10,7 @@
  *   await cache.getOrLoad('key', 60, () => loadFromDb());
  *
  * Rules for callers:
- *   • Only cache data that is the same for everyone who can read the key —
+ *   • Only cache data that is the same for everyone who can read the key -
  *     per-user data must carry the user id in the key.
  *   • Every write path that changes cached data must invalidate it.
  *   • Cached values are shared: treat them as read-only (copy before changing).
@@ -124,7 +124,7 @@ const getOrLoad = (key, ttlSeconds, loader) => {
 };
 
 /**
- * Return the number of live (non-expired) entries — handy for debug/testing.
+ * Return the number of live (non-expired) entries - handy for debug/testing.
  */
 const size = () => {
   const now = Date.now();

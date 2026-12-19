@@ -157,7 +157,7 @@ export default function OnDeviceSelfTestScreen({ route }) {
         title="On-device self-test"
         icon="hardware-chip-outline"
         tone="lavender"
-        subtitle="Runs every AI model on this phone against known answers"
+        subtitle="Tests each AI model on this phone"
       />
 
       <Card tint={summary ? (allPassed ? 'mint' : 'rose') : 'lavender'}>

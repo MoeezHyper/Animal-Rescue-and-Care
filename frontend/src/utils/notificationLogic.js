@@ -54,7 +54,13 @@ export function targetFromData(data, identifier) {
       return { type: "appointment", appointmentId: str(d.appointmentId), userId };
     case "vaccination":
     case "vaccine":
-      return { type: "vaccination", petId: str(d.petId), userId };
+      // vaccineKey only from explicit data (ids like "p1:other:Lepto" are ambiguous).
+      return {
+        type: "vaccination",
+        petId: str(d.petId),
+        ...(str(data?.vaccineKey) ? { vaccineKey: str(data.vaccineKey) } : {}),
+        userId,
+      };
     case "donation":
       return { type: "donation", donationId: str(d.donationId), userId };
     default:
@@ -104,7 +110,9 @@ export function routeForTarget(target, role) {
         ? nested("HomeTab", "AppointmentDetail", { appointmentId: target.appointmentId })
         : nested("HomeTab", "Appointments", undefined);
     case "vaccination":
-      return nested("HomeTab", "Vaccination", target.petId ? { petId: target.petId } : undefined);
+      return nested("HomeTab", "Vaccination", target.petId
+        ? { petId: target.petId, ...(target.vaccineKey ? { vaccineKey: target.vaccineKey } : {}) }
+        : undefined);
     case "donation": {
       const tab = DONATE_TAB_ROLES.includes(role) ? "DonateTab" : "HomeTab";
       return target.donationId
@@ -263,7 +271,7 @@ export const PERMISSION_ASKED_KEY = "notifications_permission_asked_v1";
  *   channelImportance: importance of the reminder channel (Android), if known
  *   askedBefore: the app has prompted before / seen them granted (PERMISSION_ASKED_KEY)
  * Note: on Android 13+ expo reports status "denied" even before the first
- * prompt (notifications are off until granted), with canAskAgain true — so
+ * prompt (notifications are off until granted), with canAskAgain true - so
  * there "denied" only counts once the user has actually been asked (or
  * notifications were granted earlier and then switched off in Settings, which
  * leaves canAskAgain true as well).

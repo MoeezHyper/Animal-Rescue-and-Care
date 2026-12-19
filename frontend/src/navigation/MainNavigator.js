@@ -17,14 +17,13 @@ import AllUploadsScreen from "../screens/dashboards/AllUploadsScreen";
 import VetDashboardScreen from "../screens/dashboards/VetDashboardScreen";
 import NGODashboardScreen from "../screens/dashboards/NGODashboardScreen";
 import PetHealthDashboardScreen from "../screens/PetHealthDashboardScreen";
+import AddPetScreen from "../screens/AddPetScreen";
 import PetDetailScreen from "../screens/PetDetailScreen";
 import AllPredictionsScreen from "../screens/AllPredictionsScreen";
-import EmotionDetectionScreen from "../screens/ai/EmotionDetectionScreen";
+import HealthCheckScreen from "../screens/ai/HealthCheckScreen";
 import CatEmotionDetectionScreen from "../screens/ai/CatEmotionDetectionScreen";
 import DogEmotionDetectionScreen from "../screens/ai/DogEmotionDetectionScreen";
-import EyeDiseaseSelectionScreen from "../screens/ai/EyeDiseaseSelectionScreen";
 import EyeDiseaseDetectionScreen from "../screens/ai/EyeDiseaseDetectionScreen";
-import BreedSelectionScreen from "../screens/ai/BreedSelectionScreen";
 import BreedDetectionScreen from "../screens/ai/BreedDetectionScreen";
 import NutritionTrackingScreen from "../screens/NutritionTrackingScreen";
 import NutritionLogsScreen from "../screens/NutritionLogsScreen";
@@ -60,6 +59,7 @@ import MyDonationsScreen from "../screens/donations/MyDonationsScreen";
 import DonationManageScreen from "../screens/donations/DonationManageScreen";
 import CampaignFormScreen from "../screens/donations/CampaignFormScreen";
 import ProfileScreen from "../screens/ProfileScreen";
+import AppInfoScreen from "../screens/settings/AppInfoScreen";
 import NotificationsScreen from "../screens/NotificationsScreen";
 
 const Tab = createBottomTabNavigator();
@@ -98,13 +98,13 @@ const donationScreens = (role, t) => (
   <>
     <Stack.Screen name="Donation" component={DonationScreen} />
     <Stack.Screen name="CampaignDetail" component={CampaignDetailScreen} />
-    <Stack.Screen name="Donate" component={DonateScreen} options={t.sheet} />
+    <Stack.Screen name="Donate" component={DonateScreen} />
     <Stack.Screen name="DonationReceipt" component={DonationReceiptScreen} options={t.fade} />
     <Stack.Screen name="MyDonations" component={MyDonationsScreen} />
     {(role === "ngo" || role === "admin") && (
       <>
         <Stack.Screen name="DonationManage" component={DonationManageScreen} />
-        <Stack.Screen name="CampaignForm" component={CampaignFormScreen} options={t.sheet} />
+        <Stack.Screen name="CampaignForm" component={CampaignFormScreen} />
       </>
     )}
   </>
@@ -124,8 +124,8 @@ function DonateStack() {
 const adoptionScreens = (t) => (
   <>
     <Stack.Screen name="AdoptionDetail" component={AdoptionListingDetailScreen} />
-    <Stack.Screen name="PostAdoption" component={PostAdoptionScreen} options={t.sheet} />
-    <Stack.Screen name="ApplyForAdoption" component={ApplyForAdoptionScreen} options={t.sheet} />
+    <Stack.Screen name="PostAdoption" component={PostAdoptionScreen} />
+    <Stack.Screen name="ApplyForAdoption" component={ApplyForAdoptionScreen} />
     <Stack.Screen name="ManageAdoptionRequests" component={ManageAdoptionRequestsScreen} />
   </>
 );
@@ -137,6 +137,37 @@ function AdoptionStack() {
     <Stack.Navigator screenOptions={t.stack}>
       <Stack.Screen name="AdoptionHome" component={PetAdoptionScreen} />
       {adoptionScreens(t)}
+    </Stack.Navigator>
+  );
+}
+
+// Profile tab: profile + "About & updates".
+function ProfileStack() {
+  const t = useTransitions();
+  return (
+    <Stack.Navigator screenOptions={t.stack}>
+      <Stack.Screen name="ProfileHome" component={ProfileScreen} />
+      <Stack.Screen name="AppInfo" component={AppInfoScreen} />
+    </Stack.Navigator>
+  );
+}
+
+// Vet Schedule tab: the vet's list plus the screens it opens, so Back and
+// the tab button stay inside this tab instead of jumping to Home.
+function ScheduleStack() {
+  const t = useTransitions();
+  return (
+    <Stack.Navigator screenOptions={t.stack}>
+      <Stack.Screen name="ScheduleHome" component={VetAppointmentsScreen} />
+      <Stack.Screen name="AppointmentDetail" component={AppointmentDetailScreen} />
+      <Stack.Screen name="ConsultationHistory" component={ConsultationHistoryScreen} />
+      <Stack.Screen name="VetAvailability" component={VetAvailabilityScreen} />
+      <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} />
+      <Stack.Screen name="VetProfile" component={VetProfileScreen} />
+      {/* A pet's vaccinations, opened from one of the vet's appointments. */}
+      <Stack.Screen name="Vaccination" component={VaccinationManagementScreen} />
+      <Stack.Screen name="VaccinationRecordForm" component={VaccinationRecordFormScreen} />
+      <Stack.Screen name="VaccinationRecordDetail" component={VaccinationRecordDetailScreen} />
     </Stack.Navigator>
   );
 }
@@ -160,6 +191,7 @@ function HomeStack() {
     <Stack.Navigator screenOptions={t.stack}>
       <Stack.Screen name="Dashboard" component={DashboardComponent} />
       <Stack.Screen name="PetHealth" component={PetHealthDashboardScreen} />
+      <Stack.Screen name="AddPet" component={AddPetScreen} />
       <Stack.Screen name="PetDetail" component={PetDetailScreen} />
       <Stack.Screen name="AllPredictions" component={AllPredictionsScreen} />
       <Stack.Screen name="Notifications" component={NotificationsScreen} />
@@ -172,9 +204,24 @@ function HomeStack() {
 
       {canUseAI && (
         <>
+          {/* One chooser for every health check: who it's for, then what.
+              The old chooser names stay as aliases so older navigate() calls,
+              notifications and links keep working. */}
+          <Stack.Screen name="HealthCheck" component={HealthCheckScreen} />
           <Stack.Screen
             name="EmotionDetection"
-            component={EmotionDetectionScreen}
+            component={HealthCheckScreen}
+            initialParams={{ check: "mood" }}
+          />
+          <Stack.Screen
+            name="EyeDisease"
+            component={HealthCheckScreen}
+            initialParams={{ check: "eye" }}
+          />
+          <Stack.Screen
+            name="BreedDetection"
+            component={HealthCheckScreen}
+            initialParams={{ check: "breed" }}
           />
           <Stack.Screen
             name="EmotionDetectionCat"
@@ -183,10 +230,6 @@ function HomeStack() {
           <Stack.Screen
             name="EmotionDetectionDog"
             component={DogEmotionDetectionScreen}
-          />
-          <Stack.Screen
-            name="EyeDisease"
-            component={EyeDiseaseSelectionScreen}
           />
           <Stack.Screen name="EyeDiseaseCat">
             {(props) => (
@@ -210,10 +253,6 @@ function HomeStack() {
               />
             )}
           </Stack.Screen>
-          <Stack.Screen
-            name="BreedDetection"
-            component={BreedSelectionScreen}
-          />
           <Stack.Screen name="BreedDetectionCat">
             {(props) => (
               <BreedDetectionScreen
@@ -256,12 +295,12 @@ function HomeStack() {
       <Stack.Screen name="Appointments" component={VetAppointmentsScreen} />
       <Stack.Screen name="VetList" component={VetListScreen} />
       <Stack.Screen name="VetProfile" component={VetProfileScreen} />
-      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} options={t.sheet} />
+      <Stack.Screen name="BookAppointment" component={BookAppointmentScreen} />
       <Stack.Screen name="AppointmentDetail" component={AppointmentDetailScreen} />
       <Stack.Screen name="ConsultationHistory" component={ConsultationHistoryScreen} />
       {role === "vet" && (
         <>
-          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} options={t.sheet} />
+          <Stack.Screen name="VetProfileEdit" component={VetProfileEditScreen} />
           <Stack.Screen name="VetAvailability" component={VetAvailabilityScreen} />
         </>
       )}
@@ -269,7 +308,7 @@ function HomeStack() {
         name="Vaccination"
         component={VaccinationManagementScreen}
       />
-      <Stack.Screen name="VaccinationRecordForm" component={VaccinationRecordFormScreen} options={t.sheet} />
+      <Stack.Screen name="VaccinationRecordForm" component={VaccinationRecordFormScreen} />
       <Stack.Screen name="VaccinationRecordDetail" component={VaccinationRecordDetailScreen} />
       <Stack.Screen name="Adoption" component={PetAdoptionScreen} />
       {adoptionScreens(t)}
@@ -358,14 +397,14 @@ export default function MainNavigator() {
       {role === "vet" && (
         <Tab.Screen
           name="AppointmentsTab"
-          component={VetAppointmentsScreen}
+          component={ScheduleStack}
           options={{ tabBarLabel: "Schedule", tabBarIcon: tabIcon("calendar", "calendar-outline") }}
         />
       )}
 
       <Tab.Screen
         name="ProfileTab"
-        component={ProfileScreen}
+        component={ProfileStack}
         options={{ tabBarLabel: "Profile", tabBarIcon: tabIcon("person-circle", "person-circle-outline") }}
       />
     </Tab.Navigator>

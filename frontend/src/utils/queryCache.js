@@ -1,5 +1,5 @@
 /**
- * queryCache.js — small stale-while-revalidate cache for read-heavy screens.
+ * queryCache.js - small stale-while-revalidate cache for read-heavy screens.
  *
  * - In memory (instant on re-mount) + AsyncStorage (instant after app restart).
  * - Every entry is namespaced by the signed-in user id (`setQueryCacheScope`),

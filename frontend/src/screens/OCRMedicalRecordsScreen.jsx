@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from 'react-native';
+import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView, InteractionManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   Easing, FadeIn, cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
@@ -9,10 +9,11 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
-import { ocrApi, runDeviceFirst } from '../api/index';
+import { ocrApi, petApi, runDeviceFirst } from '../api/index';
 import {
   Screen, ScreenHeader, SegmentedTabs, Button, Card, Input, Badge, Chip, IconButton, EmptyState, ErrorState,
   PawSpinner, SkeletonList, Skeleton, AnimatedPressable, usePressScale, hexToRgba, enter, fadeIn, useLoopActive,
+  useToast,
 } from '../ui';
 import { PetPicker } from '../components/PetPicker';
 import {
@@ -20,7 +21,9 @@ import {
 } from '../utils/medicalRecords';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { getQueryData } from '../utils/queryCache';
-import { qk } from '../utils/queryKeys';
+import { qk, TTL } from '../utils/queryKeys';
+import { useCachedQuery } from '../hooks/useCachedQuery';
+import { possessive } from './ai/checks';
 import { backgroundSaver, scanSync, toPendingRecord, usePendingScans } from '../services/scanSync';
 import { useOnDevicePrewarm } from '../hooks/useOnDeviceAi';
 
@@ -90,10 +93,10 @@ function SourceTile({ icon, label, tone, onPress, disabled }) {
 // Copy per stage. Server path: uploading → extracting. On-device path: the
 // phone reads the report ('device'), then the file + result are saved ('saving').
 const STAGE_COPY = {
-  uploading: { title: 'Uploading document…', hint: 'Sending your file securely.' },
-  extracting: { title: 'Reading the report…', hint: 'Extracting text and structuring the data. PDFs can take up to a minute.' },
-  device: { title: 'Reading on this device…', hint: 'Extracting text and structuring the data on your phone.' },
-  saving: { title: 'Saving the record…', hint: 'Sending your file and the extracted details securely.' },
+  uploading: { title: 'Uploading the report…', hint: 'Sending your file securely.' },
+  extracting: { title: 'Reading the report…', hint: 'Reading the text and filling in the details. PDFs can take up to a minute.' },
+  device: { title: 'Reading on this device…', hint: 'Reading the text and filling in the details on your phone.' },
+  saving: { title: 'Saving the record…', hint: 'Sending your file and the details securely.' },
 };
 
 // Document preview with a scan beam sweeping over it while the report is
@@ -128,7 +131,7 @@ function ScanningCard({ stage, file }) {
     ]
     : [
       { key: 'uploading', label: 'Upload', done: reading, active: !reading },
-      { key: 'extracting', label: 'Read & structure', done: false, active: reading },
+      { key: 'extracting', label: 'Read', done: false, active: reading },
     ];
   const copy = STAGE_COPY[stage] || STAGE_COPY.uploading;
 
@@ -192,13 +195,17 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   const params = route?.params || {};
   const lockedPetId = params.petId || '';
 
-  const [tab, setTab] = useState(params.initialTab || (lockedPetId ? 'history' : 'upload'));
+  const toast = useToast();
+  // History first everywhere: saved records are what people come back for.
+  const [tab, setTab] = useState(params.initialTab || 'history');
 
   // ── Upload state ──
   const [file, setFile] = useState(null);
   // While the Upload tab is open: warm up the text recogniser, and read a picked file ahead of the tap.
   useOnDevicePrewarm({ feature: 'document', uri: file?.uri, mimeType: file?.type, enabled: tab === 'upload' });
-  const [meta, setMeta] = useState({ pet_id: lockedPetId, record_type: 'Checkup', vet_name: '', visit_date: '' });
+  // pet_id null = not chosen yet ('' = No pet). record_type '' = not chosen yet.
+  // Both are the user's choice: nothing is picked for them.
+  const [meta, setMeta] = useState({ pet_id: lockedPetId || null, record_type: '', vet_name: '', visit_date: '' });
   const [stage, setStage] = useState(null); // null | 'uploading' | 'extracting'
   const stageTimer = useRef(null);
 
@@ -212,6 +219,21 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   const mounted = useMountedRef();
   const uploading = useRef(false);
   const listReq = useRef(0);
+  // Filter whose records are on screen: refocusing reloads in place.
+  const shownFilter = useRef(null);
+
+  // Same cached pet list as the picker: tells us whether there are pets to ask about.
+  const { data: petsData, error: petsError } = useCachedQuery(
+    qk.pets(),
+    () => petApi.getAll().then((res) => res?.data?.pets || []),
+    { ttl: TTL.pets },
+  );
+  const myPets = petsData || [];
+  const noPets = !lockedPetId && Array.isArray(petsData) && petsData.length === 0 && !petsError;
+  // Pets never loaded (e.g. offline on first open): saving without a pet is still allowed.
+  const petsUnavailable = !lockedPetId && !Array.isArray(petsData) && !!petsError;
+  const petNameFor = (id) =>
+    (lockedPetId && id === lockedPetId && params.petName) || myPets.find((pt) => pt.id === id)?.name || null;
 
   useEffect(() => () => clearTimeout(stageTimer.current), []);
 
@@ -232,7 +254,10 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
     if (!silent) setListError(null);
     try {
       const res = await ocrApi.list(filterPet ? { pet_id: filterPet } : undefined);
-      if (mounted.current && id === listReq.current) setRecords(res.data.records || []);
+      if (mounted.current && id === listReq.current) {
+        setRecords(res.data.records || []);
+        shownFilter.current = filterPet;
+      }
     } catch (err) {
       if (mounted.current && id === listReq.current) setListError(errorMessage(err, 'Could not load records.'));
     } finally {
@@ -243,10 +268,15 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
     }
   }, [filterPet, mounted]);
 
-  // Reload whenever the history tab is shown (e.g. after editing/deleting in detail).
+  // Reload whenever the history tab is shown (e.g. after editing/deleting in
+  // detail). Records already on screen refresh in place, after the Back
+  // transition, so going back never flashes a loader.
   useFocusEffect(useCallback(() => {
-    if (tab === 'history') loadRecords();
-  }, [tab, loadRecords]));
+    if (tab !== 'history') return undefined;
+    const silent = shownFilter.current === filterPet;
+    const task = InteractionManager.runAfterInteractions(() => loadRecords(false, silent));
+    return () => task.cancel();
+  }, [tab, loadRecords, filterPet]));
 
   // Reports saved in the background: listed at the top as "Waiting to sync"
   // until their upload completes, then reloaded as normal records.
@@ -319,9 +349,11 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   // ── Upload ──
   const upload = async () => {
     if (uploading.current) return undefined; // double-tap guard
-    if (!file) return Alert.alert('No document', 'Take a photo or choose an image/PDF first.');
+    if (!file) return Alert.alert('Add the vet report', 'Take a photo or choose an image or PDF first.');
+    if (!petChosen) return Alert.alert('One more thing', 'Choose a pet first.');
+    if (!meta.record_type) return Alert.alert('One more thing', 'Choose the record type.');
     if (meta.visit_date && !isIsoDate(meta.visit_date)) {
-      return Alert.alert('Invalid date', 'Visit date must be in YYYY-MM-DD format (or leave it blank to read it from the report).');
+      return Alert.alert('Check the visit date', 'Use YYYY-MM-DD, for example 2026-03-14. Or leave it blank and we read it from the report.');
     }
     uploading.current = true;
     setStage('uploading');
@@ -348,7 +380,13 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
           || (getQueryData(qk.pets()) || []).find((p) => p.id === meta.pet_id)?.name
           || null
         : null;
-      const { response: res, save, deviceError } = await runDeviceFirst({
+      // After saving, History is what Back lands on, showing every record so
+      // the new one is in the list.
+      const showSavedInHistory = () => {
+        setTab('history');
+        setFilterPet(lockedPetId || '');
+      };
+      const { response: res, save } = await runDeviceFirst({
         runOnDevice: (ondevice) => ondevice.extractDocument(file.uri, file.type),
         buildForm: () => {
           const formData = new FormData();
@@ -377,9 +415,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         if (!mounted.current) return undefined;
         setFile(null);
         setMeta((m) => ({ ...m, vet_name: '', visit_date: '' }));
-        if (deviceError) {
-          Alert.alert('Text not extracted', `${deviceError.message || 'OCR failed.'}\n\nThe document will still be saved to your records. Once it's saved you can retry OCR or fill in the details by hand.`);
-        }
+        // The detail page says whether the text could be read.
+        showSavedInHistory();
         navigation.navigate('MedicalRecordDetail', {
           pendingScanId: save.id,
           record: entry ? toPendingRecord(entry) : undefined,
@@ -387,17 +424,16 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         });
         return undefined;
       }
-      const { record, ocr } = res.data;
+      const { record } = res.data;
       // The user left the screen while uploading: the record is saved, don't pull them back.
       if (!mounted.current) return undefined;
       setFile(null);
       setMeta((m) => ({ ...m, vet_name: '', visit_date: '' }));
-      if (ocr?.status === 'failed') {
-        Alert.alert('Saved — text not extracted', `${ocr.message || 'OCR failed.'}\n\nThe document was saved. You can retry OCR or fill in the details by hand.`);
-      }
+      // The detail page says whether the text could be read.
+      showSavedInHistory();
       navigation.navigate('MedicalRecordDetail', { recordId: record.id, record, justUploaded: true });
     } catch (err) {
-      Alert.alert('Upload failed', errorMessage(err, 'Could not upload the document.'));
+      Alert.alert("Couldn't save the record", errorMessage(err, 'Check your connection and try again.'));
     } finally {
       uploading.current = false;
       clearTimeout(stageTimer.current);
@@ -408,7 +444,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
 
   const confirmDelete = (record) => {
     if (deletingId) return;
-    Alert.alert('Delete record?', `"${record.record_type || 'Medical record'}" and its document will be permanently deleted.`, [
+    Alert.alert('Delete this record?', `${record.record_type || 'This record'} and its vet report will be deleted for good.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -418,8 +454,9 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
           try {
             await ocrApi.deleteRecord(record.id);
             if (mounted.current) setRecords((rs) => rs.filter((r) => r.id !== record.id));
+            toast.success('Record deleted');
           } catch (err) {
-            Alert.alert('Could not delete', errorMessage(err));
+            Alert.alert("Couldn't delete the record", errorMessage(err));
           } finally {
             if (mounted.current) setDeletingId(null);
           }
@@ -429,12 +466,51 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   };
 
   const busy = Boolean(stage);
+  // No pets: nothing to ask, the record is saved without a pet.
+  const petChosen = Boolean(lockedPetId) || meta.pet_id != null || noPets || petsUnavailable;
+  const saveHint = !petChosen
+    ? 'Choose a pet first'
+    : !file
+      ? 'Add the vet report'
+      : !meta.record_type
+        ? 'Choose the record type'
+        : null;
 
   // ── Render helpers ──
   const renderUpload = () => (
     <>
-      <Card index={0} animated={animateCards}>
-        <CardTitle icon="document-text-outline" tone="sky" title="Veterinary Report" subtitle="Image or PDF, up to 20 MB" />
+      {lockedPetId ? null : (
+        <Card index={0} animated={animateCards}>
+          {noPets ? (
+            <View style={styles.noPetRow}>
+              <Ionicons name="information-circle-outline" size={16} color={theme.textSecondary} />
+              <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>
+                Not linked to a pet. Add a pet to keep records together.
+              </Text>
+            </View>
+          ) : (
+            <PetPicker
+              label="Which pet is this report for?"
+              noDefault
+              optional
+              noneLabel="No pet"
+              value={meta.pet_id}
+              onChange={(id) => setMeta((m) => ({ ...m, pet_id: id }))}
+            />
+          )}
+          {petsUnavailable && meta.pet_id == null ? (
+            <View style={[styles.noPetRow, { marginTop: 8 }]}>
+              <Ionicons name="information-circle-outline" size={16} color={theme.textSecondary} />
+              <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>
+                You can save it without a pet for now.
+              </Text>
+            </View>
+          ) : null}
+        </Card>
+      )}
+
+      <Card index={1} animated={animateCards}>
+        <CardTitle icon="document-text-outline" tone="sky" title="Vet report" subtitle="Image or PDF, up to 20 MB" />
         {file ? (
           <Animated.View
             key={file.uri}
@@ -456,7 +532,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
               </Text>
               <View style={styles.readyRow}>
                 <Ionicons name="checkmark-circle" size={14} color={theme.primary} />
-                <Text style={[type.caption, { color: theme.primary }]}>Ready to scan{' '}</Text>
+                <Text style={[type.caption, { color: theme.primary }]}>Ready{' '}</Text>
               </View>
             </View>
             {!busy && (
@@ -481,13 +557,13 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         <View style={[styles.tip, { backgroundColor: theme.pastel.butter.bg, borderRadius: radius.sm }]}>
           <Ionicons name="bulb-outline" size={16} color={theme.pastel.butter.fg} />
           <Text style={[type.caption, styles.flex, { color: theme.pastel.butter.fg }]}>
-            Tip: lay the page flat, fill the frame and avoid shadows for the best text extraction.
+            Tip: lay the page flat, fill the frame and avoid shadows so the text reads well.
           </Text>
         </View>
       </Card>
 
-      <Card index={1} animated={animateCards}>
-        <CardTitle icon="create-outline" tone="mint" title="Record Details" subtitle="Leave blank and we'll read it from the report" />
+      <Card index={2} animated={animateCards}>
+        <CardTitle icon="create-outline" tone="mint" title="Record details" subtitle="Vet name and date are read from the report if left blank" />
         {lockedPetId ? (
           <View style={[styles.lockedPet, { backgroundColor: theme.pastel.mint.bg, borderRadius: radius.pill }]}>
             <Ionicons name="paw" size={14} color={theme.pastel.mint.fg} />
@@ -495,10 +571,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
               Pet: {params.petName || 'Selected pet'}{' '}
             </Text>
           </View>
-        ) : (
-          <PetPicker label="Pet (optional)" optional noneLabel="General record" value={meta.pet_id} onChange={(id) => setMeta((m) => ({ ...m, pet_id: id }))} />
-        )}
-        <Text style={[type.smallStrong, styles.fieldLabel, { color: theme.textSecondary }]}>Record Type</Text>
+        ) : null}
+        <Text style={[type.smallStrong, styles.fieldLabel, { color: theme.textSecondary }]}>Record type</Text>
         <View style={styles.chips}>
           {RECORD_TYPES.map((t) => (
             <Chip
@@ -511,22 +585,24 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             />
           ))}
         </View>
-        <Input label="Vet Name (optional)" placeholder="Read from the report if blank" leftIcon="person-outline" value={meta.vet_name} onChangeText={(v) => setMeta((m) => ({ ...m, vet_name: v }))} autoCapitalize="words" />
-        <Input label="Visit Date (optional)" placeholder="YYYY-MM-DD — read from the report if blank" leftIcon="calendar-outline" value={meta.visit_date} onChangeText={(v) => setMeta((m) => ({ ...m, visit_date: v.trim() }))} style={styles.lastInput} />
+        <Input label="Vet name (optional)" placeholder="Read from the report if blank" leftIcon="person-outline" value={meta.vet_name} onChangeText={(v) => setMeta((m) => ({ ...m, vet_name: v }))} autoCapitalize="words" />
+        <Input label="Visit date (optional)" placeholder="YYYY-MM-DD, read from the report if blank" leftIcon="calendar-outline" value={meta.visit_date} onChangeText={(v) => setMeta((m) => ({ ...m, visit_date: v.trim() }))} style={styles.lastInput} />
       </Card>
 
       {busy && <ScanningCard stage={stage} file={file} />}
 
       <Button
-        title="Upload & Extract"
+        title="Save record"
         icon="scan"
         onPress={upload}
         loading={busy}
-        disabled={!file}
-        size="lg"
+        disabled={Boolean(saveHint)}
         fullWidth
-        style={{ marginTop: space.sm, marginBottom: space.lg }}
+        style={{ marginTop: space.sm, marginBottom: saveHint && !busy ? space.xs : space.lg }}
       />
+      {saveHint && !busy ? (
+        <Text style={[type.caption, styles.center, { color: theme.textSecondary, marginBottom: space.lg }]}>{saveHint}</Text>
+      ) : null}
     </>
   );
 
@@ -553,7 +629,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
               <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
               <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
                 {formatDate(recordDate(record))}{!record.visit_date ? ' (uploaded)' : ''}
-                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : '  ·  General'}
+                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : '  ·  No pet'}
               </Text>
             </View>
             {record.vet_name ? (
@@ -584,8 +660,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   };
 
   const confirmDiscard = (record) => {
-    Alert.alert('Discard this scan?', "This report hasn't been saved yet. It will be removed from this device and won't be added to your records.", [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert('Discard this record?', "This vet report hasn't been saved yet. It will be removed from this phone and won't be added to your records.", [
+      { text: 'Keep it', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => scanSync.discard(record.scanId) },
     ]);
   };
@@ -594,14 +670,14 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   const renderPendingRecord = (record, index) => {
     const p = theme.pastel[toneForType(record.record_type)];
     const state = record.syncState;
-    const label = state === 'failed' ? 'NOT SAVED' : state === 'offline' || state === 'auth' ? 'WAITING TO SYNC' : 'SAVING…';
+    const label = state === 'failed' ? 'NOT SAVED' : state === 'offline' || state === 'auth' ? 'WAITING FOR CONNECTION' : 'SAVING…';
     return (
       <Card
         key={`pending-${record.scanId}`}
         index={index}
         animated={animateCards}
         onPress={() => navigation.navigate('MedicalRecordDetail', { pendingScanId: record.scanId, record })}
-        accessibilityLabel={`Open ${record.record_type || 'medical record'}, waiting to sync`}
+        accessibilityLabel={`Open ${record.record_type || 'medical record'}, waiting to save`}
       >
         <View style={styles.recordHeader}>
           <View style={[styles.recordIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
@@ -612,8 +688,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             <View style={styles.recordMeta}>
               <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
               <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
-                {formatDate(recordDate(record))}{!record.visit_date ? ' (scanned)' : ''}
-                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : record.pet_id ? '' : '  ·  General'}
+                {formatDate(recordDate(record))}{!record.visit_date ? ' (added)' : ''}
+                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : record.pet_id ? '' : '  ·  No pet'}
               </Text>
             </View>
           </View>
@@ -661,7 +737,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
           <View>
             <View style={styles.groupHeader}>
               <View style={[styles.timelineDot, { backgroundColor: theme.warning, borderColor: theme.warningSoft }]} />
-              <Text style={[type.title, { color: theme.text }]}>Waiting to sync{' '}</Text>
+              <Text style={[type.title, { color: theme.text }]}>Waiting to save{' '}</Text>
               <Badge label={String(pendingRecords.length)} size="sm" />
             </View>
             <View style={[styles.timeline, { borderLeftColor: theme.border }]}>
@@ -675,9 +751,17 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
           <EmptyState
             mascot="paw"
             tone="sky"
-            title="No medical records yet."
-            message="Upload a vet report and we'll turn it into a tidy digital record."
-            action={{ label: 'Upload a report', icon: 'add', onPress: () => setTab('upload') }}
+            title={filterPet && petNameFor(filterPet) ? `No records for ${petNameFor(filterPet)} yet.` : 'No medical records yet.'}
+            message="Upload a vet report and we'll turn it into a tidy record."
+            action={{
+              label: 'Upload a report',
+              icon: 'add',
+              onPress: () => {
+                // Filtered to a pet: that pet is the answer to "Which pet?".
+                if (filterPet && !lockedPetId) setMeta((m) => (m.pet_id == null ? { ...m, pet_id: filterPet } : m));
+                setTab('upload');
+              },
+            }}
           />
         ) : (
           <>
@@ -710,10 +794,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         onRefresh={tab === 'history' ? () => loadRecords(true) : undefined}
       >
         <ScreenHeader
-          title="Medical Records"
-          emoji="📄"
-          tone="sky"
-          subtitle={lockedPetId ? `Medical history for ${params.petName || 'this pet'}` : 'Upload vet reports — text is extracted automatically and stored as a digital record'}
+          title={lockedPetId ? `${possessive(params.petName)} medical records` : 'Medical records'}
+          subtitle="Vet reports, read and saved for you"
         />
 
         <SegmentedTabs
@@ -746,6 +828,7 @@ const styles = StyleSheet.create({
   sourceTile: { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, paddingHorizontal: 4, borderWidth: 1 },
   sourceIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   tip: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, marginTop: 12 },
+  noPetRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   lockedPet: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 12, marginBottom: 12 },
   fieldLabel: { marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },

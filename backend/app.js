@@ -26,8 +26,8 @@ const { ipGlobalLimiter, debugIpLogger, debugIpEnabled } = require('./middleware
 
 const app = express();
 
-// Behind a reverse proxy (ngrok, Render, Nginx…) set TRUST_PROXY=1 so req.ip —
-// used by the rate limiters — is the client's address, not the proxy's.
+// Behind a reverse proxy (ngrok, Render, Nginx…) set TRUST_PROXY=1 so req.ip -
+// used by the rate limiters - is the client's address, not the proxy's.
 if (process.env.TRUST_PROXY) {
   const v = process.env.TRUST_PROXY;
   app.set('trust proxy', /^\d+$/.test(v) ? Number(v) : v === 'true' ? true : v);
@@ -153,7 +153,7 @@ app.use((err, req, res, next) => {
     if (d.clientError) {
       [status, message] = [d.status, d.message];
     } else if (errStatus >= 400 && errStatus < 500) {
-      // e.g. the router's "Failed to decode param" (400) — not marked safe to expose.
+      // e.g. the router's "Failed to decode param" (400) - not marked safe to expose.
       [status, message] = [errStatus, `${http.STATUS_CODES[errStatus] || 'Bad request'}.`];
     } else {
       logError(`${req.method} ${req.originalUrl}`, err);

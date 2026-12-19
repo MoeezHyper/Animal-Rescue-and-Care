@@ -14,8 +14,8 @@ import { PawSpinner } from './PawLoader';
 
 const SIZES = {
   sm: { py: 8, px: 14, font: 13, line: 18, icon: 15, minH: 36 },
-  md: { py: 12, px: 20, font: 15, line: 20, icon: 18, minH: 48 },
-  lg: { py: 15, px: 26, font: 17, line: 22, icon: 20, minH: 56 },
+  md: { py: 10, px: 18, font: 15, line: 20, icon: 17, minH: 44 },
+  lg: { py: 12, px: 22, font: 16, line: 21, icon: 19, minH: 48 },
 };
 
 export const Button = ({

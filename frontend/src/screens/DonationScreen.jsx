@@ -31,7 +31,7 @@ import { qk, TTL } from "../utils/queryKeys";
 
 const EMPTY_LIST = [];
 
-// Module 12 — campaign list (entry point of the Donate tab / Donate tile).
+// Module 12 - campaign list (entry point of the Donate tab / Donate tile).
 export default function DonationScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
   const { role } = useAuth();
@@ -103,14 +103,6 @@ export default function DonationScreen({ navigation }) {
             rightLabel={`${c.percent ?? 0}% of ${formatRs(c.goal_amount)}`}
             style={{ marginTop: space.md }}
           />
-          {c.spent > 0 && (
-            <View style={[styles.spentNote, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
-              <Ionicons name="receipt-outline" size={14} color={theme.pastel.sky.fg} />
-              <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
-                {formatRs(c.spent)} already used ({c.spent_percent ?? 0}% of raised)
-              </Text>
-            </View>
-          )}
         </View>
       </Card>
     );
@@ -122,12 +114,12 @@ export default function DonationScreen({ navigation }) {
         title="Donate"
         emoji="💝"
         tone="peach"
-        subtitle="Every rupee goes to rescue, treatment, food and shelter — and you can see how it is spent."
+        subtitle="Every rupee helps an animal in need"
       />
 
       <FadeInView delay={40} style={styles.topActions}>
         <Button title="My donations" icon="receipt-outline" variant="secondary" size="sm" onPress={() => navigation.navigate("MyDonations")} style={styles.flex} />
-        {isStaff && <Button title="Manage" icon="stats-chart-outline" variant="soft" size="sm" onPress={() => navigation.navigate("DonationManage")} style={styles.flex} />}
+        {isStaff && <Button title="Manage donations" icon="stats-chart-outline" variant="soft" size="sm" onPress={() => navigation.navigate("DonationManage")} style={styles.flex} />}
       </FadeInView>
 
       {loading ? (
@@ -157,7 +149,7 @@ export default function DonationScreen({ navigation }) {
                 mascot="heart"
                 tone="peach"
                 title="No active campaigns right now"
-                message="The general fund is always open — every gift still reaches a wagging tail."
+                message="The general fund is always open. Every gift still reaches a wagging tail."
               />
             </Card>
           ) : (
@@ -169,7 +161,7 @@ export default function DonationScreen({ navigation }) {
               <CollapseToggle
                 open={showPast}
                 onPress={() => setShowPast((v) => !v)}
-                label={`Completed & closed (${past.length})`}
+                label={`Past campaigns (${past.length})`}
               />
               {showPast && past.map(renderCampaign)}
             </>
@@ -269,7 +261,6 @@ const styles = StyleSheet.create({
   heroCta: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 999 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
   metaGap: { marginLeft: 8 },
-  spentNote: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10, paddingVertical: 6, paddingHorizontal: 8 },
   toggle: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 24, marginBottom: 10 },
   chevron: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
 });

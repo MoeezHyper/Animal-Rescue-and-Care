@@ -119,7 +119,7 @@ const createPet = async (req, res) => {
 // ── Update a pet ──────────────────────────────────────────────────────────────
 const updatePet = async (req, res) => {
   try {
-    // Only whitelisted fields — never let the client change owner_id or id.
+    // Only whitelisted fields - never let the client change owner_id or id.
     const { fields: updates, error: invalid } = cleanPetFields(req.body);
     if (invalid) return res.status(400).json({ success: false, message: invalid });
     if ('name' in updates && !updates.name) {

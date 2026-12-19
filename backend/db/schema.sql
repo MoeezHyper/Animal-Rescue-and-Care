@@ -1,5 +1,5 @@
 -- =============================================
--- Animal Rescue & Care — Supabase schema (complete, current)
+-- Animal Rescue & Care - Supabase schema (complete, current)
 -- =============================================
 -- This file is the whole schema for a FRESH Supabase project: run it once, on
 -- its own, in the Supabase SQL editor. It equals the original schema plus
@@ -484,7 +484,7 @@ CREATE INDEX IF NOT EXISTS idx_utilizations_created_by ON public.fund_utilizatio
 CREATE INDEX IF NOT EXISTS idx_nutrition_pet_date ON public.nutrition_logs(pet_id, log_date);
 
 -- =============================================
--- ROW LEVEL SECURITY — enabled everywhere, no policies (backend-only access)
+-- ROW LEVEL SECURITY - enabled everywhere, no policies (backend-only access)
 -- =============================================
 ALTER TABLE public.users                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pets                  ENABLE ROW LEVEL SECURITY;
@@ -505,7 +505,7 @@ ALTER TABLE public.nutrition_logs        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notification_reads    ENABLE ROW LEVEL SECURITY;
 
 -- =============================================
--- GRANTS — the backend connects as service_role
+-- GRANTS - the backend connects as service_role
 -- =============================================
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;

@@ -25,11 +25,8 @@ import {
 } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
 
-const ROLES = [
-  { key: "user", label: "Pet Owner", icon: "paw", tone: "mint" },
-  { key: "vet", label: "Veterinarian", icon: "medkit", tone: "sky" },
-  { key: "ngo", label: "NGO Worker", icon: "business", tone: "peach" },
-];
+// Shared with the Google role screen, so both describe roles the same way.
+import { ROLES } from "./roles";
 
 // Same rules as validate() below; shown live so people know what's missing.
 const PW_RULES = [
@@ -59,7 +56,7 @@ function PasswordStrength({ password }) {
 
   const verdict =
     passed === PW_RULES.length
-      ? { text: "Strong — paw-some! 🐾", color: theme.success }
+      ? { text: "Strong", color: theme.success }
       : passed >= 2
         ? { text: "Getting there", color: theme.warning }
         : { text: "Too weak", color: theme.error };
@@ -123,7 +120,7 @@ function RoleTile({ role, selected, onPress, index }) {
         onPress={onPress}
         {...handlers}
         accessibilityRole="radio"
-        accessibilityLabel={role.label}
+        accessibilityLabel={`${role.label}. ${role.desc}`}
         accessibilityState={{ selected, checked: selected }}
         style={[styles.roleTile, { borderRadius: radius.lg }, fillStyle, animatedStyle]}
       >
@@ -137,6 +134,12 @@ function RoleTile({ role, selected, onPress, index }) {
           minimumFontScale={0.8}
         >
           {role.label}{' '}
+        </Text>
+        <Text
+          style={[type.caption, styles.center, { color: theme.textSecondary }]}
+          numberOfLines={2}
+        >
+          {role.short}{' '}
         </Text>
         {selected ? (
           <Animated.View
@@ -155,11 +158,9 @@ function OrDivider() {
   const { theme, type } = useTheme();
   return (
     <View style={styles.divider} accessible={false}>
-      <View style={[styles.line, { backgroundColor: theme.border }]} />
-      <PawIcon size={12} color={theme.textMuted} />
+      <View style={[styles.line, { backgroundColor: theme.textMuted }]} />
       <Text style={[type.caption, { color: theme.textMuted }]}>or{' '}</Text>
-      <PawIcon size={12} color={theme.textMuted} />
-      <View style={[styles.line, { backgroundColor: theme.border }]} />
+      <View style={[styles.line, { backgroundColor: theme.textMuted }]} />
     </View>
   );
 }
@@ -171,7 +172,7 @@ function MatchHint({ style }) {
   return (
     <Animated.View entering={FadeIn.duration(180)} style={[styles.matchRow, style]}>
       <Ionicons name="checkmark-circle" size={14} color={theme.success} />
-      <Text style={[type.caption, styles.flex, { color: theme.pastel.mint.fg }]}>Passwords match ✓</Text>
+      <Text style={[type.caption, styles.flex, { color: theme.pastel.mint.fg }]}>Passwords match</Text>
     </Animated.View>
   );
 }
@@ -179,12 +180,13 @@ function MatchHint({ style }) {
 export default function RegisterScreen({ navigation }) {
   const { theme, type } = useTheme();
   const { register, googleLogin } = useAuth();
+  // No role until the user taps one: it decides which app they get.
   const [form, setForm] = useState({
     name: "",
     email: "",
     password: "",
     confirmPassword: "",
-    role: "user",
+    role: null,
   });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
@@ -193,22 +195,23 @@ export default function RegisterScreen({ navigation }) {
 
   const validate = () => {
     const e = {};
-    if (!form.name.trim()) e.name = "Name is required";
-    if (!form.email.trim()) e.email = "Email is required";
-    else if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) e.email = "Invalid email";
+    if (!form.name.trim()) e.name = "Enter your name";
+    if (!form.email.trim()) e.email = "Enter your email";
+    else if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) e.email = "Enter a valid email";
 
     const hasUpper = /[A-Z]/.test(form.password);
     const hasLower = /[a-z]/.test(form.password);
     const hasSpecial = /[!@#$%^&*(),.?":{}|<>\-_]/.test(form.password);
 
     if (!form.password) {
-      e.password = "Password is required";
+      e.password = "Choose a password";
     } else if (form.password.length < 8 || !hasUpper || !hasLower || !hasSpecial) {
-      e.password = "Min 8 chars, 1 special, mix of upper & lowercase";
+      e.password = "Use 8+ characters with upper, lower and a symbol";
     }
 
     if (form.password !== form.confirmPassword)
-      e.confirmPassword = "Passwords do not match";
+      e.confirmPassword = "Passwords don't match";
+    if (!form.role) e.role = "Pick how you'll use the app";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -230,7 +233,15 @@ export default function RegisterScreen({ navigation }) {
         });
       }
     } catch (err) {
-      Alert.alert("Registration Failed", getErrorMessage(err, "Could not create your account."));
+      const message = getErrorMessage(err, "Could not create your account.");
+      if (/already exists|already registered/i.test(message)) {
+        Alert.alert("You already have an account", `Sign in with ${form.email.trim()} instead.`, [
+          { text: "Cancel", style: "cancel" },
+          { text: "Sign in", onPress: goToSignIn },
+        ]);
+      } else {
+        Alert.alert("Couldn't create your account", message);
+      }
     } finally {
       busyRef.current = false;
       setLoading(false);
@@ -242,13 +253,21 @@ export default function RegisterScreen({ navigation }) {
     busyRef.current = true;
     setLoading(true);
     try {
-      await googleLogin();
+      // A role tapped here carries over, so a new Google account isn't asked again.
+      await googleLogin(form.role ? { role: form.role } : undefined);
     } catch (err) {
-      Alert.alert("Google Sign-In Failed", getErrorMessage(err));
+      Alert.alert("Couldn't sign in with Google", getErrorMessage(err));
     } finally {
       busyRef.current = false;
       setLoading(false);
     }
+  };
+
+  // Back to the sign-in screen already in the stack (no second copy), with
+  // the email typed here.
+  const goToSignIn = () => {
+    const email = form.email.trim().toLowerCase();
+    navigation.popTo("Login", email ? { email } : undefined);
   };
 
   const passwordsMatch =
@@ -258,17 +277,13 @@ export default function RegisterScreen({ navigation }) {
 
   return (
     <Screen edges={["top", "bottom"]} pattern>
-      <ScreenHeader
-        title="Create Account"
-        subtitle="Join our animal rescue community"
-        mascot="heart"
-      />
+      <ScreenHeader title="Create account" subtitle="Join our animal rescue community" />
 
       <Animated.View entering={enter(40)}>
         <Card padding={18} style={styles.card}>
           <Input
-            label="Full Name"
-            placeholder="Enter your Name"
+            label="Full name"
+            placeholder="Your name"
             leftIcon="person-outline"
             value={form.name}
             onChangeText={(v) => setForm((f) => ({ ...f, name: v }))}
@@ -301,7 +316,7 @@ export default function RegisterScreen({ navigation }) {
           />
           {form.password ? <PasswordStrength password={form.password} /> : null}
           <Input
-            label="Confirm Password"
+            label="Confirm password"
             placeholder="Repeat password"
             leftIcon="shield-checkmark-outline"
             value={form.confirmPassword}
@@ -318,7 +333,9 @@ export default function RegisterScreen({ navigation }) {
 
       <Animated.View entering={enter(80)} style={styles.roleHead}>
         <PawIcon size={14} color={theme.primary} />
-        <Text style={[type.smallStrong, styles.flex, { color: theme.textSecondary }]}>I am a...</Text>
+        <Text style={[type.smallStrong, styles.flex, { color: theme.textSecondary }]}>
+          How will you use the app?
+        </Text>
       </Animated.View>
       <View style={styles.roleRow} accessibilityRole="radiogroup">
         {ROLES.map((r, i) => (
@@ -327,13 +344,24 @@ export default function RegisterScreen({ navigation }) {
             role={r}
             index={i}
             selected={form.role === r.key}
-            onPress={() => setForm((f) => ({ ...f, role: r.key }))}
+            onPress={() => {
+              setForm((f) => ({ ...f, role: r.key }));
+              if (errors.role) setErrors(({ role: _done, ...rest }) => rest);
+            }}
           />
         ))}
       </View>
+      {errors.role ? (
+        <Text
+          style={[type.caption, styles.roleError, { color: theme.error }]}
+          accessibilityLiveRegion="polite"
+        >
+          {errors.role}{' '}
+        </Text>
+      ) : null}
 
       <Button
-        title="Create Account"
+        title="Create account"
         icon="paw"
         onPress={handleRegister}
         loading={loading}
@@ -356,15 +384,15 @@ export default function RegisterScreen({ navigation }) {
       />
 
       <Pressable
-        onPress={() => navigation.navigate("Login")}
+        onPress={goToSignIn}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel="Already have an account? Sign In"
+        accessibilityLabel="Already have an account? Sign in"
         style={({ pressed }) => [styles.footer, { opacity: pressed ? 0.6 : 1 }]}
       >
         <Text style={[type.body, { color: theme.textSecondary }]}>
           Already have an account?{" "}
-          <Text style={{ color: theme.primary, fontWeight: "700" }}>Sign In</Text>{' '}
+          <Text style={{ color: theme.primary, fontWeight: "700" }}>Sign in</Text>{' '}
         </Text>
       </Pressable>
     </Screen>
@@ -395,6 +423,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   roleIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  roleError: { marginTop: 8, marginLeft: 2 },
   check: {
     position: "absolute",
     top: 6,
@@ -407,7 +436,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   submit: { marginTop: 24 },
-  divider: { flexDirection: "row", alignItems: "center", marginVertical: 20, gap: 8 },
-  line: { flex: 1, height: StyleSheet.hairlineWidth * 2 },
+  divider: { flexDirection: "row", alignItems: "center", marginVertical: 20, gap: 12 },
+  // A clear 1 px rule at low opacity: theme.border was too close to the background.
+  line: { flex: 1, height: 1, opacity: 0.35 },
   footer: { alignSelf: "center", paddingVertical: 10, marginTop: 16 },
 });

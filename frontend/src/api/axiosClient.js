@@ -25,7 +25,7 @@ export { getRetryAfterMs, isRateLimited };
 // build-time EXPO_PUBLIC_API_URL, else the emulator/simulator alias.
 if (__DEV__ && !BUILD_API_URL) {
   // localhost only works on a simulator/emulator; a real device needs your PC's LAN IP.
-  console.warn(`EXPO_PUBLIC_API_URL is not set — falling back to ${DEFAULT_API_URL}`);
+  console.warn(`EXPO_PUBLIC_API_URL is not set, falling back to ${DEFAULT_API_URL}`);
 }
 /**
  * Base URL when the app started. Prefer getApiBaseUrl(): it follows a change made
@@ -88,9 +88,9 @@ axiosClient.interceptors.request.use(async (config) => {
 });
 
 export const NETWORK_ERROR_MESSAGE =
-  "Can't reach the server — check your connection and try again.";
+  "Can't reach the server. Check your connection and try again.";
 export const TIMEOUT_ERROR_MESSAGE =
-  "The server is taking too long to respond — check your connection and try again.";
+  "The server is taking too long to respond. Check your connection and try again.";
 
 const isTimeoutError = (error) =>
   error?.code === "ECONNABORTED" ||
@@ -167,7 +167,7 @@ export const notifyNetworkSuccess = () => {
   });
 };
 
-// Response interceptor — retry once on 401 with a refreshed token, then unwrap errors nicely
+// Response interceptor - retry once on 401 with a refreshed token, then unwrap errors nicely
 axiosClient.interceptors.response.use(
   (response) => {
     notifyNetworkSuccess();

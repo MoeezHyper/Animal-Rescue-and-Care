@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Alert } from 'react-native';
+import { View, Text, StyleSheet, Alert, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { appointmentApi } from '../api/index';
 import {
-  Screen, ScreenHeader, Card, Button, Badge, SegmentedTabs, StatCard, EmptyState, ErrorState,
-  SkeletonList, PawIcon, Mascot, FadeInView, speciesEmoji,
+  Screen, ScreenHeader, Card, Button, Badge, Chip, StatCard, EmptyState, ErrorState,
+  SkeletonList, PawIcon, Mascot, FadeInView, PetFace, speciesEmoji, speciesKind, useToast,
 } from '../ui';
+import { possessive } from './ai/checks';
 import { DAY_SHORT, formatDate, formatTime, relativeLabel, isActive, hasStarted, statusFor } from '../utils/appointmentFormat';
 import { syncAppointmentReminders } from '../utils/appointmentReminders';
 import { RemindersOffNote } from '../components/RemindersOffNote';
@@ -26,7 +27,7 @@ function DateTile({ iso, muted }) {
   const p = muted ? { bg: theme.surfaceAlt, fg: theme.textSecondary } : theme.pastel.sky;
   return (
     <View style={[styles.tile, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-      <Text style={[type.caption, { color: p.fg }]}>{valid ? MONTHS[d.getMonth()] : '—'}</Text>
+      <Text style={[type.caption, { color: p.fg }]}>{valid ? MONTHS[d.getMonth()] : '-'}</Text>
       <Text style={[type.h2, { color: p.fg }]}>{valid ? d.getDate() : ''}</Text>
       <Text style={[type.caption, { color: p.fg, opacity: 0.8 }]}>{valid ? DAY_SHORT[d.getDay()] : ''}</Text>
     </View>
@@ -46,22 +47,24 @@ function MetaLine({ icon, children, color, strong, lines }) {
   );
 }
 
-// "My appointments" — pet owners see their bookings; vets see their schedule.
-// Also mounted as the vet's "Schedule" tab, outside HomeStack.
+// "Vet visits" for pet owners, "My schedule" for vets, "All appointments" for
+// admins. Also the root of the vet's Schedule tab (ScheduleStack), where the
+// screens it opens live in the same stack, so Back stays in the tab.
 export default function VetAppointmentsScreen({ navigation, route }) {
   const { theme, type, space } = useTheme();
+  const toast = useToast();
   const { role, user } = useAuth();
   const isVet = role === 'vet';
-  const inTab = route?.name === 'AppointmentsTab';
+  const isAdmin = role === 'admin';
+  const inTab = route?.name === 'ScheduleHome';
   const [tab, setTab] = useState('upcoming');
   const [busyId, setBusyId] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const mounted = useMountedRef();
 
-  // Screens live in HomeStack; from the vet tab we navigate into it.
-  const go = (screen, params) => (inTab ? navigation.navigate('HomeTab', { screen, params }) : navigation.navigate(screen, params));
+  const go = (screen, params) => navigation.navigate(screen, params);
 
-  // Both lists are cached (short TTL — the other side can change a booking)
+  // Both lists are cached (short TTL - the other side can change a booking)
   // and refetched after every booking change via invalidateAppointmentQueries.
   const upcomingQ = useCachedQuery(qk.appointments('upcoming'), async () => {
     const res = await appointmentApi.getAll({ scope: 'upcoming' });
@@ -87,27 +90,28 @@ export default function VetAppointmentsScreen({ navigation, route }) {
   const onRefresh = async () => { setRefreshing(true); await reload(); if (mounted.current) setRefreshing(false); };
   const retry = () => { reload(); };
 
-  const changeStatus = (a, status) => {
+  // Confirm applies at once; cancel always asks first. Both end with one toast.
+  const setStatus = async (a, status) => {
     if (busyId) return;
-    const verb = { cancelled: 'Cancel', confirmed: 'Confirm' }[status] || 'Update';
-    Alert.alert(`${verb} appointment?`, `${a.pets?.name || 'Pet'} · ${formatDate(a.appointment_date)} ${formatTime(a.appointment_date)}`, [
-      { text: 'No', style: 'cancel' },
-      {
-        text: `Yes, ${verb.toLowerCase()}`,
-        style: status === 'cancelled' ? 'destructive' : 'default',
-        onPress: async () => {
-          setBusyId(a.id);
-          try {
-            await appointmentApi.update(a.id, { status });
-            invalidateAppointmentQueries();
-            await reload();
-          } catch (e) {
-            Alert.alert('Could not update appointment', errorMessage(e));
-          } finally {
-            if (mounted.current) setBusyId(null);
-          }
-        },
-      },
+    setBusyId(a.id);
+    try {
+      await appointmentApi.update(a.id, { status });
+      invalidateAppointmentQueries();
+      await reload();
+      if (mounted.current) {
+        toast.success(status === 'confirmed' ? `${possessive(a.pets?.name)} visit confirmed` : 'Visit cancelled');
+      }
+    } catch (e) {
+      Alert.alert("Couldn't update the visit", errorMessage(e));
+    } finally {
+      if (mounted.current) setBusyId(null);
+    }
+  };
+  const confirmCancel = (a) => {
+    if (busyId) return;
+    Alert.alert(`Cancel ${possessive(a.pets?.name)} visit?`, `${formatDate(a.appointment_date)} · ${formatTime(a.appointment_date)}`, [
+      { text: 'Keep it', style: 'cancel' },
+      { text: 'Cancel visit', style: 'destructive', onPress: () => setStatus(a, 'cancelled') },
     ]);
   };
 
@@ -116,21 +120,27 @@ export default function VetAppointmentsScreen({ navigation, route }) {
 
   const renderCard = (a, i) => {
     const status = statusFor(a);
-    const canOwnerCancel = !isVet && isActive(a) && !hasStarted(a);
+    // Owner actions only on your own bookings (an admin sees everyone's).
+    const canOwnerCancel = !isVet && a.owner_id === user?.id && isActive(a) && !hasStarted(a);
     const showVetActions = isVet && a.status === 'pending' && tab === 'upcoming';
-    const petEmoji = speciesEmoji(a.pets?.species);
-    const person = isVet ? (a.owner?.name || 'Former user') : (a.vet?.name ? `Dr. ${a.vet.name}` : 'Former vet');
+    // Cats and dogs get the drawn face; other species keep their emoji.
+    const petKind = speciesKind(a.pets?.species);
+    const petEmoji = petKind ? null : speciesEmoji(a.pets?.species);
+    const vetName = a.vet?.name ? `Dr. ${a.vet.name}` : 'Former vet';
+    const ownerName = a.owner?.name || 'Former user';
+    const person = isVet ? ownerName : isAdmin ? `${ownerName} · ${vetName}` : vetName;
     return (
       <Card
         key={a.id}
         index={i}
         onPress={() => go('AppointmentDetail', { appointmentId: a.id, appointment: a })}
-        accessibilityLabel={`Appointment for ${a.pets?.name || 'pet'} on ${formatDate(a.appointment_date)} at ${formatTime(a.appointment_date)}`}
+        accessibilityLabel={`${possessive(a.pets?.name)} visit on ${formatDate(a.appointment_date)} at ${formatTime(a.appointment_date)}`}
       >
         <View style={styles.cardRow}>
           <DateTile iso={a.appointment_date} muted={tab === 'past'} />
           <View style={styles.flex}>
             <View style={styles.cardTop}>
+              {petKind ? <PetFace species={petKind} size={22} /> : null}
               <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>
                 {petEmoji ? `${petEmoji} ` : ''}{a.pets?.name || 'Pet'}
               </Text>
@@ -138,7 +148,7 @@ export default function VetAppointmentsScreen({ navigation, route }) {
                 size="sm"
                 dot
                 status={status === 'missed' ? 'closed' : status}
-                label={status === 'missed' ? 'NOT ATTENDED' : undefined}
+                label={status === 'missed' ? 'NOT CLOSED' : status === 'pending' ? 'REQUESTED' : undefined}
               />
             </View>
             <View style={styles.timeRow}>
@@ -153,7 +163,7 @@ export default function VetAppointmentsScreen({ navigation, route }) {
                 </Text>
               )}
             </View>
-            <MetaLine icon={isVet ? 'person-outline' : 'medkit-outline'}>{person}</MetaLine>
+            <MetaLine icon={isVet ? 'person-outline' : 'medkit-outline'} lines={1}>{person}</MetaLine>
             {!!a.reason && <MetaLine icon="document-text-outline" lines={2}>{a.reason}</MetaLine>}
             {a.status === 'completed' && !!a.diagnosis && (
               <MetaLine icon="clipboard-outline" color={theme.text} strong lines={1}>{a.diagnosis}</MetaLine>
@@ -165,14 +175,14 @@ export default function VetAppointmentsScreen({ navigation, route }) {
           <View style={[styles.actions, { borderTopColor: theme.border, marginTop: space.md, paddingTop: space.md }]}>
             {showVetActions ? (
               <>
-                <Button title="Confirm" icon="checkmark" size="sm" style={styles.flex} loading={busyId === a.id} onPress={() => changeStatus(a, 'confirmed')} />
-                <Button title="Decline" icon="close" size="sm" variant="secondary" style={styles.flex} disabled={busyId === a.id} onPress={() => changeStatus(a, 'cancelled')} />
+                <Button title="Confirm" icon="checkmark" size="sm" style={styles.flex} loading={busyId === a.id} disabled={!!busyId} onPress={() => setStatus(a, 'confirmed')} />
+                <Button title="Cancel" size="sm" variant="secondary" style={styles.flex} disabled={!!busyId} onPress={() => confirmCancel(a)} />
               </>
             ) : (
               <>
                 <Button title="Reschedule" icon="repeat" size="sm" variant="secondary" style={styles.flex}
-                  onPress={() => go('BookAppointment', { vetId: a.vet_id, vetName: a.vet?.name, rescheduleId: a.id, petName: a.pets?.name })} />
-                <Button title="Cancel" size="sm" variant="danger" style={styles.flex} loading={busyId === a.id} disabled={!!busyId} onPress={() => changeStatus(a, 'cancelled')} />
+                  onPress={() => go('BookAppointment', { vetId: a.vet_id, vetName: a.vet?.name, rescheduleId: a.id, petId: a.pet_id, petName: a.pets?.name })} />
+                <Button title="Cancel" size="sm" variant="danger" style={styles.flex} loading={busyId === a.id} disabled={!!busyId} onPress={() => confirmCancel(a)} />
               </>
             )}
           </View>
@@ -181,21 +191,22 @@ export default function VetAppointmentsScreen({ navigation, route }) {
     );
   };
 
-  const empty = tab === 'upcoming'
-    ? isVet
-      ? { mascot: 'cat', title: 'No upcoming appointments', message: 'A quiet day! New bookings will pop up here.' }
-      : { mascot: 'dog', title: 'No upcoming appointments', message: 'Your vet is just a tap away — book one above.' }
-    : { mascot: 'paw', title: 'No past appointments', message: 'Finished visits will be kept here for you.' };
+  const empty = isAdmin
+    ? { title: 'No bookings yet', message: tab === 'upcoming' ? 'New bookings will show up here.' : 'Finished visits will show up here.' }
+    : tab === 'upcoming'
+      ? isVet
+        ? { title: 'No upcoming visits', message: 'A quiet day. New bookings will show up here.' }
+        : { title: 'No upcoming visits', message: 'Book one above when your pet needs a check-up.' }
+      : { title: 'No past visits', message: 'Finished visits will be kept here.' };
+  const header = isVet
+    ? { title: 'My schedule', subtitle: 'Your patients for the days ahead' }
+    : isAdmin
+      ? { title: 'All appointments', subtitle: 'Every booking on the platform' }
+      : { title: 'Vet visits', subtitle: 'Check-ups for your pets' };
 
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh}>
-      <ScreenHeader
-        title={isVet ? 'My Schedule' : 'Vet Appointments'}
-        emoji={isVet ? '🗓️' : '🩺'}
-        tone="sky"
-        subtitle={isVet ? 'Your patients for the days ahead' : 'Check-ups and care for your furry family'}
-        back={!inTab}
-      />
+      <ScreenHeader title={header.title} tone="sky" subtitle={header.subtitle} back={!inTab} />
 
       {/* Owners get local reminders for their bookings (vets don't). */}
       <RemindersOffNote enabled={!isVet} channelId="appointments" />
@@ -203,8 +214,8 @@ export default function VetAppointmentsScreen({ navigation, route }) {
       {isVet ? (
         <FadeInView index={1}>
           <View style={styles.row}>
-            <Button title="Availability" icon="time-outline" variant="secondary" size="sm" style={styles.flex} onPress={() => go('VetAvailability')} />
-            <Button title="My Profile" icon="person-circle-outline" variant="secondary" size="sm" style={styles.flex} onPress={() => go('VetProfileEdit')} />
+            <Button title="My hours" icon="time-outline" variant="secondary" size="sm" style={styles.flex} onPress={() => go('VetAvailability')} />
+            <Button title="Clinic profile" icon="person-circle-outline" variant="secondary" size="sm" style={styles.flex} onPress={() => go('VetProfileEdit')} />
           </View>
           {!loading && !error && (
             <View style={[styles.row, { marginTop: space.sm }]}>
@@ -226,27 +237,45 @@ export default function VetAppointmentsScreen({ navigation, route }) {
               </View>
               <Mascot name="dog" size={64} animated={false} />
             </View>
-            <Button title="Book Appointment" icon="add-circle" onPress={() => go('VetList')} fullWidth style={{ marginTop: space.md }} />
+            <Button title="Book a vet visit" icon="add-circle" onPress={() => go('VetList')} fullWidth style={{ marginTop: space.md }} />
           </Card>
         </FadeInView>
       )}
 
-      <SegmentedTabs
-        options={[
+      {/* Which appointments to show (one always selected). */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, marginHorizontal: -space.screen, marginTop: space.md }}
+        contentContainerStyle={{ paddingHorizontal: space.screen, gap: 8, paddingBottom: 10 }}
+      >
+        {[
           { key: 'upcoming', label: 'Upcoming', count: lists.upcoming.length },
           { key: 'past', label: 'Past', count: lists.past.length },
-        ]}
-        value={tab}
-        onChange={setTab}
-        style={{ marginTop: space.md }}
-      />
+        ].map((f) => (
+          <Chip
+            key={f.key}
+            size="sm"
+            label={`${f.label} (${f.count})`}
+            selected={tab === f.key}
+            onPress={() => setTab(f.key)}
+            accessibilityLabel={`Show: ${f.label}, ${f.count}`}
+          />
+        ))}
+      </ScrollView>
 
       {loading ? (
         <SkeletonList count={3} />
       ) : error ? (
         <ErrorState message={error} onRetry={retry} retrying={loading} />
+      ) : list.length === 0 && isVet ? (
+        <EmptyState compact mascot={tab === 'upcoming' ? 'cat' : 'paw'} title={empty.title} message={empty.message} tone="sky" />
       ) : list.length === 0 ? (
-        <EmptyState compact mascot={empty.mascot} title={empty.title} message={empty.message} tone="sky" />
+        // Text only: the hero above already has the mascot.
+        <Card elevated={false} style={styles.emptyCard}>
+          <Text style={[type.title, { color: theme.text, textAlign: 'center' }]}>{empty.title}</Text>
+          <Text style={[type.small, { color: theme.textSecondary, textAlign: 'center', marginTop: 2 }]}>{empty.message}</Text>
+        </Card>
       ) : (
         <View>
           {list.map(renderCard)}
@@ -272,5 +301,6 @@ const styles = StyleSheet.create({
   metaLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 4 },
   metaIcon: { marginTop: 2 },
   actions: { flexDirection: 'row', gap: 10, borderTopWidth: StyleSheet.hairlineWidth },
+  emptyCard: { paddingVertical: 20 },
   footerNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12 },
 });

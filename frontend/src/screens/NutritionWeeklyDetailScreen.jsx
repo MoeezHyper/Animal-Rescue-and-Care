@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { Screen, ScreenHeader, SectionTitle, Card, Badge, ProgressBar, EmptyState, FadeInView, fadeIn, timingConfig } from '../ui';
+import { possessive } from './ai/checks';
 
 // ── Display helpers ──────────────────────────────────────────────────────
 
@@ -24,6 +25,14 @@ const parseYmd = (s) => {
 const weekdayShort = (ymd) => {
   const d = parseYmd(ymd);
   return d ? DAY_SHORT[d.getDay()] : '';
+};
+/** "12 to 18 Dec", or "29 Nov to 5 Dec" when the week spans two months. */
+const weekRangeLabel = (startYmd, endYmd) => {
+  const a = parseYmd(startYmd);
+  const b = parseYmd(endYmd);
+  if (!a || !b) return '';
+  const from = a.getMonth() === b.getMonth() ? `${a.getDate()}` : `${a.getDate()} ${MONTH_SHORT[a.getMonth()]}`;
+  return `${from} to ${b.getDate()} ${MONTH_SHORT[b.getMonth()]}`;
 };
 /** "Mon, 3 Dec" (year added when it isn't this year). */
 const prettyDate = (ymd) => {
@@ -143,7 +152,7 @@ function WeekChart({ days, target, height = 120 }) {
               {weekdayShort(d.date)}{' '}
             </Text>
             <Text style={[type.caption, { color: theme.textMuted, fontSize: 10, lineHeight: 13 }]} numberOfLines={1}>
-              {d.cal != null ? Math.round(d.cal) : '–'}{' '}
+              {d.cal != null ? Math.round(d.cal) : '-'}{' '}
             </Text>
           </View>
         ))}
@@ -195,8 +204,12 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
     petName = '',
     daysTracked = 0,
     missedDays = 0,
-    weekNumber = 1,
+    weekRange: weekRangeParam,
   } = route.params || {};
+  // Older callers only sent weekNumber: work the range out from the days.
+  const weekRange = weekRangeParam || (fullDateRange.length > 0
+    ? weekRangeLabel(fullDateRange[0].date, fullDateRange[fullDateRange.length - 1].date)
+    : '');
 
   // Uncapped % decides the colour (the bar width is capped at 100%)
   const rawPct = Number.isFinite(rawPercent7Day)
@@ -212,16 +225,14 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
   return (
     <Screen>
       <ScreenHeader
-        title={`Week ${weekNumber} · Calorie Report`}
-        emoji="📊"
-        tone="peach"
-        subtitle={petName ? `How ${petName} ate this week` : 'Day-by-day calories at a glance'}
+        title={`${possessive(petName)} week`}
+        subtitle={weekRange ? `This week, ${weekRange}` : 'Calories each day this week'}
       />
 
       {/* ── Weekly Cumulative Section ───────────────────────────────── */}
       <FadeInView>
         <Card style={{ marginTop: 0 }}>
-          <Text style={[type.overline, { color: theme.textSecondary }]}>Week {weekNumber} intake</Text>
+          <Text style={[type.overline, { color: theme.textSecondary }]}>Eaten this week</Text>
 
           <View style={[styles.heroRow, { marginTop: space.md }]}>
             <ProgressRing
@@ -250,7 +261,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             height={10}
             showPaw
             style={{ marginTop: space.lg }}
-            accessibilityLabel={`Week ${weekNumber} intake progress`}
+            accessibilityLabel="This week's calories against the goal"
           />
 
           <View style={[styles.statRow, { marginTop: space.md }]}>
@@ -284,7 +295,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
       {/* ── Weekly chart ─────────────────────────────────────────── */}
       {fullDateRange.length > 0 && (
         <>
-          <SectionTitle title="This Week" emoji="🍖" subtitle={`Goal: ${dailyCalorieTarget} kcal per day`} />
+          <SectionTitle title="Calories each day" subtitle={`Goal: ${dailyCalorieTarget} kcal a day`} />
           <FadeInView index={1}>
             <Card style={{ marginTop: 0 }}>
               <WeekChart days={fullDateRange} target={dailyCalorieTarget} />
@@ -294,10 +305,10 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
       )}
 
       {/* ── Per-Day Breakdown ────────────────────────────────────── */}
-      <SectionTitle title="Daily Breakdown" emoji="🐾" />
+      <SectionTitle title="Day by day" />
 
       {fullDateRange.length === 0 && (
-        <EmptyState compact mascot="bowl" tone="peach" title="No meals logged yet for this pet." />
+        <EmptyState compact mascot="bowl" tone="peach" title="No meals yet" message={`Meals you add for ${petName || 'your pet'} show up here.`} />
       )}
 
       {fullDateRange.map((entry, i) => {
@@ -333,7 +344,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
         const tagLabel = entry.upcoming
           ? 'Upcoming'
           : pending
-          ? 'Not logged yet'
+          ? 'No meals yet'
           : entry.missed
           ? 'Missed'
           : isOver
@@ -343,18 +354,18 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
           : 'Good';
 
         const comment = entry.upcoming
-          ? 'This day hasn\'t arrived yet — log meals when the day comes.'
+          ? 'This day is still to come.'
           : pending
-          ? 'No meals logged yet today.'
+          ? 'No meals added yet today.'
           : entry.missed
-          ? 'No meal was logged on this day.'
+          ? 'No meals were added on this day.'
           : isOver
-          ? `${Math.round((entry.cal || 0) - dailyCalorieTarget)} kcal above the ${dailyCalorieTarget} kcal/day limit — consider reducing the portion.`
+          ? `${Math.round((entry.cal || 0) - dailyCalorieTarget)} kcal over the ${dailyCalorieTarget} kcal daily goal. A smaller portion next time helps.`
           : isUnder
-          ? `${Math.round(dailyCalorieTarget - (entry.cal || 0))} kcal short of the ${dailyCalorieTarget} kcal/day target — add a small snack or increase portions.`
+          ? `${Math.round(dailyCalorieTarget - (entry.cal || 0))} kcal under the ${dailyCalorieTarget} kcal daily goal. A small snack or a bigger portion helps.`
           : dayPct === null
-          ? 'Set a calorie target to compare this day.'
-          : `Within the daily target of ${dailyCalorieTarget} kcal — great balance!`;
+          ? 'Set a daily goal to compare this day.'
+          : `Right on the ${dailyCalorieTarget} kcal daily goal.`;
 
         const date = parseYmd(entry.date);
 
@@ -372,7 +383,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
                 <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary, fontSize: 10, lineHeight: 12 }]}>
                   {weekdayShort(entry.date)}{' '}
                 </Text>
-                <Text style={[type.title, { color: p ? p.fg : theme.textSecondary }]}>{date ? date.getDate() : '–'}{' '}</Text>
+                <Text style={[type.title, { color: p ? p.fg : theme.textSecondary }]}>{date ? date.getDate() : '-'}{' '}</Text>
               </View>
               <View style={styles.flex1}>
                 <Text style={[type.title, { color: theme.text }]}>
@@ -412,7 +423,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
                 <Text style={[type.smallStrong, { color: accent }]}>
                   {Math.round(Number(entry.cal) || 0)} kcal
                 </Text>
-                {'  '}/ {dailyCalorieTarget} kcal target{'  '}({Math.round(dayPct)}%)
+                {'  '}/ {dailyCalorieTarget} kcal goal{'  '}({Math.round(dayPct)}%)
               </Text>
             )}
 

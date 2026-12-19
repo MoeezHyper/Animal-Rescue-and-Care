@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { appointmentApi, vetApi } from '../../api/index';
@@ -15,33 +14,34 @@ import {
   Avatar,
   StatCard,
   SectionTitle,
-  EmptyState,
   ErrorState,
   Skeleton,
   useToast,
 } from '../../ui';
 import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
 import { NotificationBell } from '../../components/NotificationBell';
-import { invalidateAppointmentQueries } from '../../utils/queryKeys';
+import { invalidateAppointmentQueries, qk, TTL } from '../../utils/queryKeys';
+import { useCachedQuery } from '../../hooks/useCachedQuery';
+import { useStaleErrorToast } from '../../hooks/useStaleErrorToast';
+import { possessive } from '../ai/checks';
 
+const EMPTY_LIST = [];
+const SETUP_DONE = { profile: true, hours: true };
+
+// "My schedule" opens the Schedule tab (its own stack), not a copy in Home.
 const QUICK = [
-  { icon: 'time-outline', tone: 'sky', label: 'My Hours', caption: 'Weekly schedule', screen: 'VetAvailability' },
-  { icon: 'person-outline', tone: 'mint', label: 'My Profile', caption: 'Clinic & fee', screen: 'VetProfileEdit' },
-  { icon: 'calendar-outline', tone: 'lavender', label: 'All Appointments', caption: 'Every booking', screen: 'Appointments' },
-  { icon: 'library-outline', tone: 'peach', label: 'Consultations', caption: 'Past visits', screen: 'ConsultationHistory' },
+  { icon: 'time-outline', tone: 'sky', label: 'My hours', caption: 'Weekly schedule', screen: 'VetAvailability' },
+  { icon: 'person-outline', tone: 'mint', label: 'Clinic profile', caption: 'Clinic and fee', screen: 'VetProfileEdit' },
+  { icon: 'calendar-outline', tone: 'lavender', label: 'My schedule', caption: 'Every booking', screen: 'AppointmentsTab' },
+  { icon: 'library-outline', tone: 'peach', label: 'Past consultations', caption: 'Finished visits', screen: 'ConsultationHistory' },
 ];
 
 export default function VetDashboardScreen({ navigation }) {
   const { theme, type, radius } = useTheme();
   const toast = useToast();
   const { user } = useAuth();
-  const [upcoming, setUpcoming] = useState([]);
-  const [completedCount, setCompletedCount] = useState(0);
-  const [setup, setSetup] = useState({ profile: true, hours: true });
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
-  const [error, setError] = useState(null);
-  const [loaded, setLoaded] = useState(false); // UI only (count-up on real numbers)
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
 
@@ -50,35 +50,52 @@ export default function VetDashboardScreen({ navigation }) {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const load = useCallback(async () => {
-    const [up, hist, prof, avail] = await Promise.allSettled([
-      appointmentApi.getAll({ scope: 'upcoming' }),
-      appointmentApi.getHistory(),
-      vetApi.getMyProfile(),
-      vetApi.getMyAvailability(),
-    ]);
-    if (!mountedRef.current) return;
-    if (up.status === 'fulfilled') {
-      setUpcoming(up.value?.data?.appointments || []);
-      setError(null);
-    } else {
-      setError(getErrorMessage(up.reason, "Couldn't load your appointments."));
-    }
-    if (hist.status === 'fulfilled') setCompletedCount((hist.value?.data?.history || []).length);
-    setSetup({
-      profile: prof.status !== 'fulfilled' || Boolean(prof.value?.data?.profile?.created_at),
-      hours: avail.status !== 'fulfilled' || (avail.value?.data?.availability || []).length > 0,
-    });
-  }, []);
+  // Same cache entries as the Appointments and Consultations screens: shown
+  // instantly, refetched on focus when stale and after every booking change
+  // (invalidateAppointmentQueries) or profile / hours edit (invalidateVetQueries).
+  const upcomingQ = useCachedQuery(
+    qk.appointments('upcoming'),
+    () => appointmentApi.getAll({ scope: 'upcoming' }).then((res) => res?.data?.appointments || []),
+    { ttl: TTL.appointments },
+  );
+  const historyQ = useCachedQuery(
+    qk.appointmentHistory(),
+    () => appointmentApi.getHistory().then((res) => res?.data?.history || []),
+    { ttl: TTL.appointments },
+  );
+  // "Finish setting up" card. A failed check counts as done (no false nag).
+  const setupQ = useCachedQuery(
+    qk.vetSetup(),
+    async () => {
+      const [prof, avail] = await Promise.allSettled([vetApi.getMyProfile(), vetApi.getMyAvailability()]);
+      return {
+        profile: prof.status !== 'fulfilled' || Boolean(prof.value?.data?.profile?.created_at),
+        hours: avail.status !== 'fulfilled' || (avail.value?.data?.availability || []).length > 0,
+      };
+    },
+    { ttl: TTL.vetSetup },
+  );
 
-  useFocusEffect(useCallback(() => {
-    load().finally(() => { if (mountedRef.current) setLoaded(true); });
-  }, [load]));
+  const upcoming = upcomingQ.data || EMPTY_LIST;
+  const completedCount = (historyQ.data || EMPTY_LIST).length;
+  const setup = setupQ.data || SETUP_DONE;
+  // UI only (skeletons + count-up on real numbers): the lists answered once.
+  const settled = (q) => q.hasData || !!q.error;
+  const loaded = settled(upcomingQ) && settled(historyQ);
+  // Only the upcoming list decides the banner; with cached appointments on
+  // screen a failed refresh toasts once instead.
+  const error = upcomingQ.error && !upcomingQ.hasData
+    ? getErrorMessage(upcomingQ.error, "Couldn't load your appointments.")
+    : null;
+  useStaleErrorToast(upcomingQ.error, upcomingQ.hasData);
+
+  const reload = () => Promise.all([upcomingQ.refetch(), historyQ.refetch(), setupQ.refetch()]);
+
   const onRefresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await load();
+      await reload();
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }
@@ -98,22 +115,22 @@ export default function VetDashboardScreen({ navigation }) {
     try {
       await appointmentApi.update(a.id, { status });
       invalidateAppointmentQueries();
-      await load();
+      await Promise.all([upcomingQ.refetch(), historyQ.refetch()]);
       if (mountedRef.current) {
-        if (status === 'confirmed') toast.success(`${a.pets?.name || 'Appointment'} confirmed`);
-        else if (status === 'cancelled') toast.info('Appointment cancelled');
+        if (status === 'confirmed') toast.success(`${possessive(a.pets?.name)} visit confirmed`);
+        else if (status === 'cancelled') toast.success('Visit cancelled');
       }
     } catch (e) {
-      Alert.alert('Error', getErrorMessage(e, 'Could not update the appointment.'));
+      Alert.alert("Couldn't update the visit", getErrorMessage(e, 'Please try again.'));
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusyId(null);
     }
   };
 
-  const confirmCancel = (a) => Alert.alert('Cancel appointment?', `${a.pets?.name || 'Pet'} · ${formatDate(a.appointment_date)} ${formatTime(a.appointment_date)}`, [
-    { text: 'No', style: 'cancel' },
-    { text: 'Yes, cancel', style: 'destructive', onPress: () => setStatus(a, 'cancelled') },
+  const confirmCancel = (a) => Alert.alert(`Cancel ${possessive(a.pets?.name)} visit?`, `${formatDate(a.appointment_date)} · ${formatTime(a.appointment_date)}`, [
+    { text: 'Keep it', style: 'cancel' },
+    { text: 'Cancel visit', style: 'destructive', onPress: () => setStatus(a, 'cancelled') },
   ]);
 
   // Plain render function (not a component declared inside render, which would
@@ -124,7 +141,7 @@ export default function VetDashboardScreen({ navigation }) {
       <Card key={a.id} index={i}>
         <PressableArea
           onPress={() => openDetail(a)}
-          accessibilityLabel={`Open appointment for ${a.pets?.name || 'pet'} at ${formatTime(a.appointment_date)}`}
+          accessibilityLabel={`Open ${possessive(a.pets?.name)} visit at ${formatTime(a.appointment_date)}`}
         >
           <View style={styles.apptTop}>
             <View style={[styles.timeBox, { backgroundColor: tone.bg, borderRadius: radius.md }]}>
@@ -136,7 +153,7 @@ export default function VetDashboardScreen({ navigation }) {
             <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
               {showDate ? formatDate(a.appointment_date) : relativeLabel(a.appointment_date)}
             </Text>
-            <Badge status={a.status} size="sm" />
+            <Badge status={a.status} label={a.status === 'pending' ? 'REQUESTED' : undefined} size="sm" />
           </View>
           <View style={styles.petRow}>
             <Avatar name={a.pets?.name} species={a.pets?.species} size={42} />
@@ -176,6 +193,7 @@ export default function VetDashboardScreen({ navigation }) {
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
       <DashboardHero
+        celebrate="home"
         kicker={`${greeting.text} ${greeting.emoji}`}
         title={`Dr. ${name || ''}`}
         subtitle="Here's your clinic at a glance."
@@ -194,9 +212,17 @@ export default function VetDashboardScreen({ navigation }) {
               <Text style={[type.title, { color: butter.fg }]}>Finish setting up</Text>
               <Text style={[type.small, { color: theme.text, marginTop: 2 }]}>
                 {!setup.hours ? 'Add your weekly hours so pet owners can book you. ' : ''}
-                {!setup.profile ? 'Complete your profile (clinic, fee, specialization).' : ''}
+                {!setup.profile ? 'Complete your clinic profile (clinic, fee, specialization).' : ''}
               </Text>
             </View>
+          </View>
+          <View style={styles.setupActions}>
+            {!setup.hours && (
+              <Button title="Add hours" icon="time-outline" size="sm" onPress={() => navigation.navigate('VetAvailability')} />
+            )}
+            {!setup.profile && (
+              <Button title="Complete profile" icon="person-outline" size="sm" variant="secondary" onPress={() => navigation.navigate('VetProfileEdit')} />
+            )}
           </View>
         </Card>
       )}
@@ -235,26 +261,25 @@ export default function VetDashboardScreen({ navigation }) {
 
       {overdue.length > 0 && (
         <>
-          <SectionTitle title={`Needs follow-up (${overdue.length})`} icon="alarm-outline" subtitle="Past visits still open" />
+          <SectionTitle title={`Still open (${overdue.length})`} icon="alarm-outline" subtitle="Past visits not closed yet" />
           {overdue.map((a, i) => renderAppt(a, i, { showDate: true, today: true, late: true }))}
         </>
       )}
 
-      <SectionTitle title="Today's Appointments" icon="today-outline" />
+      <SectionTitle title="Today" icon="today-outline" />
       {!loaded ? (
         <Skeleton height={150} radius={radius.lg} style={styles.listSkeleton} />
       ) : todayAppts.length === 0 ? (
-        <EmptyState
-          compact
-          mascot="dog"
-          title="No appointments today 🎉"
-          message="Enjoy the calm — new bookings will show up here."
-        />
+        <Card elevated={false}>
+          <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>No visits today. New bookings show up here.</Text>
+        </Card>
       ) : todayAppts.map((a, i) => renderAppt(a, i, { today: true }))}
 
       <SectionTitle title="Upcoming" icon="calendar-outline" />
       {loaded && laterAppts.length === 0 ? (
-        <EmptyState compact mascot="cat" title="No upcoming appointments" message="Your future bookings will appear here." />
+        <Card elevated={false}>
+          <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>No upcoming visits yet.</Text>
+        </Card>
       ) : laterAppts.slice(0, 10).map((a, i) => renderAppt(a, i, { showDate: true }))}
       {laterAppts.length > 10 && (
         <Button
@@ -262,7 +287,7 @@ export default function VetDashboardScreen({ navigation }) {
           variant="ghost"
           iconRight="arrow-forward"
           style={styles.viewAll}
-          onPress={() => navigation.navigate('Appointments')}
+          onPress={() => navigation.navigate('AppointmentsTab')}
         />
       )}
     </Screen>
@@ -272,6 +297,7 @@ export default function VetDashboardScreen({ navigation }) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   setupRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  setupActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   setupIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 4 },
   statSkeleton: { flex: 1, marginVertical: 6 },

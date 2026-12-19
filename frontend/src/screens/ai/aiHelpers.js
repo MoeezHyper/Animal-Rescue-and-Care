@@ -142,7 +142,7 @@ export const parseResult = (raw) => {
 
 /**
  * Parse a server timestamp (UTC). Postgres `timestamp` columns can arrive
- * without a zone suffix, which JS would read as local time — treat those as UTC.
+ * without a zone suffix, which JS would read as local time - treat those as UTC.
  * Returns a Date or null.
  */
 export const parseServerDate = (value) => {
@@ -180,6 +180,21 @@ export const toFraction = (value) => {
  * Handles the structured 4xx payloads: image_mismatch, audio_mismatch,
  * species_mismatch, no_detection, low_confidence.
  */
+// The three error codes that mean "not the animal this scan expects".
+const MISMATCH_CODES = ["audio_mismatch", "image_mismatch", "species_mismatch"];
+
+// "Cat eye" -> "cat"; "" -> fallback.
+const firstWordLower = (value, fallback = "pet") => {
+  const word = String(value ?? "").trim().split(/\s+/)[0].toLowerCase();
+  return word || fallback;
+};
+
+// "dog" / "cat" when the model found the other animal; null for none/unknown.
+const detectedAnimal = (data) => {
+  const d = String(data?.detected_species ?? "").trim().toLowerCase();
+  return d === "cat" || d === "dog" ? d : null;
+};
+
 export const describeAiError = (err, petLabel = "pet") => {
   const data = err?.response?.data || {};
   const code = data.error || err?.code || null;
@@ -187,25 +202,38 @@ export const describeAiError = (err, petLabel = "pet") => {
   const serverMsg = data.message || err?.message;
   const pet = String(petLabel).toLowerCase();
 
-  switch (code) {
-    case "audio_mismatch": {
-      const detected = data.detected_species;
-      const expected = data.expected_species || pet;
-      const message =
-        detected === "none" || !detected
-          ? serverMsg ||
-            `No ${expected} sounds were detected in this recording. Please upload a clear audio clip of your ${expected}.`
-          : `This audio sounds like a ${detected}, not a ${expected}. Please use audio from this section's pet type.`;
-      return { code, title: "Wrong Audio Detected", message, inline: true };
-    }
-    case "image_mismatch":
-    case "species_mismatch":
+  // Wrong animal / nothing found. The server text talks about app "sections",
+  // so it is never shown for these codes.
+  if (MISMATCH_CODES.includes(code)) {
+    const expected = firstWordLower(data.expected_species, firstWordLower(petLabel));
+    const detected = detectedAnimal(data);
+    const audio = code === "audio_mismatch";
+    if (detected && detected !== expected) {
       return {
         code,
-        title: code === "species_mismatch" ? "Wrong Pet Type" : "Invalid Image",
-        message: serverMsg || `Please upload a clear ${pet} photo.`,
+        title: "Wrong animal",
+        message: audio
+          ? `This sounds like a ${detected}, not a ${expected}.`
+          : `This looks like a ${detected}, not a ${expected}.`,
         inline: true,
       };
+    }
+    return audio
+      ? {
+          code,
+          title: `No ${expected} sound found`,
+          message: `We couldn't hear a ${expected} in this clip. Record closer, in a quiet room.`,
+          inline: true,
+        }
+      : {
+          code,
+          title: `No ${expected} found`,
+          message: `We couldn't find a ${expected} in this photo. Try a clearer, closer photo.`,
+          inline: true,
+        };
+  }
+
+  switch (code) {
     case "no_detection":
       return {
         code,
@@ -258,4 +286,72 @@ export const describeAiError = (err, petLabel = "pet") => {
     return { code: "bad_type", title: "Unsupported File", message: serverMsg };
   }
   return { code: code || "error", title: "Error", message: serverMsg || "Something went wrong" };
+};
+
+const capitalize = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/**
+ * Scan screen error copy that knows who the check is for.
+ *   scanErrorInfo(err, { species: "cat", petName: "Bella", isQuick: false, input: "image" })
+ * Returns { code, title, message, inline, switchTo }. `switchTo` ("cat"/"dog") is
+ * set only for a quick check where the model found the other animal, so the
+ * screen can offer "Check as a dog" with the same photo or sound. A pet's
+ * species is never switched (it comes from the pet).
+ */
+export const scanErrorInfo = (err, { species, petName, isQuick = !petName, input = "image" } = {}) => {
+  const data = err?.response?.data || {};
+  const code = data.error || err?.code || null;
+  if (!MISMATCH_CODES.includes(code)) {
+    return { ...describeAiError(err, species || "pet"), switchTo: null };
+  }
+
+  const expected = firstWordLower(species || data.expected_species);
+  const detected = detectedAnimal(data);
+  const audio = input === "audio" || code === "audio_mismatch";
+  const name = petName || "your pet";
+  const Name = capitalize(name);
+
+  if (detected && detected !== expected) {
+    if (!isQuick) {
+      return {
+        code,
+        title: "Wrong animal",
+        message: audio
+          ? `This doesn't sound like a ${expected}. ${Name} is saved as a ${expected}. Try recording ${name} again.`
+          : `This doesn't look like a ${expected}. ${Name} is saved as a ${expected}. Try a clearer photo of ${name}.`,
+        inline: true,
+        switchTo: null,
+      };
+    }
+    return {
+      code,
+      title: "Wrong animal",
+      message: audio
+        ? `This sounds like a ${detected}, not a ${expected}.`
+        : `This looks like a ${detected}, not a ${expected}.`,
+      inline: true,
+      switchTo: detected,
+    };
+  }
+
+  if (audio) {
+    return {
+      code,
+      title: `No ${expected} sound found`,
+      message: isQuick
+        ? `We couldn't hear a ${expected} in this clip. Record closer, in a quiet room.`
+        : `We couldn't hear ${name} in this clip. Record closer, in a quiet room.`,
+      inline: true,
+      switchTo: null,
+    };
+  }
+  return {
+    code,
+    title: `No ${expected} found`,
+    message: isQuick
+      ? `We couldn't find a ${expected} in this photo. Try a clearer, closer photo.`
+      : `We couldn't find ${name} in this photo. Try a clearer, closer photo.`,
+    inline: true,
+    switchTo: null,
+  };
 };

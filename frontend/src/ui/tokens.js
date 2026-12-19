@@ -1,5 +1,5 @@
 // Design tokens for the whole app. Pure data + tiny helpers, no React.
-// Screens should NOT import this file directly — use `useTheme()` from
+// Screens should NOT import this file directly - use `useTheme()` from
 // src/context/ThemeContext, which hands out the mode-aware versions.
 
 // ─── Fonts ────────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@ const STATUS_DARK = {
   critical: { bg: '#3F1A1A', fg: '#FCA5A5' },
 };
 
-// The first 14 keys are the ORIGINAL theme keys — every screen uses them, so
+// The first 14 keys are the ORIGINAL theme keys - every screen uses them, so
 // never rename or remove them. Everything after is additive.
 export const COLORS = {
   light: {

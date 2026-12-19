@@ -82,7 +82,7 @@ const onSaved = async (entry) => {
   await Promise.all(jobs).catch(() => {});
 };
 
-// "Is the backend reachable?" — the liveness route (no auth, no database),
+// "Is the backend reachable?" - the liveness route (no auth, no database),
 // used while scans wait because the phone was offline (there is no NetInfo).
 const HEALTH_URL = `${String(API_BASE_URL).replace(/\/api\/?$/, "")}/health`;
 const probe = async () => {

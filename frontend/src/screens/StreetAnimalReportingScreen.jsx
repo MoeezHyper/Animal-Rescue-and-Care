@@ -1,32 +1,35 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Alert, Image, Share, KeyboardAvoidingView } from 'react-native';
+import { View, Text, StyleSheet, Alert, Image, Share, KeyboardAvoidingView, BackHandler } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../context/ThemeContext';
 import { reportApi } from '../api/index';
 import {
-  Screen, ScreenHeader, SectionTitle, Button, Card, Input, Badge, Chip, EmptyState, ErrorState,
+  Screen, ScreenHeader, SectionTitle, Button, Card, Input, Badge, Chip, ErrorState,
   Mascot, PawIcon, PawLoader, SkeletonList, SuccessBurst, enter, fadeIn, popCute,
 } from '../ui';
 import {
-  SPECIES_OPTIONS, URGENCY_OPTIONS, getDeviceLocation, reverseGeocode, showPermissionAlert, timeAgo,
+  SPECIES_OPTIONS, URGENCY_OPTIONS, getDeviceLocation, reportSubject, reverseGeocode, showPermissionAlert, timeAgo,
 } from '../utils/streetReports';
+import { speciesChipA11y, speciesChipLabel } from '../utils/adoption';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
 import { invalidateReportQueries, qk, TTL } from '../utils/queryKeys';
 const MY_REPORTS_PARAMS = { mine: 1, sort: 'newest', limit: 50 };
 const EMPTY_LIST = [];
 
-const EMPTY_FORM = { species: '', otherSpecies: '', urgency: 'medium', animal_condition: '', description: '', address: '' };
+// Nothing is chosen for the reporter: species and urgency start empty.
+const EMPTY_FORM = { species: '', otherSpecies: '', urgency: '', animal_condition: '', description: '', address: '' };
 
 // Urgency → pastel used for the chip and a short explanation under the chips.
 const URGENCY_TONE = { low: 'mint', medium: 'butter', high: 'peach', critical: 'rose' };
 const URGENCY_HINT = {
   low: 'The animal seems okay but could use some help.',
-  medium: 'Needs attention soon — e.g. hungry, weak or lost.',
+  medium: 'Needs attention soon, e.g. hungry, weak or lost.',
   high: 'Injured or in distress and needs help today.',
-  critical: 'Life-threatening — needs help right now.',
+  critical: 'Life-threatening. Needs help right now.',
 };
 
 // Card for one step of the report form: icon bubble, title and a check that
@@ -66,7 +69,7 @@ function MetaLine({ icon, children }) {
   );
 }
 
-export default function StreetAnimalReportingScreen({ navigation }) {
+export default function StreetAnimalReportingScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
   const [mode, setMode] = useState('list'); // 'list' | 'form' | 'success'
   const [trackId, setTrackId] = useState('');
@@ -81,6 +84,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
   const [created, setCreated] = useState(null);
   const [burst, setBurst] = useState(0);
   const locRequest = useRef(0);
+  const autoAddress = useRef(''); // address filled in from GPS (not typed by the reporter)
   const submitting$ = useRef(false);
   const mounted = useMountedRef();
 
@@ -125,7 +129,13 @@ export default function StreetAnimalReportingScreen({ navigation }) {
       setLocStatus('ok');
       const address = await reverseGeocode(coords.latitude, coords.longitude);
       // Don't overwrite an address the user has already typed.
-      if (mounted.current && reqId === locRequest.current && address) setForm((f) => (f.address.trim() ? f : { ...f, address }));
+      if (mounted.current && reqId === locRequest.current && address) {
+        setForm((f) => {
+          if (f.address.trim()) return f;
+          autoAddress.current = address;
+          return { ...f, address };
+        });
+      }
     } catch (err) {
       if (!mounted.current || reqId !== locRequest.current) return;
       setLocStatus('error');
@@ -214,12 +224,13 @@ export default function StreetAnimalReportingScreen({ navigation }) {
 
   const submit = () => {
     if (submitting$.current) return;
-    if (!form.species) return Alert.alert('Species', 'Please choose the type of animal.');
+    if (!form.species) return Alert.alert('Which animal is it?', 'Pick the type of animal.');
+    if (!form.urgency) return Alert.alert('How urgent is it?', 'Pick how quickly the animal needs help.');
     if (!image && !form.description.trim()) {
-      return Alert.alert('Add details', 'Please attach a photo or describe the animal.');
+      return Alert.alert('Add a photo or a description', 'Rescuers need one of them to find and help the animal.');
     }
     if (!loc && !form.address.trim()) {
-      return Alert.alert('Location needed', 'Tap "Refresh location" or type the address where the animal is.');
+      return Alert.alert('Where is the animal?', 'Type the address, or tap Refresh location to try GPS again.');
     }
     if (!image) {
       return Alert.alert('No photo', 'A photo greatly helps rescuers find and assess the animal. Submit without one?', [
@@ -237,16 +248,98 @@ export default function StreetAnimalReportingScreen({ navigation }) {
     setLoc(null);
     setLocStatus('idle');
     setLocError('');
+    autoAddress.current = '';
   };
 
+  // ── Leaving the form / success view ──────────────────────────────────────
+  // Typed work counts; an address that GPS filled in by itself does not.
+  const hasDraft = !!image || !!form.species || !!form.urgency
+    || [form.otherSpecies, form.animal_condition, form.description].some((v) => v.trim())
+    || (!!form.address.trim() && form.address !== autoAddress.current);
+
+  const leaveToList = () => {
+    resetForm();
+    setCreated(null);
+    setMode('list');
+  };
+
+  // Back from the form or the success view goes to the list. With typed work
+  // in the form, ask first. `proceed` replaces the return to the list when the
+  // screen itself is being left (e.g. tapping the Home tab again).
+  const handleBack = (proceed) => {
+    if (submitting$.current) return;
+    const done = typeof proceed === 'function' ? proceed : leaveToList;
+    if (mode !== 'form' || !hasDraft) { done(); return; }
+    Alert.alert('Discard this report?', undefined, [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: done },
+    ]);
+  };
+  const backRef = useRef(handleBack);
+  backRef.current = handleBack;
+  const leaveState = useRef({ mode, hasDraft });
+  leaveState.current = { mode, hasDraft };
+  const allowLeave = useRef(false);
+
+  // Android back while the form or success view is open (also on the tab's
+  // first screen, where the stack has nothing to pop).
+  useFocusEffect(useCallback(() => {
+    if (mode === 'list') return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      backRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [mode]));
+
+  // Back swipe / Back pill when this screen sits above another one: return to
+  // the list first. Other ways out only stop for a typed draft.
+  useEffect(() => {
+    if (mode === 'list') return undefined;
+    return navigation.addListener('beforeRemove', (e) => {
+      if (allowLeave.current) return;
+      const type = e.data?.action?.type;
+      const isBack = type === 'GO_BACK' || type === 'POP';
+      const { mode: m, hasDraft: draft } = leaveState.current;
+      if (!isBack && (m !== 'form' || !draft)) return;
+      e.preventDefault();
+      backRef.current(isBack ? undefined : () => {
+        allowLeave.current = true; // the draft was discarded: let this action through
+        navigation.dispatch(e.data.action);
+      });
+    });
+  }, [navigation, mode]);
+
+  // "Report an animal" from another screen opens the form straight away.
+  const startParam = route?.params?.start;
+  useFocusEffect(useCallback(() => {
+    if (startParam !== 'form') return;
+    navigation.setParams({ start: undefined });
+    if (leaveState.current.mode === 'form') return;
+    resetForm();
+    setCreated(null);
+    setMode('form');
+    // resetForm only touches setters and refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startParam, navigation]));
+
   const shareReport = (r) => Share.share({
-    message: `I reported a street animal on the Integrated Animal Welfare and Rescue System.\nReport ID: ${r.report_number}\nUse this ID in the app to track the rescue status.`,
+    message: `I reported a street animal that needs help.\nReport ID: ${r.report_number}\nIn the app, open Report and enter this ID under Track by Report ID to see how the rescue is going.`,
   }).catch(() => {});
+
+  // Opens the new report; Back from it lands on the list, not the success view.
+  const viewCreated = () => {
+    const r = created;
+    leaveToList();
+    if (r) navigation.navigate('ReportDetail', { id: r.id, report: r });
+  };
 
   const track = async () => {
     if (tracking) return;
-    const id = trackId.trim().toUpperCase();
-    if (!/^RPT-[A-Z0-9]{4,20}$/.test(id)) return Alert.alert('Invalid Report ID', 'Report IDs look like RPT-1A2B3C4D.');
+    let id = trackId.trim().toUpperCase();
+    // "1A2B3C4D" works too: add the RPT- prefix for the reporter.
+    if (/^[A-Z0-9]{4,20}$/.test(id)) id = `RPT-${id}`;
+    if (!/^RPT-[A-Z0-9]{4,20}$/.test(id)) return Alert.alert('Check the Report ID', 'Report IDs look like RPT-1A2B3C4D.');
     setTracking(true);
     try {
       const res = await reportApi.track(id);
@@ -254,7 +347,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
       setTrackId('');
       navigation.navigate('ReportDetail', { id: res.data.report.id, report: res.data.report });
     } catch (err) {
-      if (err.status === 404) Alert.alert('Not found', 'No report with that ID was found in your reports.');
+      if (err.status === 404) Alert.alert('Report not found', 'No report with that ID. Check the ID and try again.');
       else Alert.alert('Could not track report', errorMessage(err));
     } finally {
       if (mounted.current) setTracking(false);
@@ -285,9 +378,9 @@ export default function StreetAnimalReportingScreen({ navigation }) {
           </View>
 
           <Animated.View entering={enter(80)}>
-            <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">Report Submitted{' '}</Text>
+            <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">Report submitted{' '}</Text>
             <Text style={[type.body, styles.center, { color: theme.textSecondary, marginTop: space.xs }]}>
-              Thank you! Nearby rescuers have been notified. Save your Report ID to track the rescue.
+              Thank you! Rescuers can see it now. You can follow it any time in My reports.
             </Text>
           </Animated.View>
 
@@ -298,7 +391,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
                 { borderColor: theme.primary, backgroundColor: theme.primaryLight, borderRadius: radius.lg },
               ]}
             >
-              <Text style={[type.overline, styles.center, { color: theme.textSecondary }]}>Your unique Report ID</Text>
+              <Text style={[type.overline, styles.center, { color: theme.textSecondary }]}>Your Report ID</Text>
               <Animated.Text
                 entering={popCute(220)}
                 style={[type.display, styles.idText, { color: theme.primary }]}
@@ -316,9 +409,9 @@ export default function StreetAnimalReportingScreen({ navigation }) {
           </Animated.View>
 
           <Animated.View entering={enter(160)} style={[styles.fullWidth, styles.successActions]}>
-            <Button title="Share / Copy Report ID" icon="share-social" onPress={() => shareReport(created)} fullWidth />
-            <Button title="Track This Report" icon="search" variant="secondary" onPress={() => openDetail(created)} fullWidth />
-            <Button title="Done" variant="ghost" onPress={() => { resetForm(); setCreated(null); setMode('list'); }} fullWidth />
+            <Button title="View report" icon="document-text-outline" onPress={viewCreated} fullWidth />
+            <Button title="Share Report ID" icon="share-social" variant="secondary" onPress={() => shareReport(created)} fullWidth />
+            <Button title="Done" variant="ghost" onPress={leaveToList} fullWidth />
           </Animated.View>
         </View>
       </Screen>
@@ -332,11 +425,9 @@ export default function StreetAnimalReportingScreen({ navigation }) {
       <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
         <Screen keyboard={false}>
           <ScreenHeader
-            title="Report an Animal"
-            emoji="🚨"
-            tone="rose"
-            subtitle="Your photo and location help rescuers reach the animal fast."
-            onBack={() => { if (submitting) return; resetForm(); setMode('list'); }}
+            title="Report an animal"
+            subtitle="Help rescuers reach the animal fast"
+            onBack={() => handleBack()}
             backLabel="Cancel"
           />
 
@@ -380,21 +471,20 @@ export default function StreetAnimalReportingScreen({ navigation }) {
             done={!!loc || !!form.address.trim()}
           >
             <View style={[styles.mapTile, { backgroundColor: theme.pastel.sky.bg, borderColor: theme.pastel.sky.border, borderRadius: radius.md }]}>
-              {locStatus === 'locating' ? (
-                <PawLoader size="sm" color={theme.pastel.sky.fg} label="Getting your location…" />
+              {locStatus === 'locating' || locStatus === 'idle' ? (
+                <PawLoader size="sm" color={theme.pastel.sky.fg} label="Finding where you are…" />
               ) : loc ? (
                 <Animated.View entering={fadeIn(0, 220)} style={styles.locRow}>
                   <View style={[styles.pin, { backgroundColor: theme.surface }]}>
                     <Ionicons name="navigate" size={20} color={theme.pastel.sky.fg} />
                   </View>
                   <View style={styles.flex}>
-                    <Text style={[type.bodyStrong, styles.coordText, { color: theme.text }]}>
-                      {loc.latitude.toFixed(6)}, {loc.longitude.toFixed(6)}
+                    <Text style={[type.bodyStrong, { color: theme.text }]}>
+                      {loc.accuracy != null ? `Location found, within about ${Math.round(loc.accuracy)} m` : 'Location found'}
                     </Text>
-                    <Text style={[type.caption, { color: theme.textSecondary }]}>
-                      {loc.accuracy != null ? `Accuracy ±${Math.round(loc.accuracy)} m` : 'Accuracy unknown'}
-                      {loc.approximate ? ' · last known position' : ''}
-                    </Text>
+                    {loc.approximate ? (
+                      <Text style={[type.caption, { color: theme.textSecondary }]}>Your last known position. Check the address below.</Text>
+                    ) : null}
                   </View>
                 </Animated.View>
               ) : (
@@ -402,7 +492,12 @@ export default function StreetAnimalReportingScreen({ navigation }) {
                   <View style={[styles.pin, { backgroundColor: theme.surface }]}>
                     <Ionicons name="location-outline" size={20} color={theme.textMuted} />
                   </View>
-                  <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>No GPS fix yet.</Text>
+                  <View style={styles.flex}>
+                    <Text style={[type.small, { color: theme.text }]}>Location not found. Type the address below.</Text>
+                    {!!locError && (
+                      <Text style={[type.caption, { color: theme.textSecondary }]}>{locError}</Text>
+                    )}
+                  </View>
                 </View>
               )}
             </View>
@@ -415,9 +510,6 @@ export default function StreetAnimalReportingScreen({ navigation }) {
               disabled={locStatus === 'locating'}
               style={styles.refreshBtn}
             />
-            {locStatus === 'error' && (
-              <ErrorState compact message={`${locError} You can type the address below.`} />
-            )}
             <Input
               label="Address (edit if needed)"
               placeholder="Street, area, landmark"
@@ -431,11 +523,11 @@ export default function StreetAnimalReportingScreen({ navigation }) {
             />
           </FormSection>
 
-          <FormSection index={2} step={3} icon="paw" title="Animal" tone="mint" done={!!form.species}>
+          <FormSection index={2} step={3} icon="paw" title="Animal" tone="mint" done={!!form.species && !!form.urgency}>
             <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Species</Text>
             <View style={styles.chips}>
               {SPECIES_OPTIONS.map((s) => (
-                <Chip key={s.value} label={`${s.emoji} ${s.value}`} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
+                <Chip key={s.value} label={speciesChipLabel(s)} accessibilityLabel={speciesChipA11y(s)} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
               ))}
             </View>
             {form.species === 'Other' && (
@@ -470,7 +562,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
             <Input label="Description" placeholder="What did you see? Any landmarks?" leftIcon="chatbubble-ellipses-outline" value={form.description} onChangeText={set('description')} autoCapitalize="sentences" multiline numberOfLines={3} style={styles.lastInput} />
           </FormSection>
 
-          <Button title="Submit Report" icon="paper-plane" onPress={submit} loading={submitting} size="lg" fullWidth style={{ marginTop: space.md }} />
+          <Button title="Submit report" icon="paper-plane" onPress={submit} loading={submitting} size="lg" fullWidth style={{ marginTop: space.md }} />
           <View style={styles.footNote}>
             <PawIcon size={14} color={theme.textMuted} heart />
             <Text style={[type.caption, { color: theme.textMuted }]}>Every report helps an animal get home safe.{' '}</Text>
@@ -484,10 +576,8 @@ export default function StreetAnimalReportingScreen({ navigation }) {
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
       <ScreenHeader
-        title="Street Animal Reports"
-        icon="megaphone"
-        tone="rose"
-        subtitle="Help stray and injured animals get rescued."
+        title="Street reports"
+        subtitle="Help strays and injured animals"
       />
 
       <Card tint="rose" index={0} animated={animateList} style={styles.heroCard}>
@@ -495,12 +585,12 @@ export default function StreetAnimalReportingScreen({ navigation }) {
           <View style={styles.flex}>
             <Text style={[type.title, { color: theme.pastel.rose.fg }]}>Spotted an animal in need?</Text>
             <Text style={[type.small, { color: theme.text, marginTop: space.xxs }]}>
-              Snap a photo and share the spot — it only takes a minute.
+              Snap a photo and share the spot. It only takes a minute.
             </Text>
           </View>
           <Mascot name="heart" size={64} animated={false} />
         </View>
-        <Button title="Report an Animal" icon="megaphone" onPress={() => setMode('form')} size="lg" fullWidth style={{ marginTop: space.md }} />
+        <Button title="Report an animal" icon="megaphone" onPress={() => setMode('form')} size="lg" fullWidth style={{ marginTop: space.md }} />
       </Card>
 
       <Card index={1} animated={animateList}>
@@ -510,7 +600,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
           </View>
           <View style={styles.flex}>
             <Text style={[type.title, { color: theme.text }]}>Track by Report ID</Text>
-            <Text style={[type.caption, { color: theme.textSecondary }]}>Have an ID like RPT-1A2B3C4D? Check its status.</Text>
+            <Text style={[type.caption, { color: theme.textSecondary }]}>Have a Report ID? Check its status.</Text>
           </View>
         </View>
         <View style={styles.trackRow}>
@@ -530,8 +620,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
       </Card>
 
       <SectionTitle
-        title="My Reports"
-        icon="document-text-outline"
+        title="My reports"
         subtitle={reports.length ? `${reports.length} report${reports.length === 1 ? '' : 's'}` : undefined}
       />
       {!!listError && !fetching && (
@@ -540,12 +629,13 @@ export default function StreetAnimalReportingScreen({ navigation }) {
       {fetching ? (
         <SkeletonList count={3} />
       ) : listError && reports.length === 0 ? null : reports.length === 0 ? (
-        <EmptyState
-          mascot="cat"
-          compact
-          title="You haven't reported any animals yet."
-          message="When you spot a stray or injured animal, one quick report can bring help fast."
-        />
+        // A quiet card: the hero above already has the mascot.
+        <Card elevated={false} animated={animateList}>
+          <Text style={[type.title, styles.center, { color: theme.text }]}>No reports yet</Text>
+          <Text style={[type.small, styles.center, { color: theme.textSecondary, marginTop: space.xxs }]}>
+            When you spot a stray or injured animal, one quick report can bring help fast.
+          </Text>
+        </Card>
       ) : (
         reports.map((r, i) => {
           const urg = r.urgency && theme.status[r.urgency];
@@ -555,7 +645,7 @@ export default function StreetAnimalReportingScreen({ navigation }) {
               index={i}
               animated={animateList}
               onPress={() => openDetail(r)}
-              accessibilityLabel={`Open report ${r.report_number}`}
+              accessibilityLabel={`Open report ${r.report_number}, ${reportSubject(r)}`}
               padding={0}
             >
               <View style={styles.reportRow}>
@@ -568,10 +658,11 @@ export default function StreetAnimalReportingScreen({ navigation }) {
                   </View>
                 )}
                 <View style={styles.reportBody}>
-                  <Text style={[type.bodyStrong, styles.reportNumber, { color: theme.text }]}>{r.report_number}</Text>
-                  <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={2}>
-                    {[r.species, r.animal_condition || r.description].filter(Boolean).join(' — ')}
-                  </Text>
+                  <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>{reportSubject(r)}</Text>
+                  <Text style={[type.caption, styles.reportNumber, { color: theme.textSecondary }]} numberOfLines={1}>{r.report_number}</Text>
+                  {!!r.description && (
+                    <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={2}>{r.description}</Text>
+                  )}
                   {!!r.address && <MetaLine icon="location-outline">{r.address}</MetaLine>}
                   <MetaLine icon="time-outline">
                     {timeAgo(r.created_at)}{r.assignee?.name ? ` · ${r.assignee.name}` : ''}
@@ -606,7 +697,6 @@ const styles = StyleSheet.create({
   mapTile: { borderWidth: 1, padding: 12, minHeight: 68, justifyContent: 'center' },
   locRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   pin: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  coordText: { fontVariant: ['tabular-nums'] },
   refreshBtn: { alignSelf: 'flex-start', marginTop: 10, marginBottom: 6 },
   lastInput: { marginTop: 8, marginBottom: 0 },
   urgencyHint: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, marginTop: -4, marginBottom: 14 },
@@ -615,7 +705,7 @@ const styles = StyleSheet.create({
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   trackRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   trackInput: { flex: 1, marginBottom: 0 },
-  trackBtn: { minHeight: 52 },
+  trackBtn: { minHeight: 48 },
   metaLine: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
   reportRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingLeft: 10, paddingRight: 12 },
   urgencyStripe: { width: 4, alignSelf: 'stretch', borderRadius: 2 },

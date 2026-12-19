@@ -100,7 +100,7 @@ test('owner: report updates by others appear (incl. a deleted actor); own notes 
   assert.deepEqual(ids(body), [`report_update:${resolved.id}`, `report_update:${orphan.id}`, `report_update:${accepted.id}`]);
   const [res, orph, acc] = body.items;
   assert.equal(res.title, 'Report resolved');
-  assert.equal(res.body, 'RPT-AAAA1111 · Treated and released — Hope NGO');
+  assert.equal(res.body, 'RPT-AAAA1111 · Treated and released · Hope NGO');
   assert.equal(res.tone, 'mint');
   assert.equal(orph.title, 'New note on your report');
   assert.equal(orph.meta.actorName, undefined);
@@ -136,7 +136,6 @@ const everything = (who) => {
       { id: id(), donor_id: who.id, campaign_id: campaign.id, amount: 100, status: 'completed', receipt_number: 'DON-X', created_at: ago(DAY), completed_at: ago(DAY) },
       { id: id(), donor_id: who.id, campaign_id: null, amount: 5, status: 'failed', failure_reason: 'Declined', created_at: ago(DAY) },
     ],
-    fund_utilizations: [{ id: id(), campaign_id: campaign.id, amount: 50, description: 'Food', created_by: ngo2.id, created_at: ago(HOUR) }],
   };
 };
 
@@ -144,7 +143,7 @@ test('isolation: another user never sees the rows of others, across all sources'
   seed(everything(other));
   const mine = await feed(other);
   const types = new Set(mine.items.map((i) => i.type));
-  for (const t of ['report_update', 'appointment_status', 'appointment_reminder', 'vaccine_due', 'adoption_decision', 'adoption_application', 'adoption_withdrawn', 'donation_receipt', 'donation_failed', 'campaign_update']) {
+  for (const t of ['report_update', 'appointment_status', 'appointment_reminder', 'vaccine_due', 'adoption_decision', 'adoption_application', 'adoption_withdrawn', 'donation_receipt', 'donation_failed']) {
     assert.ok(types.has(t), `other should see ${t}: ${[...types]}`);
   }
   cache.clear();
@@ -224,7 +223,10 @@ test('vaccines: overdue / due / 7d ids and PKT-midnight `at` are stable across c
     assert.equal((Date.parse(it.at) + 5 * HOUR) % DAY, 0, `${it.id} at ${it.at} is not a PKT midnight`);
     assert.equal(it.pushed, true);
     assert.match(it.id, new RegExp(`^vaccine_due:${pet.id}:[^:]+(:[^:]+)?:(7d|due|overdue):\\d{4}-\\d{2}-\\d{2}$`));
-    assert.deepEqual(it.target, { tab: 'HomeTab', screen: 'Vaccination', params: { petId: pet.id } });
+    assert.equal(it.target.tab, 'HomeTab');
+    assert.equal(it.target.screen, 'Vaccination');
+    assert.equal(it.target.params.petId, pet.id);
+    assert.ok(typeof it.target.params.vaccineKey === 'string' && it.target.params.vaccineKey.length > 0);
   }
   const soon = a.find((i) => i.id.includes(':7d:'));
   assert.equal(soon.title, 'Vaccine due in 3 days');
@@ -261,13 +263,12 @@ test('adoption: decision for the applicant; new + withdrawn applications for the
   assert.deepEqual((await feed(stranger)).items, []);
 });
 
-test('donations: receipt (pushed), failed, campaign updates by others; own utilization hidden', async () => {
+test('donations: receipt (pushed), failed; the campaign creator sees gifts from others only', async () => {
   const campaign = { id: id(), title: 'Winter food', goal_amount: 10000, created_by: ngo.id, created_at: ago(20 * DAY) };
   const ok = { id: id(), donor_id: owner.id, campaign_id: campaign.id, amount: 1000, status: 'completed', receipt_number: 'DON-2026-ABC123', is_anonymous: false, created_at: ago(2 * DAY), completed_at: ago(2 * DAY - MIN) };
   const bad = { id: id(), donor_id: owner.id, campaign_id: null, amount: 250, status: 'failed', failure_reason: 'Card declined.', created_at: ago(DAY) };
   const ngoOwn = { id: id(), donor_id: ngo.id, campaign_id: campaign.id, amount: 10, status: 'completed', created_at: ago(DAY), completed_at: ago(DAY) };
-  const spend = { id: id(), campaign_id: campaign.id, amount: 400, description: 'Bought 20 kg of food', created_by: ngo.id, created_at: ago(HOUR) };
-  seed({ fundraising_campaigns: [campaign], donations: [ok, bad, ngoOwn], fund_utilizations: [spend] });
+  seed({ fundraising_campaigns: [campaign], donations: [ok, bad, ngoOwn] });
 
   const o = await feed(owner);
   const receipt = byType(o, 'donation_receipt')[0];
@@ -280,14 +281,9 @@ test('donations: receipt (pushed), failed, campaign updates by others; own utili
   assert.equal(failed.id, `donation_failed:${bad.id}`);
   assert.equal(failed.body, 'Rs 250 to General fund. Card declined.');
   assert.equal(failed.pushed, false);
-  const upd = byType(o, 'campaign_update');
-  assert.deepEqual(upd.map((i) => i.id), [`campaign_update:${spend.id}`]);
-  assert.equal(upd[0].title, 'Update from Winter food');
-  assert.equal(upd[0].body, 'Rs 400 spent: Bought 20 kg of food');
 
-  // The NGO donated to its own campaign and posted the utilization itself.
+  // The NGO donated to its own campaign: only the owner's gift is news to it.
   const n = await feed(ngo);
-  assert.equal(byType(n, 'campaign_update').length, 0);
   assert.deepEqual(byType(n, 'campaign_donation').map((i) => i.id), [`campaign_donation:${ok.id}`]);
 });
 
@@ -345,7 +341,7 @@ test('ngo: new reports (own excluded, suffixes), assigned-case updates, anonymou
   const upd = byType(n, 'report_update');
   assert.deepEqual(upd.map((i) => i.id), [`report_update:${note.id}`]);
   assert.equal(upd[0].title, "New note on a case you're handling");
-  assert.equal(upd[0].body, `${mineAssigned.report_number} · Ambulance on the way — Admin`);
+  assert.equal(upd[0].body, `${mineAssigned.report_number} · Ambulance on the way · Admin`);
 
   const gifts = byType(n, 'campaign_donation');
   assert.deepEqual(gifts.map((i) => i.body), ['Anonymous gave Rs 700 to Shelter roof', 'Omar gave Rs 300 to Shelter roof']);
@@ -401,7 +397,7 @@ test('partial failure: one table errors → 200 with warnings, rest present, not
   try {
     const b = await feed(owner);
     // campaign_goals reads the same "campaigns I donated to" list, so it fails with donations.
-    assert.deepEqual(b.warnings.map((w) => w.source).sort(), ['campaign_goals', 'campaign_updates', 'donations']);
+    assert.deepEqual(b.warnings.map((w) => w.source).sort(), ['campaign_goals', 'donations']);
     for (const w of b.warnings) assert.equal(w.message, 'unavailable');
     assert.equal(byType(b, 'donation_receipt').length, 0);
     assert.ok(byType(b, 'report_update').length > 0);

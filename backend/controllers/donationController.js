@@ -9,10 +9,10 @@ const { TTL, keys, invalidateDonations } = require('../utils/cacheKeys');
 const { markGoalReached } = require('../utils/campaignGoal');
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Module 12 — Donation & Fundraising Management
-//   • online donation processing (via services/paymentGateway — test mode)
+// Module 12 - Donation & Fundraising Management
+//   • online donation processing (via services/paymentGateway - test mode)
 //   • donor & donation records
-//   • fundraising campaigns + fund utilization (transparency)
+//   • fundraising campaigns
 //   • receipts for the confirmation screen / notification
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -21,7 +21,6 @@ const MIN_DONATION = 100;
 const MAX_DONATION = 1000000;
 const MIN_GOAL = 1000;
 const MAX_GOAL = 100000000;
-const MAX_UTILIZATION = 100000000;
 const CATEGORIES = ['general', 'medical', 'food', 'shelter', 'rescue', 'vaccination'];
 const CAMPAIGN_STATUSES = ['active', 'completed', 'closed'];
 const DONATION_STATUSES = ['pending', 'completed', 'failed', 'refunded'];
@@ -74,7 +73,7 @@ const parseAmount = (raw, { min = MIN_DONATION, max = MAX_DONATION, label = 'Amo
   return { value: round2(value) };
 };
 
-/** DON-2026-7KQ2MX — year of payment (PKT) + 6 random unambiguous characters. */
+/** DON-2026-7KQ2MX - year of payment (PKT) + 6 random unambiguous characters. */
 const generateReceiptNumber = (date = new Date()) => {
   const year = new Date(date.getTime() + PK_OFFSET_MS).getUTCFullYear();
   const bytes = crypto.randomBytes(6);
@@ -114,7 +113,7 @@ const maskDonation = (d, role) => {
 
 /**
  * What a donation was for: the campaign title, else the general fund.
- * (Derived — donations.purpose is no longer stored.) Needs the campaign embed.
+ * (Derived - donations.purpose is no longer stored.) Needs the campaign embed.
  */
 const donationPurpose = (d) => d?.campaign?.title || GENERAL_FUND;
 
@@ -150,30 +149,21 @@ const buildReceipt = (d, donorName) => {
 };
 
 // ── Campaign totals ──────────────────────────────────────────────────────────
-const emptyTotals = () => ({ raised: 0, donation_count: 0, donors: new Set(), spent: 0 });
+const emptyTotals = () => ({ raised: 0, donation_count: 0, donors: new Set() });
 
-/** Map campaign_id → { raised, donation_count, donors:Set, spent } */
+/** Map campaign_id → { raised, donation_count, donors:Set } */
 const campaignTotals = async (ids) => {
   const totals = new Map(ids.map((id) => [id, emptyTotals()]));
   if (!ids.length) return totals;
 
-  const [donations, utilizations] = await Promise.all([
-    fetchAll(() =>
-      supabase
-        .from('donations')
-        .select('id, campaign_id, amount, donor_id')
-        .eq('status', 'completed')
-        .in('campaign_id', ids)
-        .order('id', { ascending: true })
-    ),
-    fetchAll(() =>
-      supabase
-        .from('fund_utilizations')
-        .select('id, campaign_id, amount')
-        .in('campaign_id', ids)
-        .order('id', { ascending: true })
-    ),
-  ]);
+  const donations = await fetchAll(() =>
+    supabase
+      .from('donations')
+      .select('id, campaign_id, amount, donor_id')
+      .eq('status', 'completed')
+      .in('campaign_id', ids)
+      .order('id', { ascending: true })
+  );
 
   for (const d of donations) {
     const t = totals.get(d.campaign_id);
@@ -182,17 +172,12 @@ const campaignTotals = async (ids) => {
     t.donation_count += 1;
     if (d.donor_id) t.donors.add(d.donor_id);
   }
-  for (const u of utilizations) {
-    const t = totals.get(u.campaign_id);
-    if (t) t.spent += Number(u.amount) || 0;
-  }
   return totals;
 };
 
 const decorateCampaign = (c, t = emptyTotals(), today = todayPK()) => {
   const goal = Number(c.goal_amount) || 0;
   const raised = round2(t.raised);
-  const spent = round2(t.spent);
   const isExpired = Boolean(c.ends_at && c.ends_at < today);
   let daysLeft = null;
   if (c.ends_at) {
@@ -202,11 +187,8 @@ const decorateCampaign = (c, t = emptyTotals(), today = todayPK()) => {
     ...c,
     goal_amount: goal,
     raised,
-    spent,
-    available: round2(raised - spent),
     remaining: round2(Math.max(goal - raised, 0)),
     percent: goal > 0 ? round1((raised / goal) * 100) : 0,
-    spent_percent: raised > 0 ? round1((spent / raised) * 100) : 0,
     donor_count: t.donors.size,
     donation_count: t.donation_count,
     is_expired: isExpired,
@@ -228,7 +210,7 @@ const generalFundTotals = async () => {
   return {
     id: null,
     title: GENERAL_FUND,
-    description: 'Unrestricted donations used wherever the need is greatest — rescue, treatment, food and shelter.',
+    description: 'Unrestricted donations used wherever the need is greatest: rescue, treatment, food and shelter.',
     raised: round2(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0)),
     donation_count: rows.length,
     donor_count: donors.size,
@@ -354,7 +336,7 @@ const processDonationInner = async (user, body) => {
     };
   }
 
-  // 3b) Paid — finalise with a unique, server-generated receipt number.
+  // 3b) Paid - finalise with a unique, server-generated receipt number.
   const completedAt = new Date();
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const { data, error } = await supabase
@@ -376,7 +358,7 @@ const processDonationInner = async (user, body) => {
         status: 201,
         body: {
           success: true,
-          message: 'Donation received — thank you!',
+          message: 'Donation received. Thank you!',
           donation: withPurpose(data),
           receipt: buildReceipt(data, user.name),
           test_mode: gateway.MODE === 'test',
@@ -439,7 +421,7 @@ const createDonation = async (req, res) => {
         promise: processDonation(req.user, body),
       };
       idempotency.set(key, entry);
-      // Don't cache unexpected errors — let the client retry.
+      // Don't cache unexpected errors - let the client retry.
       entry.promise.catch(() => idempotency.delete(key));
     }
     const out = await entry.promise;
@@ -497,11 +479,11 @@ const getCampaign = async (req, res) => {
   try {
     const { id } = req.params;
     if (!isUuid(id)) return fail(res, 404, 'Campaign not found.');
-    // Shared (cached) part: campaign, totals, donor wall, spending. The
+    // Shared (cached) part: campaign, totals, donor wall. The
     // per-viewer bits (is_you, can_manage) are added below.
     const base = await cache.getOrLoad(keys.campaignDetail(id), TTL.CAMPAIGNS, async () => {
-      // All four reads only need the id: run them together.
-      const [campaign, totals, donorsRes, utilRes] = await Promise.all([
+      // All three reads only need the id: run them together.
+      const [campaign, totals, donorsRes] = await Promise.all([
         loadCampaign(id, '*, creator:users!created_by(name)'),
         campaignTotals([id]),
         supabase
@@ -511,17 +493,10 @@ const getCampaign = async (req, res) => {
           .eq('status', 'completed')
           .order('completed_at', { ascending: false, nullsFirst: false })
           .limit(20),
-        supabase
-          .from('fund_utilizations')
-          .select('id, amount, description, spent_on, receipt_url, created_at, recorder:users!created_by(name)')
-          .eq('campaign_id', id)
-          .order('spent_on', { ascending: false })
-          .order('created_at', { ascending: false }),
       ]);
       if (!campaign) return null;
       if (donorsRes.error) throw donorsRes.error;
-      if (utilRes.error) throw utilRes.error;
-      return { campaign, totals: totals.get(id), donors: donorsRes.data || [], utilizations: utilRes.data || [] };
+      return { campaign, totals: totals.get(id), donors: donorsRes.data || [] };
     });
     if (!base) return fail(res, 404, 'Campaign not found.');
     const { campaign } = base;
@@ -535,7 +510,6 @@ const getCampaign = async (req, res) => {
       date: d.completed_at || d.created_at,
       is_you: d.donor_id === req.user.id,
     }));
-    const utilizations = base.utilizations.map((u) => ({ ...u, amount: Number(u.amount) }));
 
     res.json({
       success: true,
@@ -544,7 +518,6 @@ const getCampaign = async (req, res) => {
         can_manage: canManageCampaign(campaign, req.user),
       },
       recent_donors: recentDonors,
-      utilizations,
     });
   } catch (err) {
     handleError(res, err, 'getCampaign');
@@ -667,86 +640,6 @@ const updateCampaign = async (req, res) => {
     res.json({ success: true, campaign: { ...decorateCampaign(data, totals.get(id)), can_manage: true } });
   } catch (err) {
     handleError(res, err, 'updateCampaign');
-  }
-};
-
-// POST /api/donations/campaigns/:id/utilizations   (ngo, admin) multipart: receipt?
-// Body: { amount, description, spent_on? }
-const addUtilization = async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!isUuid(id)) return fail(res, 404, 'Campaign not found.');
-    // The "before" totals only need the id: read them with the campaign.
-    const [campaign, totalsBefore] = await Promise.all([loadCampaign(id), campaignTotals([id])]);
-    if (!campaign) return fail(res, 404, 'Campaign not found.');
-    if (!canManageCampaign(campaign, req.user)) {
-      return fail(res, 403, 'Only the NGO that created this campaign or an admin can record spending.');
-    }
-
-    const body = req.body || {};
-    const amountCheck = parseAmount(body.amount, { min: 1, max: MAX_UTILIZATION, label: 'Amount' });
-    if (amountCheck.error) return fail(res, 400, amountCheck.error);
-    const amount = amountCheck.value;
-
-    const description = clean(body.description, 1100);
-    if (!description || description.length < 3) return fail(res, 400, 'Please describe what the money was spent on.');
-    if (description.length > 1000) return fail(res, 400, 'Description must be 1000 characters or fewer.');
-
-    let spentOn = clean(body.spent_on, 20);
-    if (spentOn) {
-      if (!isValidIsoDate(spentOn)) return fail(res, 400, 'Spent-on date must be in YYYY-MM-DD format.');
-      if (spentOn > todayPK()) return fail(res, 400, 'Spent-on date cannot be in the future.');
-    } else {
-      spentOn = todayPK();
-    }
-
-    const before = totalsBefore.get(id);
-    const available = round2(before.raised - before.spent);
-    if (amount > available) {
-      return fail(
-        res,
-        400,
-        `Amount exceeds the funds available for this campaign (${formatRs(Math.max(available, 0))} of ${formatRs(round2(before.raised))} raised is unspent).`,
-        { available }
-      );
-    }
-
-    let receipt_url = null;
-    if (req.file) {
-      if (!req.file.mimetype?.startsWith('image/') && req.file.mimetype !== 'application/pdf') {
-        return fail(res, 400, 'The receipt must be an image or PDF.');
-      }
-      receipt_url = (await uploadFile(req.file.buffer, 'fund-receipts', req.file.mimetype)).secure_url;
-    }
-
-    const { data, error } = await supabase
-      .from('fund_utilizations')
-      .insert({ campaign_id: id, amount, description, spent_on: spentOn, receipt_url, created_by: req.user.id })
-      .select('*')
-      .single();
-    if (error) {
-      removeStoredFile(receipt_url, { prefix: 'fund-receipts/', label: 'Fund receipt' });
-      throw error;
-    }
-    invalidateDonations();
-
-    // Guard against two entries racing past the cap.
-    const after = (await campaignTotals([id])).get(id);
-    if (round2(after.spent) > round2(after.raised)) {
-      const { error: undoErr } = await supabase.from('fund_utilizations').delete().eq('id', data.id);
-      invalidateDonations();
-      if (undoErr) throw undoErr;
-      removeStoredFile(receipt_url, { prefix: 'fund-receipts/', label: 'Fund receipt' });
-      return fail(res, 409, 'Another spending entry was just recorded and this one would exceed the funds raised. Please refresh and try again.');
-    }
-
-    res.status(201).json({
-      success: true,
-      utilization: { ...data, amount: Number(data.amount) },
-      campaign: decorateCampaign(campaign, after),
-    });
-  } catch (err) {
-    handleError(res, err, 'addUtilization');
   }
 };
 
@@ -972,7 +865,7 @@ const getDonationStats = async (req, res) => {
 };
 
 const computeDonationStats = async (role) => {
-  const [all, campaignsRes, utilizations, recentRes] = await Promise.all([
+  const [all, campaignsRes, recentRes] = await Promise.all([
     fetchAll(() =>
       supabase
         .from('donations')
@@ -980,7 +873,6 @@ const computeDonationStats = async (role) => {
         .order('id', { ascending: true })
     ),
     supabase.from('fundraising_campaigns').select('id, title, status, goal_amount'),
-    fetchAll(() => supabase.from('fund_utilizations').select('id, amount').order('id', { ascending: true })),
     supabase
       .from('donations')
       .select(DONATION_WITH_DONOR)
@@ -1041,7 +933,6 @@ const computeDonationStats = async (role) => {
   }, {});
 
   const totalRaised = sum(completed);
-  const totalSpent = sum(utilizations);
   const donorCount = new Set(completed.map((d) => d.donor_id).filter(Boolean)).size;
 
   return {
@@ -1057,8 +948,6 @@ const computeDonationStats = async (role) => {
     by_method: [...methodMap.values()].map((e) => ({ ...e, amount: round2(e.amount) })).sort((a, b) => b.amount - a.amount),
     by_campaign: byCampaign,
     byPurpose,
-    total_spent: totalSpent,
-    unspent_balance: round2(totalRaised - totalSpent),
     active_campaigns: campaigns.filter((c) => c.status === 'active').length,
     recent: (recentRes.data || []).map((d) => ({ ...withPurpose(maskDonation(d, role)), amount: Number(d.amount) })),
   };
@@ -1070,7 +959,6 @@ module.exports = {
   getCampaign,
   createCampaign,
   updateCampaign,
-  addUtilization,
   getMyDonations,
   getReceipt,
   getAllDonations,

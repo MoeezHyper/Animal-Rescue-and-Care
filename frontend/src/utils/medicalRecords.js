@@ -29,10 +29,12 @@ export const TEXT_FIELDS = [
   { key: "notes", label: "Notes", multiline: true },
 ];
 
+// Whether the text of the vet report could be read. Names: Read, Couldn't read,
+// Filled in by hand (badges are upper case like every other badge).
 export const OCR_STATUS = {
-  completed: { label: "OCR DONE", status: "completed" },
-  failed: { label: "OCR FAILED", status: "failed" },
-  manual: { label: "MANUAL", status: "pending" },
+  completed: { label: "READ", name: "Read", status: "completed" },
+  failed: { label: "COULDN'T READ", name: "Couldn't read", status: "failed" },
+  manual: { label: "FILLED IN BY HAND", name: "Filled in by hand", status: "pending" },
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -55,7 +57,7 @@ export const isIsoDate = (value) => {
   return d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
 };
 
-/** Local calendar date (YYYY-MM-DD) of a UTC timestamp — slicing the ISO string would give the UTC day. */
+/** Local calendar date (YYYY-MM-DD) of a UTC timestamp - slicing the ISO string would give the UTC day. */
 const localDay = (ts) => {
   const d = new Date(ts);
   if (!ts || Number.isNaN(d.getTime())) return "";

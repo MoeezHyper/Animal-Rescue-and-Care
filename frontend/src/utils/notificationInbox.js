@@ -44,9 +44,9 @@ export const toMs = (at) => {
 };
 
 const AI_LABELS = [
-  [/^breed/, 'Breed'],
+  [/^breed/, 'Breed check'],
   [/^eye/, 'Eye check'],
-  [/^emotion/, 'Emotion'],
+  [/^emotion/, 'Mood check'],
 ];
 
 const aiLabel = (predictionType) => {
@@ -83,7 +83,7 @@ export function deviceItemsFromScans(entries, { now = Date.now() } = {}) {
     let body = STATE_BODY[state];
     let target;
     if (ocr) {
-      title = failed ? "Record couldn't be uploaded" : 'Record waiting to upload';
+      title = failed ? "Record couldn't be saved" : 'Record waiting to save';
       target = { tab: 'HomeTab', screen: 'MedicalRecordDetail', params: { pendingScanId: entry.id } };
     } else {
       title = failed ? "Scan couldn't be saved" : 'Scan waiting to save';

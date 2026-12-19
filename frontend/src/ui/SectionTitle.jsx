@@ -1,19 +1,18 @@
 // Heading above a group of cards, with an optional "See all" style action.
-//   <SectionTitle title="Your pets" emoji="🐾" />
+// Headings are text only: the old emoji and icon props are accepted but ignored.
+//   <SectionTitle title="Your pets" />
 //   <SectionTitle title="Recent checks" actionLabel="View all" onAction={…} />
-//   <SectionTitle title="Upcoming" subtitle="Next 7 days" icon="calendar-outline" />
+//   <SectionTitle title="Upcoming" subtitle="Next 7 days" />
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 
-export const SectionTitle = ({ title, subtitle, emoji, icon, actionLabel, onAction, style }) => {
+export const SectionTitle = ({ title, subtitle, actionLabel, onAction, style }) => {
   const { theme, type } = useTheme();
   return (
     <View style={[styles.row, style]}>
       <View style={styles.left}>
-        {emoji ? <Text style={styles.emoji}>{emoji}</Text> : null}
-        {icon && !emoji ? <Ionicons name={icon} size={18} color={theme.primary} /> : null}
         <View style={{ flexShrink: 1 }}>
           <Text style={[type.h3, { color: theme.text }]} accessibilityRole="header">
             {title}{' '}
@@ -40,7 +39,6 @@ export const SectionTitle = ({ title, subtitle, emoji, icon, actionLabel, onActi
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 20, marginBottom: 10, gap: 12 },
   left: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  emoji: { fontSize: 18 },
   action: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999 },
 });
 

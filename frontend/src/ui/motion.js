@@ -62,7 +62,7 @@ export const spring = (preset = MOTION.spring) => ({ ...preset, reduceMotion: SY
 // smooth ease back to rest (never past it). The scale is clamped to
 // MOTION.minPressScale. Options (both optional):
 //   opacityTo        also dims to this opacity while pressed
-//   disabledOpacity  resting opacity while `disabled` (only with opacityTo — an
+//   disabledOpacity  resting opacity while `disabled` (only with opacityTo - an
 //                    animated opacity overrides a static one in the style array)
 //   const { animatedStyle, handlers } = usePressScale(0.97);
 //   <AnimatedPressable {...handlers} onPress={…} style={[s, animatedStyle]} />
@@ -117,9 +117,9 @@ export function useLoopActive() {
 // ── Entrance window ────────────────────────────────────────────────────────
 // Entrances play only within MOTION.entranceWindow ms of the FIRST entrance
 // on a screen (keyed by the route's key: a newly pushed screen gets a new key
-// and animates again; a tab root animates once per session). Later mounts —
+// and animates again; a tab root animates once per session). Later mounts -
 // SegmentedTabs switches, filters, pull-to-refresh with new keys, FlatList
-// windowing, pagination — appear instantly. The decision is fixed when the
+// windowing, pagination - appear instantly. The decision is fixed when the
 // component mounts, so nothing ever animates late.
 const firstEnter = new Map(); // route key -> time of the screen's first entrance
 const MAX_TRACKED_ROUTES = 300;
@@ -213,7 +213,7 @@ export const popCute = (delay = 0) =>
 export const popIn = popCute;
 
 // Fades/slides its children in once, when it mounts (first moments of a
-// screen only — see useEntranceAllowed).
+// screen only - see useEntranceAllowed).
 //   <FadeInView>…</FadeInView>
 //   <FadeInView from="up" delay={120}>…</FadeInView>
 //   <FadeInView index={2}>…</FadeInView>   (staggered)

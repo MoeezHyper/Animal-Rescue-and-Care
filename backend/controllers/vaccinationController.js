@@ -240,7 +240,7 @@ const getVaccinationRecord = async (req, res) => {
   }
 };
 
-// ── GET /api/vaccinations/:pet_id — full history, newest first ───────────────
+// ── GET /api/vaccinations/:pet_id - full history, newest first ───────────────
 const getVaccinations = async (req, res) => {
   try {
     const { pet_id } = req.params;
@@ -297,7 +297,7 @@ const getSuggestion = async (req, res) => {
   }
 };
 
-// ── GET /api/vaccinations/upcoming — the caller's own pets: overdue, due within
+// ── GET /api/vaccinations/upcoming - the caller's own pets: overdue, due within
 //    30 days, and core vaccines never started (age known) ─────────────────────
 /**
  * Due / overdue / soon vaccinations across the user's pets (3-minute cache).

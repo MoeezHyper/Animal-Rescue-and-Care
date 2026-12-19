@@ -1,5 +1,5 @@
 -- =============================================
--- Migration 002 — Modules 7–9
+-- Migration 002 - Modules 7–9
 --   7. Automated Medical Records (OCR)
 --   8. Street Animal Reporting
 --   9. Veterinary Appointment System

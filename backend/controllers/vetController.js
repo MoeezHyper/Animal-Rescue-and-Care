@@ -43,7 +43,7 @@ const loadAvailability = async (vetId) => {
  * updateMyAvailability, which invalidates it); appointments are never cached,
  * so a slot that was just booked disappears immediately.
  * `fresh: true` bypasses the cache (used when replacing the schedule).
- * The returned array is shared — callers must not modify it.
+ * The returned array is shared - callers must not modify it.
  */
 const fetchAvailability = (vetId, { fresh = false } = {}) =>
   fresh ? loadAvailability(vetId) : cache.getOrLoad(keys.vetAvailability(vetId), TTL.VETS, () => loadAvailability(vetId));

@@ -1,17 +1,17 @@
 import React, { useState } from "react";
-import { View, Text, StyleSheet, Alert, Switch, Platform } from "react-native";
+import { View, Text, StyleSheet, Alert, Switch, Platform, Linking, Share } from "react-native";
 import * as Application from "expo-application";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
 import { getErrorMessage } from "../api/axiosClient";
 import { PendingSyncBanner } from "../components/PendingSyncBanner";
-import { useNotificationInbox } from "../hooks/useNotificationInbox";
 import { useAppUpdate } from "../hooks/useAppUpdate";
 import { useServerAddress } from "../hooks/useServerAddress";
-import { checkForUpdate, openSheet } from "../services/appUpdate";
 import { displayAddress } from "../services/serverAddress";
 import ServerAddressSheet from "../components/ServerAddressSheet";
+import { clearQueryCache } from "../utils/queryCache";
+import { useDevToolsVisible } from "../utils/devTools";
 import {
   Screen,
   ScreenHeader,
@@ -23,6 +23,7 @@ import {
   SectionTitle,
   PawIcon,
   PawSpinner,
+  TabFocusBurst,
   FadeInView,
   fadeIn,
   useEntranceAllowed,
@@ -30,6 +31,9 @@ import {
 } from "../ui";
 
 // Role → label, icon and pastel for the badge.
+const REPO_URL = "https://github.com/MoeezHyper/Animal-Rescue-and-Care";
+// Debug builds and the iOS emulator test build only (see MainNavigator).
+
 const ROLE_META = {
   user: { label: "Pet Owner", icon: "paw", tone: "mint", emoji: "🐾" },
   vet: { label: "Veterinarian", icon: "medkit", tone: "sky", emoji: "🩺" },
@@ -39,28 +43,97 @@ const ROLE_META = {
 
 export default function ProfileScreen({ navigation }) {
   const { theme, type, radius, isDark, toggleTheme } = useTheme();
-  const { user, role, logout } = useAuth();
+  const devTools = useDevToolsVisible();
+  const { user, role, logout, sendPasswordResetEmail } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
-  // Unread count for the Notifications row (no polling here).
-  const { unreadCount: unread } = useNotificationInbox();
+  const [sendingReset, setSendingReset] = useState(false);
   // The avatar fades in with the identity card, on the screen's first load only.
   const entranceOk = useEntranceAllowed();
   const toast = useToast();
-  // In-app updater (Android release builds) + the runtime backend address.
+  // In-app updater state (Android release builds) for the About row.
   const update = useAppUpdate();
+  // Runtime backend address: a developer tool, shown only in debug/test builds.
   const server = useServerAddress();
   const [serverOpen, setServerOpen] = useState(false);
 
-  const handleLogout = async () => {
+  const signOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
     try {
       await logout();
       // On success this screen unmounts (navigator switches to Login).
     } catch (err) {
-      Alert.alert("Sign Out Failed", getErrorMessage(err, "Could not sign out. Please try again."));
+      Alert.alert("Couldn't sign out", getErrorMessage(err, "Please try again."));
       setSigningOut(false);
     }
+  };
+
+  // Ask first: signing out also clears this phone's reminders for the account.
+  const handleLogout = () => {
+    if (signingOut) return;
+    Alert.alert(
+      "Sign out?",
+      role === "user" ? "Reminders on this phone stop until you sign in again." : undefined,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Sign out", style: "destructive", onPress: signOut },
+      ],
+    );
+  };
+
+  // Password change goes through the same email link as "Forgot password",
+  // so it also works for accounts created with Google.
+  const handleChangePassword = () => {
+    if (sendingReset || !user?.email) return;
+    Alert.alert(
+      "Change password",
+      `We'll email a link to ${user.email} so you can set a new password.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Send link",
+          onPress: async () => {
+            setSendingReset(true);
+            try {
+              await sendPasswordResetEmail(user.email);
+              toast.success("Check your email for the link to set a new password.");
+            } catch (err) {
+              toast.error(getErrorMessage(err, "Couldn't send the email. Please try again."));
+            } finally {
+              setSendingReset(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleClearCache = () => {
+    Alert.alert(
+      "Clear cached data?",
+      "Saved copies of lists and dashboards on this phone are removed and loaded again from the server. Your account and records are not affected.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear",
+          style: "destructive",
+          onPress: async () => {
+            await clearQueryCache();
+            toast.success("Cached data cleared");
+          },
+        },
+      ],
+    );
+  };
+
+  const handleShare = () => {
+    Share.share({
+      message: `Help animals near you with the Integrated Animal Welfare and Rescue System app: ${REPO_URL}/releases/latest`,
+    }).catch(() => {});
+  };
+
+  const handleReportProblem = () => {
+    Linking.openURL(`${REPO_URL}/issues/new`).catch(() => toast.error("Couldn't open the browser."));
   };
 
   const fullName =
@@ -70,46 +143,25 @@ export default function ProfileScreen({ navigation }) {
     "User";
 
   const versionName = update.installed?.versionName || Application.nativeApplicationVersion || "1.0.0";
-  const versionCode = update.installed?.versionCode ?? Application.nativeBuildVersion;
-  const versionText = `${versionName}${versionCode ? ` (${versionCode})` : ""}`;
-  const updateStatus = (() => {
-    if (!update.enabled) {
-      if (__DEV__) return "Development build";
-      return Platform.OS === "android" ? "Updates aren't available in this build" : null;
-    }
-    if (update.checking) return "Checking…";
-    const m = update.manifest;
+  const updateNote = (() => {
+    if (!update.enabled) return null;
+    if (update.checking) return "Checking...";
     switch (update.phase) {
-      case "downloading": {
-        const p = update.progress;
-        return `Downloading update ${p ? Math.floor((p.written / (p.total || 1)) * 100) : 0}%`;
-      }
+      case "downloading":
       case "verifying":
-        return "Checking the download…";
+        return "Downloading update";
       case "ready":
       case "needsPermission":
         return "Update ready to install";
-      case "installing":
-        return "Installing…";
       case "available":
-        return m ? `Update available: v${m.versionName}` : "Update available";
+        return update.manifest ? `Update available: v${update.manifest.versionName}` : "Update available";
       case "upToDate":
         return "Up to date";
       default:
-        return update.lastResult === "error" ? "Couldn't check. Tap to try again" : "Check for updates";
+        return null;
     }
   })();
-  const onVersionPress = async () => {
-    if (update.manifest && ["available", "downloading", "verifying", "ready", "needsPermission"].includes(update.phase)) {
-      openSheet();
-      return;
-    }
-    if (update.checking) return;
-    const res = await checkForUpdate({ manual: true });
-    if (res.status === "available") openSheet();
-    else if (res.status === "upToDate") toast.success(`You're up to date (v${res.versionName || versionName}).`);
-    else if (res.message) toast.error(res.message);
-  };
+  const updatePending = ["available", "downloading", "verifying", "ready", "needsPermission"].includes(update.phase);
 
   const rawRole = role;
   const meta = ROLE_META[rawRole] || ROLE_META.user;
@@ -131,7 +183,10 @@ export default function ProfileScreen({ navigation }) {
               <PawIcon size={30} color={p.fg} heart />
             </View>
             <Animated.View entering={entranceOk ? fadeIn(80) : undefined}>
-              <Avatar name={fullName} size={84} tone={meta.tone} ring />
+              {/* Friendly wave + sparkle ring each time the Profile tab opens. */}
+              <TabFocusBurst kind="profile">
+                <Avatar name={fullName} size={84} tone={meta.tone} ring />
+              </TabFocusBurst>
             </Animated.View>
             <Text style={[type.h2, styles.center, { color: theme.text, marginTop: 12 }]} numberOfLines={2}>
               {fullName}{' '}
@@ -155,6 +210,17 @@ export default function ProfileScreen({ navigation }) {
             <ListRow icon="mail-outline" tone="sky" title="Email" subtitle={user?.email || "-"} />
             <Divider inset />
             <ListRow emoji={meta.emoji} tone={meta.tone} title="Role" subtitle={displayRole} />
+            <Divider inset />
+            <ListRow
+              icon="key-outline"
+              tone="butter"
+              title="Change password"
+              subtitle="We'll email you a secure link"
+              chevron
+              disabled={sendingReset || !user?.email}
+              right={sendingReset ? <PawSpinner size={16} color={theme.primary} /> : undefined}
+              onPress={handleChangePassword}
+            />
           </Card>
         </FadeInView>
 
@@ -162,16 +228,6 @@ export default function ProfileScreen({ navigation }) {
         <SectionTitle title="Preferences" icon="options-outline" />
         <FadeInView index={2}>
           <Card padding={4}>
-            <ListRow
-              icon="notifications-outline"
-              tone="butter"
-              title="Notifications"
-              subtitle={unread ? `${unread} unread` : "You're all caught up"}
-              chevron
-              accessibilityLabel={unread ? `Notifications, ${unread} unread` : "Notifications, you're all caught up"}
-              onPress={() => navigation.navigate("HomeTab", { screen: "Notifications", initial: false })}
-            />
-            <Divider inset />
             <ListRow
               icon={isDark ? "moon" : "sunny-outline"}
               tone={isDark ? "lavender" : "butter"}
@@ -188,34 +244,63 @@ export default function ProfileScreen({ navigation }) {
                 />
               }
             />
+          </Card>
+        </FadeInView>
+
+        {/* App & support */}
+        <SectionTitle title="App & support" icon="apps-outline" />
+        <FadeInView index={3}>
+          <Card padding={4}>
+            <ListRow
+              icon="information-circle-outline"
+              tone="mint"
+              title="About & updates"
+              subtitle={updateNote ? `Version ${versionName} · ${updateNote}` : `Version ${versionName}`}
+              right={updatePending ? <Badge label="New" tone="peach" size="sm" /> : undefined}
+              chevron
+              accessibilityLabel={`About and updates. Version ${versionName}${updateNote ? `. ${updateNote}` : ""}`}
+              onPress={() => navigation.navigate("AppInfo")}
+            />
+            {Platform.OS === "android" ? (
+              <>
+                <Divider inset />
+                <ListRow
+                  icon="share-social-outline"
+                  tone="sky"
+                  title="Share the app"
+                  subtitle="Invite friends to help animals"
+                  chevron
+                  onPress={handleShare}
+                />
+              </>
+            ) : null}
             <Divider inset />
             <ListRow
-              icon="server-outline"
-              tone="sky"
-              title="Server address"
-              subtitle={`${displayAddress(server.url)} · ${server.isDefault ? "Default" : "Custom"}`}
+              icon="bug-outline"
+              tone="rose"
+              title="Report a problem"
+              subtitle="Tell us what went wrong"
               chevron
-              accessibilityLabel={`Server address, ${displayAddress(server.url)}, ${server.isDefault ? "default" : "custom"}. Change`}
-              onPress={() => setServerOpen(true)}
+              onPress={handleReportProblem}
             />
             <Divider inset />
             <ListRow
-              icon="cloud-download-outline"
-              tone="mint"
-              title="App version"
-              subtitle={updateStatus ? `${versionText} · ${updateStatus}` : versionText}
-              chevron={update.enabled}
-              accessibilityLabel={`App version ${versionText}${updateStatus ? `. ${updateStatus}` : ""}`}
-              onPress={update.enabled ? onVersionPress : undefined}
+              icon="trash-bin-outline"
+              tone="peach"
+              title="Clear cached data"
+              subtitle="Reload lists fresh from the server"
+              chevron
+              onPress={handleClearCache}
             />
           </Card>
         </FadeInView>
 
-        {/* Developer tools (debug builds and the iOS emulator test build, see MainNavigator) */}
-        {(__DEV__ || process.env.EXPO_PUBLIC_SELFTEST === "1") && (
+        {/* Developer tools: iOS emulator test build, or a debug build after
+            tapping the version 5 times on About & updates (utils/devTools). */}
+        {devTools && (
           <>
             <SectionTitle title="Developer" icon="construct-outline" />
-            <FadeInView index={3}>
+            <FadeInView index={4}>
               <Card padding={4}>
                 <ListRow
                   icon="flask-outline"
@@ -224,17 +309,26 @@ export default function ProfileScreen({ navigation }) {
                   subtitle="Run every model on the bundled samples"
                   onPress={() => navigation?.navigate("HomeTab", { screen: "OnDeviceSelfTest" })}
                 />
+                <Divider inset />
+                <ListRow
+                  icon="server-outline"
+                  tone="sky"
+                  title="Server address"
+                  subtitle={`${displayAddress(server.url)} · ${server.isDefault ? "Default" : "Custom"}`}
+                  chevron
+                  onPress={() => setServerOpen(true)}
+                />
               </Card>
             </FadeInView>
           </>
         )}
 
         {/* Sign out */}
-        <FadeInView index={4}>
+        <FadeInView index={5}>
           <Card padding={4} style={styles.signOut}>
             <ListRow
               icon="log-out-outline"
-              title={signingOut ? "Signing out…" : "Sign Out"}
+              title={signingOut ? "Signing out..." : "Sign out"}
               danger
               disabled={signingOut}
               chevron={false}
@@ -254,7 +348,7 @@ export default function ProfileScreen({ navigation }) {
           <Text style={[type.caption, styles.center, { color: theme.textMuted }]}>Made with 💚 for every paw{' '}</Text>
         </View>
       </Screen>
-      <ServerAddressSheet visible={serverOpen} onClose={() => setServerOpen(false)} />
+      {devTools ? <ServerAddressSheet visible={serverOpen} onClose={() => setServerOpen(false)} /> : null}
     </View>
   );
 }

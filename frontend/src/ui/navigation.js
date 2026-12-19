@@ -1,4 +1,4 @@
-// Navigation styling presets (no routes here — navigators own those).
+// Navigation styling presets (no routes here; navigators own those).
 //
 // Transitions run on the native driver (React Navigation's Animated with
 // useNativeDriver), are gesture-friendly springs that settle in ~300 ms, and
@@ -6,7 +6,7 @@
 //   stacks  → iOS-style slide from the right (swipe-back on iOS)
 //   sheets  → forms slide up from the bottom (swipe-down on iOS)
 //   fade    → results / receipts fade in with a very slight scale-up (0.97 → 1)
-//   tabs    → 150 ms cross-fade between tabs
+//   tabs    → switch instantly (no cross-fade, see useTransitionOptions)
 // Navigators should use `useTransitionOptions()` (live Reduce Motion); the
 // static exports below are kept for compatibility.
 import { useEffect, useMemo, useState } from 'react';
@@ -116,7 +116,11 @@ export function useTransitionOptions(theme) {
       stack: buildStackScreenOptions(theme, { reduceMotion }),
       sheet: reduceMotion ? REDUCED : SHEET,
       fade: reduceMotion ? REDUCED : FADE,
-      tabs: { animation: reduceMotion ? 'none' : 'fade' },
+      // No tab cross-fade: bottom-tabs drives it with a native Animated value,
+      // and a tab coming back from a detached/frozen state could keep opacity 0
+      // (a blank screen until the user switched tabs again). Screens have their
+      // own entrance animations, so tabs simply swap instantly.
+      tabs: { animation: 'none' },
     }),
     [theme, reduceMotion],
   );

@@ -22,29 +22,8 @@ import {
 } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
 
-const ROLES = [
-  {
-    key: "user",
-    label: "Pet Owner",
-    icon: "paw",
-    tone: "mint",
-    desc: "Track your pet's health, nutrition, and vaccinations",
-  },
-  {
-    key: "vet",
-    label: "Veterinarian",
-    icon: "medkit",
-    tone: "sky",
-    desc: "Manage appointments and provide medical care",
-  },
-  {
-    key: "ngo",
-    label: "NGO Worker",
-    icon: "business",
-    tone: "peach",
-    desc: "Coordinate rescues and manage adoption listings",
-  },
-];
+// Shared with Create account, so both screens describe roles the same way.
+import { ROLES } from "./roles";
 
 // Full-width selectable role card: fill + border cross-fade and the radio dot
 // eases in when chosen (no pop).
@@ -99,14 +78,15 @@ function RoleCard({ role, selected, onPress, index, disabled }) {
 
 export default function RoleSelectionScreen() {
   const { theme, type } = useTheme();
-  const { confirmGoogleRole, logout } = useAuth();
-  const [selectedRole, setSelectedRole] = useState(null);
+  const { confirmGoogleRole, logout, pendingRole } = useAuth();
+  // The role tapped on Create account before Google, if any. Nothing otherwise.
+  const [selectedRole, setSelectedRole] = useState(pendingRole ?? null);
   const [loading, setLoading] = useState(false);
   const busyRef = useRef(false);
 
   const handleContinue = async () => {
     if (!selectedRole) {
-      Alert.alert("Select a Role", "Please choose your role to continue.");
+      Alert.alert("Pick a role", "Choose how you'll use the app to continue.");
       return;
     }
     if (busyRef.current) return;
@@ -115,7 +95,7 @@ export default function RoleSelectionScreen() {
     try {
       await confirmGoogleRole(selectedRole);
     } catch (err) {
-      Alert.alert("Error", getErrorMessage(err, "Failed to set role. Please retry."));
+      Alert.alert("Couldn't save your role", getErrorMessage(err, "Please try again."));
     } finally {
       busyRef.current = false;
       setLoading(false);
@@ -137,13 +117,13 @@ export default function RoleSelectionScreen() {
             style={[type.h1, styles.center, { color: theme.text }]}
             accessibilityRole="header"
           >
-            Almost There!
+            Almost there
           </Animated.Text>
           <Animated.Text
             entering={enter(80)}
             style={[type.body, styles.center, styles.subtitle, { color: theme.textSecondary }]}
           >
-            Tell us how you'll be using the Integrated Animal Welfare and Rescue System
+            Tell us how you'll use the app
           </Animated.Text>
         </View>
 
@@ -181,7 +161,7 @@ export default function RoleSelectionScreen() {
 
         <Pressable
           onPress={() =>
-            logout().catch((err) => Alert.alert("Error", getErrorMessage(err)))
+            logout().catch((err) => Alert.alert("Couldn't sign out", getErrorMessage(err)))
           }
           disabled={loading}
           hitSlop={8}

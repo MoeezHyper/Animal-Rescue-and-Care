@@ -6,7 +6,7 @@ const cache = require('../utils/cache');
 const { TTL, keys } = require('../utils/cacheKeys');
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Module 8 — Street Animal Reporting & Rescue Coordination
+// Module 8 - Street Animal Reporting & Rescue Coordination
 // ─────────────────────────────────────────────────────────────────────────────
 
 const STATUSES = ['pending', 'in_progress', 'resolved', 'closed'];
@@ -15,8 +15,8 @@ const URGENCY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
 
 // Allowed status transitions. Some need a note explaining why.
 //   pending → in_progress → resolved → closed
-//   pending → closed           (invalid / duplicate report — note required)
-//   resolved → in_progress     (reopen — note required)
+//   pending → closed           (invalid / duplicate report - note required)
+//   resolved → in_progress     (reopen - note required)
 const TRANSITIONS = {
   pending: ['in_progress', 'closed'],
   in_progress: ['resolved'],
@@ -61,7 +61,7 @@ const haversineKm = (lat1, lng1, lat2, lng2) => {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
 };
 
-// Append a row to the coordination log. Never throws — the log is secondary to
+// Append a row to the coordination log. Never throws - the log is secondary to
 // the main write, so a failure here is logged rather than surfaced.
 const logUpdate = async (reportId, userId, status, note) => {
   const { error } = await supabase
@@ -312,7 +312,7 @@ const trackReport = async (req, res) => {
   }
 };
 
-// Loads a report for a write action (no visibility filtering — callers check).
+// Loads a report for a write action (no visibility filtering - callers check).
 const loadForWrite = async (id) => {
   if (!isUuid(id)) return null;
   const { data, error } = await supabase
@@ -431,7 +431,7 @@ const assignReport = async (req, res) => {
     const text = assigneeId === req.user.id
       ? `Case accepted by ${assigneeName || 'rescuer'}`
       : `Case assigned to ${assigneeName || 'rescuer'}`;
-    await logUpdate(report.id, req.user.id, 'in_progress', note ? `${text} — ${note}` : text);
+    await logUpdate(report.id, req.user.id, 'in_progress', note ? `${text}: ${note}` : text);
 
     res.json({ success: true, report: await reloadDetail(report.id) });
   } catch (err) {
@@ -470,7 +470,7 @@ const addReportNote = async (req, res) => {
   }
 };
 
-// ── GET /api/reports/rescuers (admin) — NGO users a case can be assigned to ──
+// ── GET /api/reports/rescuers (admin) - NGO users a case can be assigned to ──
 const getRescuers = async (req, res) => {
   try {
     // Admin-only, same for every admin; dropped when someone becomes an NGO user.

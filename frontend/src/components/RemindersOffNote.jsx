@@ -25,7 +25,7 @@ export function RemindersOffNote({ enabled = true, channelId, style }) {
         <View style={styles.row}>
           <Ionicons name="notifications-off-outline" size={18} color={p.fg} />
           <Text style={[type.small, styles.flex, { color: theme.text }]}>
-            Reminders are off — turn on notifications in Settings
+            Reminders are off. Turn on notifications in Settings
           </Text>
           <Button
             title="Open Settings"

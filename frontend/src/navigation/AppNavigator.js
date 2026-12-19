@@ -49,7 +49,7 @@ const isResetFlowUrl = (url) => {
 
 // Linking.getInitialURL() keeps returning the launch URL for the whole process.
 // AppNavigator remounts when the ErrorBoundary's "Try again" is used, so the
-// launch URL (e.g. a password-recovery link) must only be acted on once —
+// launch URL (e.g. a password-recovery link) must only be acted on once -
 // otherwise a signed-in user would be sent to Reset Password again.
 let launchUrlRouted = false;
 let launchUrlLinked = false;

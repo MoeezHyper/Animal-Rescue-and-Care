@@ -10,7 +10,8 @@
 //
 // Props
 //   scroll (true)        ScrollView vs plain View
-//   refreshing/onRefresh pull-to-refresh (tinted brand green)
+//   refreshing/onRefresh pull-to-refresh with the cute paw bubble (PawRefresh.jsx);
+//                        refreshOffset moves the bubble down (default: below the safe top)
 //   pattern (false)      faint paw-print background
 //   padded (true)        horizontal padding = space.screen (20)
 //   edges (['top'])      which safe-area edges to pad. Tab screens: ['top'] (the
@@ -18,11 +19,13 @@
 //   keyboard (true)      KeyboardAvoidingView on iOS (Android resizes natively)
 //   header / footer      fixed nodes above / below the scrolling area
 //   contentContainerStyle, style, scrollRef, scrollProps (passed to ScrollView)
-import React from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useRef } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { PawPattern } from './Paw';
+import { RefreshScrollView } from './PawRefresh';
+import { useKeyboardAutoScroll } from './keyboardScroll';
 
 // contentContainerStyle for FlatList/SectionList screens.
 export function useScreenPadding({ edges = ['top'], padded = true, extraBottom = 0 } = {}) {
@@ -40,6 +43,7 @@ export function Screen({
   scroll = true,
   refreshing,
   onRefresh,
+  refreshOffset,
   pattern = false,
   padded = true,
   edges = ['top'],
@@ -58,39 +62,58 @@ export function Screen({
   const padBottom = edges.includes('bottom') ? insets.bottom : 0;
   const hasFixedHeader = !!header;
   // Lists (scroll={false}) pad their own content, so they run under the status bar too.
-  const statusBarHeight = Platform.OS === 'ios' && !hasFixedHeader ? (scroll ? padTop : insets.top) : 0;
+  // Both platforms draw edge-to-edge, so scrolled content would run under the
+  // clock and battery icons without this backing strip.
+  // A screen that paints its own background (style backgroundColor
+  // 'transparent' over a gradient, e.g. Welcome) keeps it under the clock.
+  const ownBackground = StyleSheet.flatten(style)?.backgroundColor === 'transparent';
+  const statusBarHeight = !hasFixedHeader && !ownBackground ? (scroll ? padTop : insets.top) : 0;
 
+  // Scroll the focused field above the keyboard (and make room for it on Android).
+  const ownScrollRef = useRef(null);
+  const setScrollRef = useCallback(
+    (node) => {
+      ownScrollRef.current = node;
+      if (typeof scrollRef === 'function') scrollRef(node);
+      else if (scrollRef) scrollRef.current = node;
+    },
+    [scrollRef],
+  );
+  const keyboardPad = useKeyboardAutoScroll(ownScrollRef, { enabled: scroll });
+
+  const ScrollComp = onRefresh ? RefreshScrollView : ScrollView;
+  const refreshProps = onRefresh
+    ? { refreshing: !!refreshing, onRefresh, refreshOffset: refreshOffset ?? (hasFixedHeader ? 0 : padTop) }
+    : null;
   const content = scroll ? (
-    <ScrollView
-      ref={scrollRef}
+    <ScrollComp
+      ref={setScrollRef}
+      {...refreshProps}
       style={styles.flex}
       contentContainerStyle={[
         {
           paddingHorizontal: padded ? space.screen : 0,
           paddingTop: hasFixedHeader ? space.sm : padTop + space.md,
-          paddingBottom: (footer ? space.lg : padBottom + space.xxxl),
+          paddingBottom: footer ? space.lg : padBottom + space.xxxl,
           flexGrow: 1,
         },
         contentContainerStyle,
+        // Room to scroll the last fields above the keyboard (Android), on top
+        // of whatever bottom padding the screen asked for.
+        keyboardPad > 0
+          ? {
+              paddingBottom:
+                (StyleSheet.flatten(contentContainerStyle)?.paddingBottom ?? (footer ? space.lg : padBottom + space.xxxl)) +
+                keyboardPad,
+            }
+          : null,
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
-      refreshControl={
-        onRefresh ? (
-          <RefreshControl
-            refreshing={!!refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.primary}
-            colors={[theme.primary]}
-            progressBackgroundColor={theme.surface}
-            progressViewOffset={hasFixedHeader ? 0 : padTop}
-          />
-        ) : undefined
-      }
       {...scrollProps}
     >
       {children}
-    </ScrollView>
+    </ScrollComp>
   ) : (
     <View
       style={[

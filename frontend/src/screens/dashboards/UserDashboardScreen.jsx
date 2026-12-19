@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { View, Text, StyleSheet, Pressable, ScrollView } from "react-native";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
@@ -31,6 +31,9 @@ import { DashboardHero, VaccineBadge, greetingFor, mascotForSpecies } from "./Da
 import { NotificationBell } from "../../components/NotificationBell";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
+import { CHECK_ORDER, CHECKS, isAiPet, openChooser, openScan } from "../ai/checks";
+import { CheckIcon } from "../ai/aiUi";
+import { needsAttention, petVaccineStatus } from "../../utils/petStatus";
 const EMPTY_LIST = [];
 
 const MONTH_NAMES = [
@@ -40,19 +43,8 @@ const MONTH_NAMES = [
 // "Sunday, 13 December" for the hero.
 const todayLabel = (d = new Date()) => `${DAY_NAMES[d.getDay()]}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
 
-// The three AI checks in the featured card (same screens the old tiles opened).
-const AI_CHECKS = [
-  { label: "Mood", icon: "mic-outline", screen: "EmotionDetection", a11y: "Mood, emotion detection from a sound clip" },
-  { label: "Eyes", icon: "eye-outline", screen: "EyeDisease", a11y: "Eyes, eye disease detection from a photo" },
-  { label: "Breed", icon: "dog", family: "mci", screen: "BreedDetection", a11y: "Breed detection from a photo" },
-];
-
-// Per-pet vaccine status → small badge on the pet card.
-const PET_HEALTH = {
-  overdue: { label: "Overdue", tone: "rose", icon: "alert-circle" },
-  due: { label: "Vaccine due", tone: "butter", icon: "medkit" },
-  ok: { label: "Up to date", tone: "mint", icon: "checkmark-circle" },
-};
+// The three AI checks in the featured card: Mood, Eye and Breed check.
+const AI_CHECKS = CHECK_ORDER.map((k) => CHECKS[k]);
 
 const PET_CARD_WIDTH = 132;
 
@@ -94,7 +86,7 @@ function AddPetCard({ index, onPress }) {
         onPress={onPress}
         {...handlers}
         accessibilityRole="button"
-        accessibilityLabel="Add a pet"
+        accessibilityLabel="Add pet"
         style={[
           styles.addCard,
           { borderColor: theme.primarySoft, backgroundColor: theme.primaryLight, borderRadius: radius.lg },
@@ -111,22 +103,21 @@ function AddPetCard({ index, onPress }) {
 }
 
 // One of the three equal options inside the featured AI card.
-function CheckOption({ check, onPress }) {
+function CheckOption({ check, petName, onPress }) {
   const { theme, type, radius } = useTheme();
   const { animatedStyle, handlers } = usePressScale(0.96);
   const fg = theme.pastel.lavender.fg;
-  const Icon = check.family === "mci" ? MaterialCommunityIcons : Ionicons;
   return (
     <AnimatedPressable
       onPress={onPress}
       {...handlers}
       accessibilityRole="button"
-      accessibilityLabel={check.a11y}
+      accessibilityLabel={petName ? `${check.name} for ${petName}` : `${check.name}, pick who it's for`}
       style={[styles.checkOption, { backgroundColor: theme.surface, borderRadius: radius.md }, animatedStyle]}
     >
-      <Icon name={check.icon} size={24} color={fg} />
+      <CheckIcon check={check.key} size={24} color={fg} />
       <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={1}>
-        {check.label}{' '}
+        {check.name}{' '}
       </Text>
     </AnimatedPressable>
   );
@@ -209,20 +200,25 @@ export default function UserDashboardScreen({ navigation }) {
     user?.name ||
     "Friend";
   const greeting = greetingFor();
+  // "Due" counts only what needs doing now (overdue, due soon, not started);
+  // vaccines dated later in the month are "coming up" (same split as Vaccinations).
   const overdueCount = upcoming.filter((v) => v.status === "overdue").length;
+  const dueCount = upcoming.filter(needsAttention).length;
+  const comingCount = upcoming.length - dueCount;
   const hasOverdue = overdueCount > 0;
-  const vaccTone = hasOverdue ? "rose" : "butter";
+  const vaccTone = hasOverdue ? "rose" : dueCount > 0 ? "butter" : "mint";
   const vp = theme.pastel[vaccTone];
   const sky = theme.pastel.sky;
   const lavender = theme.pastel.lavender;
+  const comingText = `${comingCount} coming up`;
+  let vaccCardTitle = comingText;
+  if (dueCount > 0) {
+    vaccCardTitle = dueCount === 1 ? "1 vaccine due" : `${dueCount} vaccines due`;
+    if (comingCount > 0) vaccCardTitle += ` · ${comingText}`;
+  }
 
-  // Worst vaccine state per pet (only once the vaccines list has loaded).
-  const vaccByPet = {};
-  upcoming.forEach((v) => {
-    if (v.pet_id == null) return;
-    vaccByPet[v.pet_id] = vaccByPet[v.pet_id] === "overdue" || v.status === "overdue" ? "overdue" : "due";
-  });
-  const healthFor = (pet) => (vaccQ.hasData ? PET_HEALTH[vaccByPet[pet.id] || "ok"] : null);
+  // Vaccine badge per pet (only once the vaccines list has loaded).
+  const healthFor = (pet) => petVaccineStatus(vaccQ.hasData ? upcoming : null, pet.id);
 
   const openPet = (pet) =>
     navigation.navigate("PetDetail", {
@@ -233,13 +229,17 @@ export default function UserDashboardScreen({ navigation }) {
       petAvatar: pet.avatar_url || null,
     });
   const openPets = () => navigation.navigate("PetHealth");
-  const addPet = () => navigation.navigate("PetHealth", { openAdd: true });
+  const addPet = () => navigation.navigate("AddPet");
 
   const firstPet = pets[0];
+  // The AI card only talks about cats and dogs (the checks support no other
+  // species), so a rabbit added last never becomes "Check on Hopper".
+  const aiPets = pets.filter(isAiPet);
+  const aiPet = aiPets[0] || null;
+  const runCheck = (k) => (aiPet ? openScan(navigation, { check: k, pet: aiPet }) : openChooser(navigation, { check: k }));
 
   // Hero bubble: the owner's own pet instead of a stock cartoon. The first pet
-  // in the list (the API returns the most recently added first; the same pet
-  // the AI card below talks about) — photo if it has one, otherwise the
+  // in the list (the API returns the most recently added first) - photo if it has one, otherwise the
   // mascot for its species; no pets → the brand paw. Empty while the pets
   // request is still loading, so the bubble never flips dog → photo.
   const heroPet = petsSettled ? firstPet || null : null;
@@ -249,11 +249,11 @@ export default function UserDashboardScreen({ navigation }) {
   const vetSubtitle = nextAppt ? `Next: ${formatDateTime(nextAppt.appointment_date)}` : "Book a check-up";
   let vaccSubtitle = "Shots and boosters";
   if (vaccQ.hasData && pets.length > 0) {
-    if (upcoming.length === 0) vaccSubtitle = "All up to date";
-    else if (hasOverdue && overdueCount < upcoming.length)
-      vaccSubtitle = `${overdueCount} overdue · ${upcoming.length - overdueCount} due`;
-    else if (hasOverdue) vaccSubtitle = `${overdueCount} overdue`;
-    else vaccSubtitle = `${upcoming.length} due`;
+    const parts = [];
+    if (overdueCount > 0) parts.push(`${overdueCount} overdue`);
+    if (dueCount - overdueCount > 0) parts.push(`${dueCount - overdueCount} due`);
+    if (comingCount > 0) parts.push(comingText);
+    vaccSubtitle = parts.length ? parts.join(" · ") : "All up to date";
   }
 
   const showPetsSection = !loadError || pets.length > 0;
@@ -261,6 +261,7 @@ export default function UserDashboardScreen({ navigation }) {
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
       <DashboardHero
+        celebrate="home"
         kicker={`${greeting.text} ${greeting.emoji}`}
         title={displayName}
         subtitle={todayLabel()}
@@ -337,34 +338,48 @@ export default function UserDashboardScreen({ navigation }) {
             onPress={openPets}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Open pet health dashboard"
+            accessibilityLabel="Open Pet health"
             style={({ pressed }) => [
               styles.pill,
               { backgroundColor: theme.surface, opacity: pressed ? 0.7 : 1 },
             ]}
           >
-            <Text style={[type.caption, { color: lavender.fg }]}>Dashboard{' '}</Text>
+            <Text style={[type.caption, { color: lavender.fg }]}>Pet health{' '}</Text>
             <Ionicons name="chevron-forward" size={13} color={lavender.fg} />
           </Pressable>
         </View>
         <View style={styles.row}>
-          {firstPet ? (
-            <Avatar uri={firstPet.avatar_url} name={firstPet.name} species={firstPet.species} size={44} />
+          {aiPet ? (
+            <Avatar uri={aiPet.avatar_url} name={aiPet.name} species={aiPet.species} size={44} />
           ) : (
             <View style={[styles.iconBubble, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
               <Ionicons name="pulse" size={22} color={lavender.fg} />
             </View>
           )}
           <Text style={[type.h2, styles.flex, { color: theme.text }]} numberOfLines={2} accessibilityRole="header">
-            {firstPet ? `Check on ${firstPet.name}` : "Run a health check"}
+            {aiPet ? `Check on ${aiPet.name}` : "Run a health check"}
           </Text>
+          {aiPets.length > 1 ? (
+            <Pressable
+              onPress={() => openChooser(navigation)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Check a different pet"
+              style={({ pressed }) => [
+                styles.pill,
+                { backgroundColor: theme.surface, opacity: pressed ? 0.7 : 1 },
+              ]}
+            >
+              <Text style={[type.caption, { color: lavender.fg }]}>Change{' '}</Text>
+            </Pressable>
+          ) : null}
         </View>
         <Text style={[type.small, styles.featuredCopy, { color: theme.textSecondary }]}>
-          Mood listens to a short sound clip; Eyes and Breed work from a photo.
+          Mood check uses a short sound. Eye and Breed checks use a photo.
         </Text>
         <View style={styles.checkRow}>
           {AI_CHECKS.map((check) => (
-            <CheckOption key={check.screen} check={check} onPress={() => navigation.navigate(check.screen)} />
+            <CheckOption key={check.key} check={check} petName={aiPet?.name} onPress={() => runCheck(check.key)} />
           ))}
         </View>
       </Card>
@@ -389,7 +404,7 @@ export default function UserDashboardScreen({ navigation }) {
                 Vet visit · {relativeLabel(a.appointment_date)}
               </Text>
               <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>
-                {a.pets?.name || "Your pet"} with Dr. {a.vet?.name || "—"}
+                {a.pets?.name || "Your pet"} with Dr. {a.vet?.name || "-"}
               </Text>
               <Text style={[type.small, { color: theme.textSecondary }]}>
                 {formatDateTime(a.appointment_date)}
@@ -400,16 +415,20 @@ export default function UserDashboardScreen({ navigation }) {
         </Card>
       ))}
 
-      {/* Vaccines due (Module 10): overdue, due within 30 days, never started */}
+      {/* Vaccines (Module 10): due now (overdue, due soon, not started) and coming up this month */}
       {upcoming.length > 0 && (
         <FadeInView index={soonAppts.length}>
           <Card tint={vaccTone}>
             <View style={styles.vaccHeader}>
               <View style={[styles.iconBubbleSm, { backgroundColor: theme.surface, borderRadius: radius.sm }]}>
-                <Ionicons name={hasOverdue ? "alert-circle" : "medkit"} size={18} color={vp.fg} />
+                <Ionicons
+                  name={hasOverdue ? "alert-circle" : dueCount > 0 ? "medkit" : "calendar-outline"}
+                  size={18}
+                  color={vp.fg}
+                />
               </View>
-              <Text style={[type.title, styles.flex, { color: theme.text }]}>
-                {upcoming.length === 1 ? "1 vaccine due" : `${upcoming.length} vaccines due`}
+              <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>
+                {vaccCardTitle}
               </Text>
               <Pressable
                 onPress={() => navigation.navigate("Vaccination")}
@@ -428,7 +447,13 @@ export default function UserDashboardScreen({ navigation }) {
             {upcoming.slice(0, 3).map((v) => (
               <Pressable
                 key={v.id}
-                onPress={() => navigation.navigate("Vaccination", { petId: v.pet_id, petName: v.pet_name })}
+                onPress={() =>
+                  navigation.navigate("Vaccination", {
+                    petId: v.pet_id,
+                    petName: v.pet_name || v.pets?.name,
+                    vaccineKey: v.vaccine_key,
+                  })
+                }
                 accessibilityRole="button"
                 accessibilityLabel={`${v.pet_name || v.pets?.name} ${v.vaccine_name}`}
                 style={({ pressed }) => [
@@ -444,7 +469,7 @@ export default function UserDashboardScreen({ navigation }) {
                   <Text style={[type.caption, { color: theme.textSecondary }]}>
                     {v.next_due_date
                       ? `${formatYmd(v.next_due_date)} · ${dueLabel(v.days_until)}`
-                      : "No record yet — start now"}
+                      : "Not started"}
                   </Text>
                 </View>
                 <VaccineBadge status={v.status} />
@@ -498,18 +523,18 @@ export default function UserDashboardScreen({ navigation }) {
           icon="nutrition-outline"
           tone="peach"
           title="Nutrition"
-          subtitle="Meals & calories"
+          subtitle="Meals and daily goal"
           onPress={() => navigation.navigate("Nutrition")}
-          accessibilityLabel="Nutrition, meals and calories"
+          accessibilityLabel="Nutrition, meals and daily goal"
         />
         <Divider inset />
         <ListRow
           icon="document-text-outline"
           tone="sky"
           title="Medical records"
-          subtitle="Scan & store vet reports"
+          subtitle="Vet reports, read and saved"
           onPress={() => navigation.navigate("MedicalRecords")}
-          accessibilityLabel="Medical records, scan and store vet reports"
+          accessibilityLabel="Medical records, vet reports read and saved"
         />
       </Card>
     </Screen>

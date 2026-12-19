@@ -33,20 +33,67 @@ const normalizePetId = (raw) => {
   return isUuid(value) ? value : null;
 };
 
+// " Dog " -> "dog"; null -> "".
+const normalizeSpecies = (s) => String(s ?? "").trim().toLowerCase();
+
+/**
+ * The species a saved scan is about: the "_cat"/"_dog" suffix of its type,
+ * else the species in a generic breed result ("Dog"), else null.
+ */
+const scanSpecies = (predictionType, result) => {
+  const m = /_(cat|dog)$/.exec(String(predictionType || ""));
+  if (m) return m[1];
+  const s = normalizeSpecies(result?.species);
+  return s === "cat" || s === "dog" ? s : null;
+};
+
+/** id, name, species and owner of a pet (null when it does not exist). */
+const loadPetBasics = async (petId) => {
+  const { data, error } = await supabase
+    .from("pets")
+    .select("id, name, species, owner_id")
+    .eq("id", petId)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+};
+
+/** The note sent back when a scan is about another species than its pet. */
+const speciesMismatchWarning = (pet) =>
+  `This photo or sound doesn't match ${pet?.name || "the pet"}'s species, so it was saved as a quick check.`;
+
 /**
  * Resolve the pet a prediction should be attached to. Only pets the user may
  * access (owner, admin, or vet with an appointment) are linked; otherwise the
  * prediction is still produced but saved without a pet.
+ * With a `species` ("cat"/"dog") the pet must not be saved as another species:
+ * a dog scan never lands on a cat (and never writes a dog breed onto it).
+ * Pets with no species stored are allowed.
  */
-const resolvePetId = async (rawPetId, user) => {
+const resolvePetId = async (rawPetId, user, species = null) => {
   const petId = normalizePetId(rawPetId);
   if (!petId) return { petId: null, warning: null };
+  let allowed = false;
   try {
-    if (await canAccessPet(petId, user)) return { petId, warning: null };
+    allowed = await canAccessPet(petId, user);
   } catch (err) {
     console.error("Pet access check failed:", err.message);
   }
-  return { petId: null, warning: "Selected pet was not found; result saved without a pet." };
+  if (!allowed) return { petId: null, warning: "Selected pet was not found; result saved without a pet." };
+
+  const wanted = normalizeSpecies(species);
+  if (!wanted) return { petId, warning: null };
+
+  let pet;
+  try {
+    pet = await loadPetBasics(petId);
+  } catch (err) {
+    console.error("Pet species lookup failed:", err.message);
+    return { petId, warning: null };
+  }
+  const petSpecies = normalizeSpecies(pet?.species);
+  if (!petSpecies || petSpecies === wanted) return { petId, warning: null };
+  return { petId: null, warning: speciesMismatchWarning(pet), mismatch: true };
 };
 
 // Flask returns confidence on a 0–1 scale. Convert to a 0–100 percentage for
@@ -247,9 +294,9 @@ const findPredictionByClientScanId = async (userId, clientScanId) => {
 };
 
 /** Inference (unless the phone already did it) → store the file → save history. */
-const predictAndSave = async (req, res, { endpoint, folder, predictionType, afterSave }, deviceResult, clientScanId) => {
+const predictAndSave = async (req, res, { endpoint, folder, predictionType, afterSave, species }, deviceResult, clientScanId) => {
   let result = deviceResult;
-  const { petId, warning: petWarning } = await resolvePetId(req.body?.pet_id, req.user);
+  let { petId, warning: petWarning } = await resolvePetId(req.body?.pet_id, req.user, species || null);
 
   if (result === undefined) {
     try {
@@ -262,6 +309,25 @@ const predictAndSave = async (req, res, { endpoint, folder, predictionType, afte
     } catch (flaskErr) {
       const { status, body } = extractFlaskError(flaskErr);
       return res.status(status).json(body);
+    }
+  }
+
+  // Endpoints with no species up front (the generic /breed) check the species
+  // the result names, so a dog result never lands on a cat or writes its breed.
+  if (petId && !species) {
+    const found = scanSpecies(predictionType, result);
+    if (found) {
+      let pet = null;
+      try {
+        pet = await loadPetBasics(petId);
+      } catch (err) {
+        console.error("Pet species lookup failed:", err.message);
+      }
+      const petSpecies = normalizeSpecies(pet?.species);
+      if (petSpecies && petSpecies !== found) {
+        petId = null;
+        petWarning = speciesMismatchWarning(pet);
+      }
     }
   }
 
@@ -315,6 +381,7 @@ const detectEmotionByType = (req, res, petType) =>
     folder: "audio",
     predictionType: petType === "dog" ? "emotion_dog" : "emotion_cat",
     fileLabel: "Audio file",
+    species: petType,
     validateDevice: (r) => device.validateEmotion(r, petType),
   });
 
@@ -339,6 +406,7 @@ const detectEyeDiseaseByType = (req, res, petType) =>
     folder: "eye-scans",
     predictionType: `eye_disease_${petType}`,
     fileLabel: "Image",
+    species: petType,
     validateDevice: (r) => device.validateEyeDisease(r, petType),
   });
 
@@ -383,6 +451,7 @@ const detectBreedByType = (req, res, species) =>
     predictionType: species ? `breed_${species}` : "breed",
     fileLabel: "Image",
     afterSave: updatePetBreed(req),
+    species: species || null,
     validateDevice: (r) => device.validateBreed(r, species || null),
   });
 
@@ -439,6 +508,79 @@ const getAIPredictions = async (req, res) => {
   }
 };
 
+// ─── Add a quick check to a pet ───────────────────────────────────────────────
+// PATCH /api/ai/predictions/:id  body { pet_id }
+// Links one of the user's scans that has no pet yet to a pet they can access.
+const SCAN_NOT_FOUND = { success: false, error: "not_found", message: "Scan not found" };
+const ALREADY_LINKED = { success: false, error: "already_linked", message: "This scan is already saved to a pet." };
+
+const attachPrediction = async (req, res) => {
+  try {
+    const id = String(req.params.id || "");
+    if (!isUuid(id)) return res.status(404).json(SCAN_NOT_FOUND);
+
+    const petId = normalizePetId(req.body?.pet_id);
+    if (!petId) {
+      return res.status(400).json({ success: false, error: "invalid_pet", message: "pet_id must be a valid pet id" });
+    }
+
+    const { data: row, error } = await supabase
+      .from("ai_predictions")
+      .select("*")
+      .eq("id", id)
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!row) return res.status(404).json(SCAN_NOT_FOUND);
+
+    // Retry of a link that already went through.
+    if (row.pet_id === petId) return res.json({ success: true, prediction: row, unchanged: true });
+    if (row.pet_id) return res.status(409).json(ALREADY_LINKED);
+
+    if (!(await canAccessPet(petId, req.user))) {
+      return res.status(404).json({ success: false, error: "pet_not_found", message: "Pet not found" });
+    }
+
+    const species = scanSpecies(row.prediction_type, row.result);
+    if (species) {
+      const pet = await loadPetBasics(petId);
+      const petSpecies = normalizeSpecies(pet?.species);
+      if (petSpecies && petSpecies !== species) {
+        return res.status(422).json({
+          success: false,
+          error: "species_mismatch",
+          message: `This is a ${species} check, and ${pet.name || "this pet"} is saved as a ${petSpecies}.`,
+        });
+      }
+    }
+
+    // Only a row that still has no pet is changed (two taps or two devices).
+    const { data: updated, error: updateError } = await supabase
+      .from("ai_predictions")
+      .update({ pet_id: petId })
+      .eq("id", id)
+      .eq("user_id", req.user.id)
+      .is("pet_id", null)
+      .select("*");
+    if (updateError) throw updateError;
+    const updatedRow = Array.isArray(updated) ? updated[0] : updated;
+    if (!updatedRow) return res.status(409).json(ALREADY_LINKED);
+
+    // Same as a live breed scan: the owner's pet gets the breed.
+    if (String(row.prediction_type).startsWith("breed")) {
+      await updatePetBreed(req)({ result: row.result, petId });
+    }
+
+    cache.invalidate(aiAllKey(req.user.id));
+    cache.invalidate(aiTypeKey(req.user.id, row.prediction_type));
+    cache.invalidatePattern(`ai_predictions_pet_${petId}_`);
+
+    return res.json({ success: true, prediction: updatedRow });
+  } catch (err) {
+    handleError(res, err, "attachPrediction");
+  }
+};
+
 
 module.exports = {
   detectEmotion,
@@ -451,6 +593,7 @@ module.exports = {
   detectCatBreed,
   detectDogBreed,
   getAIPredictions,
+  attachPrediction,
   // exported for tests
-  _internal: { normalizePetId, toPercent, extractFlaskError },
+  _internal: { normalizePetId, toPercent, extractFlaskError, resolvePetId, scanSpecies },
 };

@@ -2,13 +2,14 @@
 //
 // Shows everything relevant to the signed-in account in one place: the
 // events that are also phone notifications (vaccine / appointment reminders,
-// donation receipts — marked with a small phone icon) and the ones that only
+// donation receipts - marked with a small phone icon) and the ones that only
 // live here (report updates, appointment and adoption decisions, new
 // applications, campaign updates, NGO / vet / admin activity, scans waiting
 // to upload on this phone). There is no server push, so the feed is
 // refreshed on focus, every minute while this screen is open, and on pull.
-import React, { memo, useCallback, useMemo, useState } from "react";
-import { Linking, Platform, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
+import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Linking, Platform, StyleSheet, Text, View } from "react-native";
+import { RefreshSectionList } from "../ui/PawRefresh";
 import { Ionicons } from "@expo/vector-icons";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
@@ -37,7 +38,7 @@ import {
   useScreenPadding,
 } from "../ui";
 
-// "Unread. Title. Body. 5 minutes ago." — parts that already end a sentence
+// "Unread. Title. Body. 5 minutes ago." - parts that already end a sentence
 // (most bodies end in ".") don't get a second full stop.
 const spokenSentences = (parts) =>
   parts
@@ -100,7 +101,9 @@ export default function NotificationsScreen({ navigation }) {
   const { theme, type, space } = useTheme();
   const { role } = useAuth();
   const pad = useScreenPadding();
-  const [filter, setFilter] = useState("all");
+  // null until the first data arrives: then open on Unread when there is
+  // something unread, otherwise on All (so the page never opens empty).
+  const [chosenFilter, setFilter] = useState(null);
   const {
     items,
     unreadCount,
@@ -115,6 +118,10 @@ export default function NotificationsScreen({ navigation }) {
     updatedAt,
   } = useNotificationInbox({ poll: true });
   useStaleErrorToast(error, hasData);
+  useEffect(() => {
+    if (chosenFilter === null && hasData) setFilter(unreadCount > 0 ? "unread" : "all");
+  }, [chosenFilter, hasData, unreadCount]);
+  const filter = chosenFilter ?? (unreadCount > 0 ? "unread" : "all");
   // Only owners get phone reminders today; tell them the inbox still works.
   const phoneBlocked = useNotificationsBlocked({ enabled: role === "user" });
 
@@ -201,13 +208,13 @@ export default function NotificationsScreen({ navigation }) {
       ) : null}
       {!showSkeleton && (items.length > 0 || filter === "unread") ? (
         <View style={styles.chips}>
-          <Chip label="All" selected={filter === "all"} onPress={() => setFilter("all")} size="sm" />
+          <Chip label="All" selected={filter === "all"} onPress={() => setFilter("all")} size="sm" accessibilityLabel="Show: All" />
           <Chip
             label={`Unread (${unreadCount})`}
             selected={filter === "unread"}
             onPress={() => setFilter("unread")}
             size="sm"
-            accessibilityLabel={`Unread, ${unreadCount}`}
+            accessibilityLabel={`Show: Unread, ${unreadCount}`}
           />
         </View>
       ) : null}
@@ -225,6 +232,16 @@ export default function NotificationsScreen({ navigation }) {
       {showSkeleton ? <SkeletonList count={5} style={{ marginTop: space.sm }} /> : null}
     </View>
   );
+
+  // What this role will find here, in its own words.
+  const emptyMessage =
+    role === "vet"
+      ? "New bookings and appointment changes will show up here."
+      : role === "ngo"
+        ? "New street reports, adoption applications and donations will show up here."
+        : role === "admin"
+          ? "New street reports, campaigns and donations will show up here."
+          : "Updates about your pets, reports, adoptions and donations will show up here.";
 
   let empty = null;
   if (!showSkeleton) {
@@ -247,7 +264,7 @@ export default function NotificationsScreen({ navigation }) {
           mascot="dog"
           tone="butter"
           title="You're all caught up"
-          message="Updates about your pets, reports, adoptions and donations will show up here."
+          message={emptyMessage}
         />
       );
     }
@@ -255,7 +272,7 @@ export default function NotificationsScreen({ navigation }) {
 
   return (
     <Screen scroll={false} padded={false} edges={[]}>
-      <SectionList
+      <RefreshSectionList
         style={styles.flex}
         contentContainerStyle={pad}
         sections={sections}
@@ -266,16 +283,9 @@ export default function NotificationsScreen({ navigation }) {
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={refresh}
-            tintColor={theme.primary}
-            colors={[theme.primary]}
-            progressBackgroundColor={theme.surface}
-            progressViewOffset={pad.paddingTop}
-          />
-        }
+        refreshing={refreshing}
+        onRefresh={refresh}
+        refreshOffset={pad.paddingTop}
         initialNumToRender={10}
         maxToRenderPerBatch={10}
         windowSize={11}
@@ -295,7 +305,7 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
   chevron: { alignSelf: "center" },
   sectionHeader: { marginTop: 14, marginBottom: 4 },
-  chips: { flexDirection: "row", gap: 8, marginBottom: 4 },
+  chips: { flexDirection: "row", gap: 8, marginBottom: 10 },
   warnRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 },
   note: { marginVertical: 6 },
   noteRow: { flexDirection: "row", alignItems: "center", gap: 10 },

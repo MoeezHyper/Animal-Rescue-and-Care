@@ -1,11 +1,12 @@
 // Round avatar: photo → emoji → initials, on a pastel picked from the name.
-//   <Avatar name="Bella" species="dog" />           🐶 on a stable pastel
+//   <Avatar name="Bella" species="dog" />           cute dog face (PetFace) on a stable pastel
 //   <Avatar uri={pet.image_url} name={pet.name} size={56} />
 //   <Avatar name="Dr. Sara Khan" />                 "SK"
 //   <Avatar emoji="🩺" tone="sky" ring />
 import React, { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
+import { PetFace } from './PetFace';
 
 const SPECIES_EMOJI = {
   dog: '🐶',
@@ -23,6 +24,15 @@ const SPECIES_EMOJI = {
 
 export const speciesEmoji = (species) => SPECIES_EMOJI[String(species || '').toLowerCase()] || null;
 
+// Cat and dog get the drawn PetFace instead of the emoji (an explicit cat/dog
+// emoji is swapped too, so callers passing emoji="🐶" get the same face).
+const FACE_EMOJI = { '🐶': 'dog', '🐕': 'dog', '🐱': 'cat', '🐈': 'cat' };
+const faceKind = (emoji, species) => {
+  if (emoji) return FACE_EMOJI[emoji] || null;
+  const s = String(species || '').toLowerCase();
+  return s === 'dog' || s === 'cat' ? s : null;
+};
+
 const initialsOf = (name) =>
   String(name || '')
     .replace(/^dr\.?\s+/i, '')
@@ -39,6 +49,7 @@ export const Avatar = ({ uri, name, emoji, species, size = 44, tone, ring = fals
   const [failed, setFailed] = useState(false);
   const p = theme.pastel[tone || pastelFor(name || species || emoji)];
   const glyph = emoji || speciesEmoji(species);
+  const face = faceKind(emoji, species);
   const initials = initialsOf(name);
   const showImage = uri && !failed;
 
@@ -62,6 +73,11 @@ export const Avatar = ({ uri, name, emoji, species, size = 44, tone, ring = fals
           }}
           style={{ width: size, height: size, borderRadius: size / 2 }}
         />
+      ) : face ? (
+        <PetFace species={face} size={size * 0.68} />
+      ) : React.isValidElement(glyph) ? (
+        // An element passed as `emoji` (e.g. a <PetFace />) is drawn as is.
+        glyph
       ) : glyph ? (
         <Text style={{ fontSize: size * 0.5 }}>{glyph}</Text>
       ) : initials ? (

@@ -7,14 +7,14 @@ const { createExpiringSet, envBool, envInt, ipKey: ipKeyOf } = require("../utils
 const { authFailLimiter, applyUserLimits } = require("./rateLimits");
 
 // Roles a user may pick for themselves. "admin" is only ever granted by
-// editing public.users directly — never from client-supplied data.
+// editing public.users directly - never from client-supplied data.
 const SELF_ASSIGNABLE_ROLES = new Set(["user", "vet", "ngo"]);
 
 const PROFILE_SELECT = "id, email, role, name";
 
 /**
  * Read `sub` / `exp` from a JWT WITHOUT verifying it. Only used to start the
- * profile lookup early and to build the cache key — nothing is trusted until
+ * profile lookup early and to build the cache key - nothing is trusted until
  * Supabase Auth has validated the token and returned the same user id.
  */
 const peekJwt = (token) => {
@@ -81,7 +81,7 @@ const verifyWithSupabase = async (token, claims, cacheKey) => {
       error: authError,
     } = authResult;
 
-    // Network/5xx trouble reaching Supabase Auth is not the client's fault —
+    // Network/5xx trouble reaching Supabase Auth is not the client's fault -
     // answer 503 so the app doesn't treat it as an expired session.
     if (authError && (authError.name === "AuthRetryableFetchError" || authError.status >= 500)) {
       return { kind: "unavailable", message: "Authentication service unavailable" };

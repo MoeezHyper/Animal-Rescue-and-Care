@@ -1,6 +1,6 @@
 // Screen title block (screens are header-less; put this at the top of <Screen>).
-//   <ScreenHeader title="Find a Vet" emoji="🩺" subtitle="Trusted care near you" />
-//   <ScreenHeader title="Reports" icon="megaphone" tone="rose" />   (Ionicons glyph instead of an emoji)
+//   <ScreenHeader title="Find a Vet" subtitle="Trusted care near you" />
+//   (emoji / icon / art / tone are ignored: headings are text only)
 //   <ScreenHeader title="Pet Details" compact />                       small inline title
 //   <ScreenHeader title="My Pets" back={false} right={<IconButton name="add" accessibilityLabel="Add pet" onPress={…} />} />
 //   <ScreenHeader title="Nutrition" mascot="bowl" subtitle="Healthy tummies, happy pets" />
@@ -40,6 +40,7 @@ export function ScreenHeader({
   subtitle,
   emoji,
   icon,
+  art,
   mascot,
   tone = 'mint',
   back,
@@ -47,9 +48,10 @@ export function ScreenHeader({
   backLabel = 'Back',
   right,
   compact = false,
+  celebrate,
   style,
 }) {
-  const { theme, type, radius } = useTheme();
+  const { theme, type } = useTheme();
   const navigation = useContext(NavigationContext);
   // navigation.canGoBack() is also true on a tab's first screen (tab history),
   // so only offer Back when this screen sits above another one in its own stack.
@@ -59,14 +61,14 @@ export function ScreenHeader({
     : !!navigation?.canGoBack?.();
   const showBack = back ?? (!!onBack || canGoBack);
   const handleBack = onBack || (() => navigation && navigation.goBack());
-  const p = theme.pastel[tone] || theme.pastel.mint;
+  // Headings are text only: emoji, icon, art, tone and celebrate are still
+  // accepted so older call sites keep working, but nothing is drawn.
 
   if (compact) {
     return (
       <View style={[styles.compactRow, style]}>
         {showBack ? <BackButton onPress={handleBack} label={null} /> : null}
         <Text style={[type.h3, styles.compactTitle, { color: theme.text }]} numberOfLines={1} accessibilityRole="header">
-          {emoji ? `${emoji} ` : ''}
           {title}
         </Text>
         {right ? <View style={styles.right}>{right}</View> : <View style={styles.compactSpacer} />}
@@ -75,7 +77,9 @@ export function ScreenHeader({
   }
 
   return (
-    <View style={[styles.wrap, style]}>
+    // Tab pages have no Back row: give the title the same breathing room below
+    // the status bar that the Back button gives pushed screens.
+    <View style={[styles.wrap, !(showBack || right) && styles.wrapNoTopRow, style]}>
       {showBack || right ? (
         <View style={styles.topRow}>
           {showBack ? <BackButton onPress={handleBack} label={backLabel} /> : <View />}
@@ -84,21 +88,27 @@ export function ScreenHeader({
       ) : null}
       {/* No entrance of its own: the stack transition already moves the header. */}
       <View style={styles.titleRow}>
-        {icon ? (
-          <View style={[styles.emojiBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-            <Ionicons name={icon} size={24} color={p.fg} />
-          </View>
-        ) : emoji ? (
-          <View style={[styles.emojiBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-            <Text style={styles.emoji}>{emoji}</Text>
-          </View>
-        ) : null}
         <View style={styles.titles}>
-          <Text style={[type.h1, { color: theme.text }]} accessibilityRole="header">
+          {/* Same size on every page: long titles shrink a little instead of
+              wrapping, and the subtitle stays a quiet one- or two-liner. */}
+          <Text
+            style={[type.h1, { color: theme.text }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            accessibilityRole="header"
+          >
             {title}
           </Text>
           {subtitle ? (
-            <Text style={[type.body, { color: theme.textSecondary, marginTop: 2 }]}>{subtitle}</Text>
+            <Text
+              style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
+              {subtitle}
+            </Text>
           ) : null}
         </View>
         {mascot ? <Mascot name={mascot} size={64} animated={false} /> : null}
@@ -109,6 +119,7 @@ export function ScreenHeader({
 
 const styles = StyleSheet.create({
   wrap: { marginBottom: 16 },
+  wrapNoTopRow: { marginTop: 28 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
   back: {
     flexDirection: 'row',
@@ -124,8 +135,6 @@ const styles = StyleSheet.create({
   },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  emojiBubble: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  emoji: { fontSize: 24 },
   titles: { flex: 1 },
   compactRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14, minHeight: 40 },
   compactTitle: { flex: 1, textAlign: 'center' },

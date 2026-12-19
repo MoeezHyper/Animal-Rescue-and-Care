@@ -27,7 +27,7 @@ export const DEFAULT_API_URL = BUILD_API_URL || LOCAL_API_URL;
 
 // ─── Pure helpers (host-tested) ──────────────────────────────────────────────
 const SCHEME_RE = /^([a-z][a-z0-9+.-]*):\/\//i;
-// scheme://host[:port][/path] — no user info, query or fragment.
+// scheme://host[:port][/path] - no user info, query or fragment.
 const URL_RE = /^(https?):\/\/([^/?#\s@]+)(\/[^?#\s]*)?$/i;
 const HOST_RE = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*)$/i;
 

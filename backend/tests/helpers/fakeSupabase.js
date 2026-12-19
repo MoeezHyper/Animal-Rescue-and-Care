@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const TABLES = [
   'users', 'pets', 'appointments', 'ai_predictions', 'medical_records',
   'street_reports', 'report_updates', 'adoption_listings', 'adoption_requests',
-  'donations', 'fundraising_campaigns', 'fund_utilizations', 'vaccinations',
+  'donations', 'fundraising_campaigns', 'vaccinations',
   'notification_reads',
 ];
 
@@ -42,10 +42,10 @@ const isNil = (v) => v === null || v === undefined;
 function createFake() {
   const db = {};
   const log = { uploads: [], removed: [] };
-  // selectError: { table, error, persist? } — the next select on `table` (a name or
+  // selectError: { table, error, persist? } - the next select on `table` (a name or
   // a list of names) returns `error`; one-shot unless `persist` is true.
   // selectDelayMs: every select waits this long (lets overlapping requests interleave).
-  // missing: { tables: [..], columns: { table: [..] } } — schema objects that do not
+  // missing: { tables: [..], columns: { table: [..] } } - schema objects that do not
   // exist yet (a migration not applied): queries touching them fail like PostgREST does.
   // authError: every getUser call returns this error (e.g. a Supabase 5xx).
   const hooks = { insertError: null, uploadError: null, uploadDelayMs: 0, selectError: null, selectDelayMs: 0, missing: null, authError: null };

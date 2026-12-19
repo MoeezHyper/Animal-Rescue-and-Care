@@ -120,11 +120,11 @@ module.exports = async function inboxSuite() {
     ]);
     const by = Object.fromEntries(items.map((x) => [x.id, x]));
     assert.equal(by['scan:s1'].title, 'Scan waiting to save');
-    assert.equal(by['scan:s1'].body, 'Breed · Saving now…');
-    assert.equal(by['scan:s3'].body, "Breed · Will save when you're back online");
-    assert.equal(by['scan:s4'].body, 'Breed · Will save after you sign in again');
+    assert.equal(by['scan:s1'].body, 'Breed check · Saving now…');
+    assert.equal(by['scan:s3'].body, "Breed check · Will save when you're back online");
+    assert.equal(by['scan:s4'].body, 'Breed check · Will save after you sign in again');
     assert.equal(by['scan:s5:failed'].title, "Scan couldn't be saved");
-    assert.equal(by['scan:s5:failed'].body, 'Breed · Open it to retry or discard');
+    assert.equal(by['scan:s5:failed'].body, 'Breed check · Open it to retry or discard');
     assert.equal(by['scan:s5:failed'].icon, 'cloud-offline-outline');
     assert.equal(by['scan:s5:failed'].tone, 'rose');
     assert.equal(by['scan:s1'].icon, 'cloud-upload-outline');
@@ -149,13 +149,13 @@ module.exports = async function inboxSuite() {
     assert.deepEqual(noPet.target, { tab: 'HomeTab', screen: 'AllPredictions', params: {} });
     assert.equal(noPet.body, 'Saving now…');
     assert.equal(eye.body, 'Eye check · Saving now…');
-    assert.equal(emo.body, 'Emotion · Saving now…');
-    assert.equal(ocr.title, 'Record waiting to upload');
+    assert.equal(emo.body, 'Mood check · Saving now…');
+    assert.equal(ocr.title, 'Record waiting to save');
     assert.equal(ocr.tone, 'sky');
     assert.equal(ocr.body, 'Saving now…');
     assert.deepEqual(ocr.target, { tab: 'HomeTab', screen: 'MedicalRecordDetail', params: { pendingScanId: 'o1' } });
     assert.equal(ocrFailed.id, 'scan:o2:failed');
-    assert.equal(ocrFailed.title, "Record couldn't be uploaded");
+    assert.equal(ocrFailed.title, "Record couldn't be saved");
     assert.equal(ocrFailed.tone, 'rose');
   });
   await t('deviceItemsFromScans: future createdAt clamped to now; junk entries skipped', async () => {
@@ -781,7 +781,7 @@ module.exports = async function inboxSuite() {
     assert.equal(st.getSnapshot().synced, true);
   });
 
-  await t('sync: per user — another signed-in user blocks requests; a reply for someone else is ignored; PUT carries the user id', async () => {
+  await t('sync: per user: another signed-in user blocks requests; a reply for someone else is ignored; PUT carries the user id', async () => {
     const rig = syncRig({ user: 'u2', server: { readIds: ['x:1'], lastSeenAt: null } });
     const st1 = rig.S.getReadStore('u1');
     st1.subscribe(() => {});

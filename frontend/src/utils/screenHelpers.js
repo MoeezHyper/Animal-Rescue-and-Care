@@ -29,7 +29,7 @@ export const errorMessage = (err, fallback = 'Something went wrong. Please try a
   if (!msg || GENERIC_AXIOS.test(msg)) {
     if (err.status >= 500) return 'The server ran into a problem. Please try again in a moment.';
     if (err.status === 429) return rateLimitMessage(err.retryAfterMs);
-    if (err.status === 404) return 'Not found — it may have been removed.';
+    if (err.status === 404) return 'Not found. It may have been removed.';
     if (err.status === 403) return "You don't have permission to do that.";
     return fallback;
   }

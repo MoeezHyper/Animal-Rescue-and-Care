@@ -135,13 +135,13 @@ const aiUpload = async (path, formData, opts) => {
       lastError = err;
       if (err?.userChanged) break;
       if (err?.name === "AbortError") {
-        // Timed out — retrying would just multiply the wait.
+        // Timed out - retrying would just multiply the wait.
         lastError = new Error(TIMEOUT_ERROR_MESSAGE);
         lastError.isNetworkError = true;
         lastError.isTimeout = true;
         break;
       }
-      // Only retry when the request never got an HTTP response — re-sending
+      // Only retry when the request never got an HTTP response - re-sending
       // after a server 504 "timeout" would just triple the wait.
       const canRetry =
         !err?.response && isTransientNetworkError(err) && attempt < maxAttempts;
@@ -238,6 +238,7 @@ export const adoptionApi = {
   // FormData (new `images`, `remove_images` JSON array) or plain object (e.g. { status: 'pending' })
   updateListing: (id, data) =>
     axiosClient.patch(`/adoptions/${id}`, data, uploadConfig(data) ? multipart() : undefined),
+  // 409 { code: 'pending_applications', pending_count } while applications wait (utils/adoption pendingApplicationsError)
   deleteListing: (id) => axiosClient.delete(`/adoptions/${id}`),
   // data: { message, phone, address, home_type, has_other_pets, has_children, experience }
   apply: (listingId, data) => axiosClient.post(`/adoptions/${listingId}/apply`, data),
@@ -256,22 +257,19 @@ export const donationApi = {
   create: (data) => axiosClient.post("/donations", data, { timeout: 60000 }),
   getMine: () => axiosClient.get("/donations/mine"),
   getReceipt: (id) => axiosClient.get(`/donations/${id}/receipt`),
-  // staff (admin/ngo) — params: { status, campaign_id ('general' | uuid), from, to, search, page, limit }
+  // staff (admin/ngo) - params: { status, campaign_id ('general' | uuid), from, to, search, page, limit }
   getAll: (params) => axiosClient.get("/donations", { params }),
   getDonors: (params) => axiosClient.get("/donations/donors", { params }),
   getStats: () => axiosClient.get("/donations/stats"),
-  // campaigns — params: { status: 'all'|'active'|'completed'|'closed' }
+  // campaigns - params: { status: 'all'|'active'|'completed'|'closed' }
   getCampaigns: (params) => axiosClient.get("/donations/campaigns", { params }),
   getCampaign: (id) => axiosClient.get(`/donations/campaigns/${id}`),
   // data: FormData (optional "image") or plain object
   createCampaign: (data) => axiosClient.post("/donations/campaigns", data, uploadConfig(data)),
   updateCampaign: (id, data) => axiosClient.patch(`/donations/campaigns/${id}`, data, uploadConfig(data)),
-  // data: FormData { amount, description, spent_on?, receipt? } or plain object
-  addUtilization: (id, data) =>
-    axiosClient.post(`/donations/campaigns/${id}/utilizations`, data, uploadConfig(data)),
 };
 
-// 'generic' is the client-only virtual tracker pet — it must never reach the backend.
+// 'generic' is the client-only virtual tracker pet - it must never reach the backend.
 const isRealPetId = (petId) => !!petId && petId !== "generic";
 const noPetError = () =>
   Promise.reject(new Error("Select a registered pet to use nutrition history."));
@@ -306,6 +304,8 @@ export const ocrApi = {
   },
   list: (params) => axiosClient.get("/ocr", { params }),
   getRecord: (id) => axiosClient.get(`/ocr/record/${id}`),
+  // data: any of { record_type, vet_name, visit_date, summary, structured_data, pet_id }.
+  // pet_id moves the record to another pet (null unlinks it; uploader or admin only).
   updateRecord: (id, data) => axiosClient.patch(`/ocr/record/${id}`, data),
   reprocess: (id) =>
     axiosClient.post(`/ocr/record/${id}/reprocess`, null, { timeout: 180000 }),
@@ -320,6 +320,9 @@ export const aiApi = {
   detectCatBreed: (formData, opts) => aiUpload("/ai/breed/cat", formData, opts),
   detectDogBreed: (formData, opts) => aiUpload("/ai/breed/dog", formData, opts),
   getHistory: (params) => axiosClient.get("/ai/predictions", { params }),
+  // Link a quick check (pet_id null) to one of your pets. Body { pet_id }.
+  attachToPet: (predictionId, petId) =>
+    axiosClient.patch(`/ai/predictions/${encodeURIComponent(predictionId)}`, { pet_id: petId }),
 };
 
 export const adminApi = {
@@ -337,7 +340,7 @@ export const notificationApi = {
 // AI scans and OCR run on the phone when this build can (src/ondevice). The
 // file is still uploaded together with the result (`device_result` /
 // `device_ocr`) so the backend stores it in history exactly as before, just
-// without calling the AI server — in the background (services/scanSync) when
+// without calling the AI server - in the background (services/scanSync) when
 // the screen passes `background`, so the result shows as soon as the phone
 // has it. Anything the phone can't handle falls back to the normal server upload.
 

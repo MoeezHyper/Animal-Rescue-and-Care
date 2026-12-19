@@ -1,6 +1,6 @@
 // Shared response / error helpers. One rule everywhere:
-//   • 4xx — an explicit message the app can show to the user.
-//   • 5xx — the real error is logged here; the client gets a generic message,
+//   • 4xx - an explicit message the app can show to the user.
+//   • 5xx - the real error is logged here; the client gets a generic message,
 //           never raw database / storage / stack details.
 
 const GENERIC_500 = 'Something went wrong. Please try again.';

@@ -52,7 +52,7 @@ const deleteFile = async (publicId) => {
 };
 
 /**
- * Best-effort removal of a stored file by its public URL. Never throws — a
+ * Best-effort removal of a stored file by its public URL. Never throws - a
  * leftover file is not worth failing a request over. Await it when the
  * response should only go out after the file is gone.
  */

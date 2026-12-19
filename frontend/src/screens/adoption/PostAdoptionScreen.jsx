@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, Image, Alert, Switch, Pressable,
 } from 'react-native';
@@ -13,10 +13,12 @@ import {
 } from '../../ui';
 import { PetPicker } from '../../components/PetPicker';
 import {
-  SPECIES_OPTIONS, GENDER_OPTIONS, SIZE_OPTIONS, MAX_ADOPTION_IMAGES,
+  SPECIES_OPTIONS, GENDER_OPTIONS, SIZE_OPTIONS, MAX_ADOPTION_IMAGES, speciesChipLabel, speciesChipA11y,
 } from '../../utils/adoption';
 import { errorMessage, useMountedRef } from '../../utils/screenHelpers';
-import { invalidateAdoptionQueries } from '../../utils/queryKeys';
+import { invalidateAdoptionQueries, qk, TTL } from '../../utils/queryKeys';
+import { useCachedQuery } from '../../hooks/useCachedQuery';
+import { possessive } from '../ai/checks';
 
 // ── Local primitives ─────────────────────────────────────────────────────────
 
@@ -125,23 +127,56 @@ export default function PostAdoptionScreen({ navigation, route }) {
   const toast = useToast();
   const editing = route.params?.listing || null;
   const [form, setForm] = useState(() => toForm(editing || {}));
+  const initialForm = useRef(form);
   const [existing, setExisting] = useState(editing?.images || []); // URLs kept (edit mode)
   const [removed, setRemoved] = useState([]);
   const [photos, setPhotos] = useState([]); // new: { uri, mimeType, fileName }
-  const [petId, setPetId] = useState('');
+  // Opened from a pet profile ("Find Bella a new home"): that pet is the
+  // context, so the form starts filled from it (ignored when editing).
+  const startPetId = useRef(editing ? '' : String(route.params?.petId || ''));
+  const [petId, setPetId] = useState(startPetId.current);
   const [petAvatar, setPetAvatar] = useState(null);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const petReq = useRef(0);
   const mounted = useMountedRef();
+  const allowLeave = useRef(false); // set right before leaving after a successful save
+
+  // Only offer "copy from my pets" when the user has pets (shared cached list).
+  const { data: myPets } = useCachedQuery(
+    editing ? null : qk.pets(),
+    () => petApi.getAll().then((res) => res?.data?.pets || []),
+    { ttl: TTL.pets },
+  );
+  const hasPets = !editing && Array.isArray(myPets) && myPets.length > 0;
+
+  const isDirty = useCallback(() => {
+    const start = initialForm.current;
+    const formChanged = Object.keys(start).some((k) => start[k] !== form[k]);
+    // The pet passed in from its profile is not a change the user made.
+    return formChanged || photos.length > 0 || removed.length > 0 || petId !== startPetId.current;
+  }, [form, photos, removed, petId]);
+
+  useEffect(() => navigation.addListener('beforeRemove', (e) => {
+    if (allowLeave.current || !isDirty()) return;
+    e.preventDefault();
+    Alert.alert(editing ? 'Discard your changes?' : 'Discard this listing?', undefined, [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation, isDirty, editing]);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const photoCount = existing.length + photos.length;
   const remaining = MAX_ADOPTION_IMAGES - photoCount;
 
   // "Use one of my pets": copy the profile into the form (still editable).
-  const choosePet = async (id) => {
+  // Tapping the chosen pet again clears it (the copied details stay editable).
+  // `fromProfile`: the pet came with the route, so the filled form becomes the
+  // starting point (leaving without touching it does not ask to discard).
+  const choosePet = async (tapped, { fromProfile = false } = {}) => {
+    const id = !fromProfile && tapped && tapped === petId ? '' : tapped;
     const req = ++petReq.current; // the last tapped pet wins
     setPetId(id);
     if (!id) { setPetAvatar(null); return; }
@@ -150,7 +185,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
       if (!mounted.current || req !== petReq.current) return;
       const p = res.data.pet || {};
       const gender = String(p.gender || '').toLowerCase();
-      setForm((f) => ({
+      const fillFromPet = (f) => ({
         ...toForm({
           pet_name: p.name, species: p.species, breed: p.breed, age_years: p.age_years,
           gender: ['male', 'female', 'unknown'].includes(gender) ? gender : '', color: p.color,
@@ -158,12 +193,20 @@ export default function PostAdoptionScreen({ navigation, route }) {
         // keep what the user already typed for listing-only fields
         size: f.size, is_vaccinated: f.is_vaccinated, is_neutered: f.is_neutered, health_notes: f.health_notes,
         description: f.description || p.notes || '', location: f.location, contact_phone: f.contact_phone,
-      }));
+      });
+      if (fromProfile) initialForm.current = fillFromPet(initialForm.current);
+      setForm(fillFromPet);
       setPetAvatar(p.avatar_url || null);
     } catch (err) {
       if (mounted.current && req === petReq.current) Alert.alert('Could not load pet', errorMessage(err));
     }
   };
+
+  // Fill the form from the pet passed in, once.
+  useEffect(() => {
+    if (startPetId.current) choosePet(startPetId.current, { fromProfile: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const pickPhotos = async (source) => {
     if (remaining <= 0) return Alert.alert('Photo limit', `You can add up to ${MAX_ADOPTION_IMAGES} photos.`);
@@ -239,14 +282,16 @@ export default function PostAdoptionScreen({ navigation, route }) {
         if (removed.length) fd.append('remove_images', JSON.stringify(removed));
         await adoptionApi.updateListing(editing.id, fd);
         invalidateAdoptionQueries();
-        toast.success('Your listing has been updated.', { emoji: '✅' });
+        toast.success(`${possessive(fields.pet_name)} listing is updated.`);
+        allowLeave.current = true;
         if (mounted.current) navigation.goBack();
       } else {
         if (petId) fd.append('pet_id', petId);
         const res = await adoptionApi.createListing(fd);
         invalidateAdoptionQueries();
-        toast.success(`${fields.pet_name} is now listed for adoption!`, { emoji: '🏡', duration: 3500 });
+        toast.success(`${fields.pet_name} is now listed for adoption`, { duration: 3500 });
         const newId = res.data?.listing?.id;
+        allowLeave.current = true;
         if (mounted.current) {
           if (newId) navigation.replace('AdoptionDetail', { id: newId });
           else navigation.goBack();
@@ -276,26 +321,22 @@ export default function PostAdoptionScreen({ navigation, route }) {
       )}
     >
       <ScreenHeader
-        title={editing ? 'Edit Listing' : 'Post a Pet for Adoption'}
-        emoji={editing ? '✏️' : '📝'}
-        tone="rose"
-        subtitle="Good photos and honest health details help find the right home."
+        title={editing ? `Edit ${possessive(editing.pet_name)} listing` : 'Post a pet for adoption'}
+        subtitle="Honest details find the right home"
       />
 
-      {!editing && (
+      {hasPets && (
         <Card index={0} tint="mint">
           <PetPicker
-            label="🐾 Use one of my pets (optional)"
+            label="Copy details from one of my pets (optional)"
             value={petId}
             onChange={choosePet}
-            optional
-            noneLabel="Enter details manually"
           />
           {!!petId && (
             <View style={[styles.infoBox, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
               <Ionicons name="sparkles" size={14} color={theme.primary} />
               <Text style={[type.caption, styles.flex1, { color: theme.textSecondary }]}>
-                Details copied from your pet — edit anything below.{petAvatar && !photos.length ? ' Its profile photo is used if you add no photos.' : ''}
+                Details copied from your pet. Edit anything below.{petAvatar && !photos.length ? ' Its profile photo is used if you add no photos.' : ''}
               </Text>
             </View>
           )}
@@ -330,7 +371,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
           <View style={[styles.photoEmpty, { borderColor: theme.pastel.peach.border, backgroundColor: theme.pastel.peach.bg, borderRadius: radius.lg }]}>
             <Ionicons name="images-outline" size={30} color={theme.pastel.peach.fg} />
             <Text style={[type.smallStrong, { color: theme.pastel.peach.fg, textAlign: 'center' }]}>
-              Add up to {MAX_ADOPTION_IMAGES} photos — a sunny smile goes a long way 📸
+              Add up to {MAX_ADOPTION_IMAGES} photos. A sunny smile goes a long way 📸
             </Text>
           </View>
         )}
@@ -350,7 +391,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
         <FieldLabel style={errors.species ? { color: theme.error } : null}>Species *</FieldLabel>
         <View style={styles.chipWrap}>
           {SPECIES_OPTIONS.map((s) => (
-            <Chip key={s.value} label={`${s.emoji} ${s.value}`} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
+            <Chip key={s.value} label={speciesChipLabel(s)} accessibilityLabel={speciesChipA11y(s)} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
           ))}
         </View>
         {form.species === 'Other' && (
@@ -364,7 +405,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
         )}
 
         <Input label="Breed" placeholder="e.g. Persian, Mixed" leftIcon="ribbon-outline" value={form.breed} onChangeText={set('breed')} autoCapitalize="words" style={{ marginTop: space.lg }} />
-        <Input label="Age (years)" placeholder="e.g. 2 or 0.5" leftIcon="calendar-outline" value={form.age_years} onChangeText={set('age_years')} keyboardType="decimal-pad" error={errors.age_years} hint="Use decimals for babies — 0.5 is six months" />
+        <Input label="Age (years)" placeholder="e.g. 2 or 0.5" leftIcon="calendar-outline" value={form.age_years} onChangeText={set('age_years')} keyboardType="decimal-pad" error={errors.age_years} hint="Use decimals for babies: 0.5 is six months" />
 
         <FieldLabel>Gender</FieldLabel>
         <View style={styles.chipWrap}>

@@ -3,17 +3,17 @@ import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeOutUp } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { adoptionApi } from '../api/index';
 import {
   Screen, ScreenHeader, SegmentedTabs, Card, Button, Badge, Input, Chip, Avatar, EmptyState, ErrorState,
-  Skeleton, SkeletonList, PawIcon, PawSpinner, Mascot, AnimatedPressable, usePressScale, enter, layoutMove,
+  Skeleton, SkeletonList, PawIcon, PawSpinner, Mascot, AnimatedPressable, usePressScale, layoutMove,
 } from '../ui';
 import {
   SPECIES_OPTIONS, SIZE_OPTIONS, GENDER_OPTIONS, LISTING_STATUS_LABELS, REQUEST_STATUS_LABELS,
-  formatAge, formatDate, speciesEmoji, capitalize,
+  formatAge, formatDate, SpeciesGlyph, capitalize, withdrawMessage,
 } from '../utils/adoption';
 import { errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
@@ -47,7 +47,7 @@ const subtitleOf = (l) => [l.breed || l.species, formatAge(l.age_years), l.gende
 
 // ── Local primitives ─────────────────────────────────────────────────────────
 
-// Square pet photo, or the species emoji on a stable pastel.
+// Square pet photo, or the species icon (PetFace for cats/dogs) on a stable pastel.
 function Thumb({ uri, species, name, size = 72 }) {
   const { theme, radius, pastelFor } = useTheme();
   const p = theme.pastel[pastelFor(name || species)];
@@ -55,7 +55,7 @@ function Thumb({ uri, species, name, size = 72 }) {
     <Image source={{ uri }} style={{ width: size, height: size, borderRadius: radius.md }} accessibilityIgnoresInvertColors />
   ) : (
     <View style={[styles.center, { width: size, height: size, borderRadius: radius.md, backgroundColor: p.bg }]}>
-      <Text style={{ fontSize: size / 2.4 }}>{speciesEmoji(species)}</Text>
+      <SpeciesGlyph species={species} size={size / 2.4} />
     </View>
   );
 }
@@ -130,7 +130,6 @@ export default function PetAdoptionScreen({ navigation, route }) {
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
   // Pages after the first ("Load more"); the first page comes from the cache.
   const [more, setMore] = useState({ rows: [], total: null });
   const [loadingMore, setLoadingMore] = useState(false);
@@ -208,7 +207,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
     }
   };
 
-  // Mine / applications — fetched only while their tab is open (as before),
+  // Mine / applications - fetched only while their tab is open (as before),
   // shown from the cache instantly when the tab is reopened.
   const mineQ = useCachedQuery(
     canPost ? qk.myAdoptionListings() : null,
@@ -243,13 +242,21 @@ export default function PetAdoptionScreen({ navigation, route }) {
   };
 
   const setFilter = (k, v) => setFilters((f) => ({ ...f, [k]: f[k] === v ? 'all' : v }));
+  const clearSearchAndFilters = () => {
+    setSearch('');
+    setQuery('');
+    setFilters(EMPTY_FILTERS);
+  };
   const activeFilterCount = Object.values(filters).filter((v) => v !== 'all').length;
+  // Horizontal chip rows bleed to the screen edges.
+  const bleed = { flexGrow: 0, marginHorizontal: -space.screen };
+  const bleedPad = { paddingHorizontal: space.screen, gap: 8, paddingBottom: 10 };
 
   const openDetail = (id) => navigation.navigate('AdoptionDetail', { id });
 
   const withdraw = (app) => {
     if (withdrawingId) return;
-    Alert.alert('Withdraw application?', `Your application for ${app.listing?.pet_name || 'this pet'} will be cancelled.`, [
+    Alert.alert('Withdraw application?', withdrawMessage(app.listing?.pet_name), [
       { text: 'Keep it', style: 'cancel' },
       {
         text: 'Withdraw', style: 'destructive', onPress: async () => {
@@ -286,7 +293,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
             <Image source={{ uri: l.images[0] }} style={styles.petImage} resizeMode="cover" accessibilityIgnoresInvertColors />
           ) : (
             <View style={[styles.petImage, styles.center, { backgroundColor: theme.pastel[pastelFor(l.pet_name || l.id)].bg }]}>
-              <Text style={{ fontSize: 64 }}>{speciesEmoji(l.species)}</Text>
+              <SpeciesGlyph species={l.species} size={64} />
             </View>
           )}
           <View style={styles.photoTopRow}>
@@ -303,7 +310,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
         <View style={styles.petInfo}>
           <View style={styles.nameRow}>
             <Text style={[type.h3, styles.flex1, { color: theme.text }]} numberOfLines={1}>
-              {l.pet_name} <Text style={type.title}>{speciesEmoji(l.species)}</Text>
+              {l.pet_name} <SpeciesGlyph species={l.species} size={18} style={type.title} />
             </Text>
             {/* Decorative paw-and-heart glyph (not a button). */}
             <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -363,69 +370,58 @@ export default function PetAdoptionScreen({ navigation, route }) {
         style={{ marginBottom: space.sm }}
       />
 
-      <View style={styles.filterBar}>
-        <Pressable
-          onPress={() => setShowFilters((s) => !s)}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showFilters }}
-          accessibilityLabel={`Filters${activeFilterCount ? `, ${activeFilterCount} active` : ''}`}
-          style={({ pressed }) => [
-            styles.filterToggle,
-            {
-              backgroundColor: showFilters || activeFilterCount ? theme.primaryLight : theme.surface,
-              borderColor: showFilters || activeFilterCount ? theme.primary : theme.border,
-              borderRadius: radius.pill,
-              opacity: pressed ? 0.75 : 1,
-            },
-          ]}
-        >
-          <Ionicons name="options-outline" size={16} color={theme.primary} />
-          <Text style={[type.smallStrong, { color: theme.primary }]}>
-            Filters{activeFilterCount ? ` (${activeFilterCount})` : ''}{' '}
-          </Text>
-          <Ionicons name={showFilters ? 'chevron-up' : 'chevron-down'} size={14} color={theme.primary} />
-        </Pressable>
-        {activeFilterCount > 0 && (
-          <Pressable onPress={() => setFilters(EMPTY_FILTERS)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear filters">
-            <Text style={[type.smallStrong, { color: theme.textSecondary }]}>Clear{' '}</Text>
-          </Pressable>
-        )}
-      </View>
-
-      {/* Species chips are always visible — the most common filter. */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chipRow}
-        style={{ flexGrow: 0, marginHorizontal: -space.screen }}
-      >
-        <Chip label="All" selected={filters.species === 'all'} onPress={() => setFilters((f) => ({ ...f, species: 'all' }))} />
+      {/* Row 1: species (one always selected). */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
+        <Chip
+          size="sm"
+          label="All"
+          selected={filters.species === 'all'}
+          onPress={() => setFilters((f) => ({ ...f, species: 'all' }))}
+          accessibilityLabel="Species: All"
+        />
         {/* No 'Other' chip: such listings store the typed species (e.g. 'Hamster'), so an
             exact species filter can't match them. Search finds them instead. */}
         {SPECIES_OPTIONS.filter((s) => s.value !== 'Other').map((s) => (
-          <Chip key={s.value} label={`${s.emoji} ${s.value}`} selected={filters.species === s.value} onPress={() => setFilter('species', s.value)} />
+          <Chip
+            key={s.value}
+            size="sm"
+            label={s.value}
+            selected={filters.species === s.value}
+            onPress={() => setFilter('species', s.value)}
+            accessibilityLabel={`Species: ${s.value}`}
+          />
         ))}
       </ScrollView>
-
-      {showFilters && (
-        <Animated.View entering={enter()} exiting={FadeOutUp.duration(160)}>
-          <Card elevated={false} style={{ backgroundColor: theme.surfaceAlt, marginTop: 0, marginBottom: space.md }}>
-            <Text style={[type.overline, { color: theme.textSecondary, marginBottom: space.sm }]}>Size</Text>
-            <View style={styles.chipWrap}>
-              {SIZE_OPTIONS.map((s) => (
-                <Chip key={s.value} size="sm" label={s.label} selected={filters.size === s.value} onPress={() => setFilter('size', s.value)} />
-              ))}
-            </View>
-            <Text style={[type.overline, { color: theme.textSecondary, marginTop: space.md, marginBottom: space.sm }]}>Gender</Text>
-            <View style={styles.chipWrap}>
-              {GENDER_OPTIONS.filter((g) => g.value !== 'unknown').map((g) => (
-                <Chip key={g.value} size="sm" label={`${g.emoji} ${g.label}`} selected={filters.gender === g.value} onPress={() => setFilter('gender', g.value)} />
-              ))}
-            </View>
-          </Card>
-        </Animated.View>
-      )}
+      {/* Row 2: optional size and gender filters; tap again to clear. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={[bleedPad, styles.filterRow2]}>
+        {SIZE_OPTIONS.map((s) => (
+          <Chip
+            key={s.value}
+            size="sm"
+            label={s.label}
+            selected={filters.size === s.value}
+            onPress={() => setFilter('size', s.value)}
+            accessibilityLabel={`Size: ${s.label}`}
+          />
+        ))}
+        <View style={[styles.filterDivider, { backgroundColor: theme.border }]} />
+        {GENDER_OPTIONS.filter((g) => g.value !== 'unknown').map((g) => (
+          <Chip
+            key={g.value}
+            size="sm"
+            label={g.label}
+            tone="sky"
+            selected={filters.gender === g.value}
+            onPress={() => setFilter('gender', g.value)}
+            accessibilityLabel={`Gender: ${g.label}`}
+          />
+        ))}
+        {activeFilterCount > 0 && (
+          <Pressable onPress={() => setFilters(EMPTY_FILTERS)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear filters" style={styles.clearLink}>
+            <Text style={[type.smallStrong, { color: theme.textSecondary }]}>Clear{' '}</Text>
+          </Pressable>
+        )}
+      </ScrollView>
 
       <Animated.View layout={layoutMove}>
         {showBrowseSkeleton ? (
@@ -442,13 +438,17 @@ export default function PetAdoptionScreen({ navigation, route }) {
               tone="sky"
               title="No pets match your search"
               message="Try another name or breed, or loosen the filters a little."
+              action={<Button title="Clear search and filters" icon="close-circle-outline" size="sm" variant="secondary" onPress={clearSearchAndFilters} />}
             />
           ) : (
             <EmptyState
               mascot="heart"
               tone="rose"
               title="No pets available for adoption yet"
-              message="New friends are posted all the time — check back soon!"
+              message="New friends are posted all the time. Check back soon!"
+              action={canPost
+                ? <Button title="Post a pet for adoption" icon="add-circle" size="sm" onPress={() => navigation.navigate('PostAdoption')} />
+                : undefined}
             />
           )
         ) : (
@@ -494,7 +494,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
           <Mascot name="heart" size={64} />
         </View>
         <Button
-          title="Post a Pet for Adoption"
+          title="Post a pet for adoption"
           icon="add-circle"
           onPress={() => navigation.navigate('PostAdoption')}
           fullWidth
@@ -507,12 +507,13 @@ export default function PetAdoptionScreen({ navigation, route }) {
       ) : mineError && mine.length === 0 ? (
         <ErrorState message={mineError} onRetry={loadMine} />
       ) : mine.length === 0 ? (
-        <EmptyState
-          mascot="cat"
-          compact
-          title="You haven't posted any pets yet"
-          message="Your listings will show up here, with every application they get."
-        />
+        // Text only: the card above already has the mascot.
+        <View style={styles.mineEmpty}>
+          <Text style={[type.title, { color: theme.text, textAlign: 'center' }]}>You haven't posted any pets yet</Text>
+          <Text style={[type.small, { color: theme.textSecondary, textAlign: 'center', marginTop: 4 }]}>
+            Your listings will show up here, with every application they get.
+          </Text>
+        </View>
       ) : mine.map((l, i) => {
         const c = l.request_counts || {};
         return (
@@ -623,7 +624,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
 
   const TABS = [
     { key: 'browse', label: 'Browse' },
-    ...(canPost ? [{ key: 'mine', label: 'My Listings' }] : []),
+    ...(canPost ? [{ key: 'mine', label: 'My listings' }] : []),
     ...(canApply ? [{ key: 'applications', label: 'Applied' }] : []),
   ];
 
@@ -634,7 +635,7 @@ export default function PetAdoptionScreen({ navigation, route }) {
         title="Pet Adoption"
         emoji="🏡"
         tone="rose"
-        subtitle="Find your perfect furry companion or rehome a pet"
+        subtitle="Adopt a friend or rehome a pet"
         back={route?.name === 'Adoption' && navigation.canGoBack()}
       />
 
@@ -652,10 +653,9 @@ export default function PetAdoptionScreen({ navigation, route }) {
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   center: { alignItems: 'center', justifyContent: 'center' },
-  filterBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  filterToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 7, paddingHorizontal: 12, borderWidth: 1.5 },
-  chipRow: { gap: 8, paddingBottom: 14, paddingHorizontal: 20 },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  filterRow2: { alignItems: 'center' },
+  filterDivider: { width: StyleSheet.hairlineWidth * 2, height: 18, marginHorizontal: 2 },
+  clearLink: { justifyContent: 'center', paddingHorizontal: 4 },
   countRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
   skelCard: { overflow: 'hidden', borderWidth: 1, marginVertical: 6 },
   listingCard: { marginVertical: 8 },
@@ -675,4 +675,5 @@ const styles = StyleSheet.create({
   statLine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
   actionsRow: { flexDirection: 'row', gap: 10, marginTop: 12, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   noteBox: { flexDirection: 'row', gap: 8, padding: 10, marginTop: 10 },
+  mineEmpty: { alignItems: 'center', paddingVertical: 24, paddingHorizontal: 24 },
 });

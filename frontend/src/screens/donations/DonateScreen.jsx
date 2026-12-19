@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, KeyboardAvoidingView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -42,9 +42,12 @@ const NOTIFY_WAIT_MS = 12000; // permission prompt + presentation check (up to 2
 // Params: { campaign: { id, title } | null }  (null → General fund)
 export default function DonateScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
-  const { user } = useAuth();
+  const { user, role } = useAuth();
+  // Test card numbers are for admins demoing the gateway; donors never see them.
+  const showTestHelp = role === "admin";
   const campaign = route.params?.campaign || null;
-  const [amount, setAmount] = useState("1000");
+  // Nothing chosen at start: the donor picks the amount.
+  const [amount, setAmount] = useState("");
   const [message, setMessage] = useState("");
   const [anonymous, setAnonymous] = useState(false);
   const [method, setMethod] = useState("card");
@@ -56,15 +59,38 @@ export default function DonateScreen({ navigation, route }) {
   // Same key for every tap of one attempt; renewed after the server answers.
   const idemKey = useRef(newIdempotencyKey());
   const inFlight = useRef(false);
+  const allowLeave = useRef(false); // set right before opening the receipt
   const mounted = useMountedRef();
 
+  // Typed details that would be lost by leaving (amount taps are cheap to redo).
+  const hasTyped = useCallback(
+    () => !!(card.number.trim() || message.trim() || mobile.trim()),
+    [card.number, message, mobile],
+  );
+
   // Don't let the user leave (Android back / swipe) while a payment is in flight:
-  // the result screen is the only place the outcome is shown.
+  // the result screen is the only place the outcome is shown. Otherwise ask
+  // before throwing away typed details.
   useEffect(() => navigation.addListener("beforeRemove", (e) => {
-    if (!inFlight.current) return;
+    if (inFlight.current) {
+      e.preventDefault();
+      Alert.alert("Payment in progress", "Please wait until the payment finishes.");
+      return;
+    }
+    if (allowLeave.current || !hasTyped()) return;
     e.preventDefault();
-    Alert.alert("Payment in progress", "Please wait until the payment finishes.");
-  }), [navigation]);
+    Alert.alert("Discard this donation?", undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation, hasTyped]);
+
+  // The campaign closed while the form was open: offer the general fund
+  // instead (same screen, typed details kept).
+  const switchToGeneralFund = () => {
+    setLastError(null);
+    navigation.setParams({ campaign: null });
+  };
 
   const cleanAmount = String(amount).replace(/,/g, "").trim();
 
@@ -125,18 +151,32 @@ export default function DonateScreen({ navigation, route }) {
       ]);
       if (!mounted.current) return;
       inFlight.current = false; // let the replace below pass the beforeRemove guard
+      allowLeave.current = true;
       navigation.replace("DonationReceipt", { receipt, donationId: donation?.id, justPaid: true, notified: notified === true });
     } catch (e) {
       // Keep the key after a network error/timeout: the server may have charged,
       // and a retry with the same key returns that result instead of charging twice.
       if (e.status) idemKey.current = newIdempotencyKey();
-      if (e.status === 402) {
+      const closed = !!campaign && (
+        e.status === 404 || (e.status === 400 && /no longer accepting|has ended/i.test(e.message || ""))
+      );
+      if (closed) {
+        invalidateDonationQueries();
+        Alert.alert(
+          e.status === 404 ? "This campaign was removed" : "This campaign has closed",
+          "No money was taken. You can give the same amount to the general fund instead.",
+          [
+            { text: "Not now", style: "cancel" },
+            { text: "Give to the general fund", onPress: switchToGeneralFund },
+          ],
+        );
+      } else if (e.status === 402) {
         if (mounted.current) setLastError(e.message || "Payment was declined.");
         Alert.alert("Payment failed", `${e.message || "Payment was declined."}\n\nNo money was taken. Please check the details or try another method.`);
       } else {
         const msg = errorMessage(e, "Could not complete the donation.");
         // No HTTP status = no answer from the server: the payment may or may not have gone through.
-        const hint = e.status ? "" : "\n\nYou can safely tap Donate again — the same payment is never charged twice.";
+        const hint = e.status ? "" : "\n\nYou can safely tap Donate again. The same payment is never charged twice.";
         if (mounted.current) setLastError(msg);
         Alert.alert("Could not donate", `${msg}${hint}`);
       }
@@ -175,8 +215,6 @@ export default function DonateScreen({ navigation, route }) {
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader
           title="Make a donation"
-          emoji="❤️"
-          tone="rose"
           onBack={() => { if (!submitting) navigation.goBack(); }}
         />
 
@@ -193,14 +231,15 @@ export default function DonateScreen({ navigation, route }) {
           </Card>
         </FadeInView>
 
-        {/* Test mode — keep clearly visible */}
+        {/* Test mode help: admin accounts only */}
+        {showTestHelp ? (
         <FadeInView delay={40}>
           <View
             accessibilityRole="alert"
             style={[styles.testBanner, { backgroundColor: theme.warningSoft, borderColor: butter.fg, borderRadius: radius.md }]}
           >
             <View style={styles.inlineRow}>
-              <Text style={[type.smallStrong, styles.flex, { color: butter.fg }]}>🧪 TEST MODE — no real money is charged</Text>
+              <Text style={[type.smallStrong, styles.flex, { color: butter.fg }]}>🧪 TEST MODE: no real money is charged</Text>
             </View>
             <Text style={[type.caption, styles.testText, { color: butter.fg }]}>
               Card: use 4242 4242 4242 4242, any future expiry, any CVV.{"\n"}
@@ -209,6 +248,7 @@ export default function DonateScreen({ navigation, route }) {
             </Text>
           </View>
         </FadeInView>
+        ) : null}
 
         {/* Amount */}
         <FadeInView delay={80}>
@@ -255,7 +295,7 @@ export default function DonateScreen({ navigation, route }) {
             {method === "card" ? (
               <Animated.View key="card" entering={FadeIn.duration(220)}>
                 <CardPreview number={card.number} name={card.name} expiry={card.expiry} />
-                <Input label="Card number" placeholder="4242 4242 4242 4242" leftIcon="card-outline" keyboardType="number-pad" value={card.number} onChangeText={(v) => setCardField("number", formatCardNumber(v))} error={errors.number} />
+                <Input label="Card number" placeholder="1234 5678 9012 3456" leftIcon="card-outline" keyboardType="number-pad" value={card.number} onChangeText={(v) => setCardField("number", formatCardNumber(v))} error={errors.number} />
                 <View style={styles.twoCol}>
                   <Input style={styles.flex} label="Expiry" placeholder="MM/YY" leftIcon="calendar-outline" keyboardType="number-pad" value={card.expiry} onChangeText={(v) => setCardField("expiry", formatExpiry(v, card.expiry))} error={errors.expiry} />
                   <Input style={styles.flex} label="CVV" placeholder="123" leftIcon="keypad-outline" keyboardType="number-pad" secureTextEntry value={card.cvv} onChangeText={(v) => setCardField("cvv", v.replace(/\D/g, "").slice(0, 4))} error={errors.cvv} />
@@ -280,7 +320,9 @@ export default function DonateScreen({ navigation, route }) {
                 <View style={styles.hintRow}>
                   <Ionicons name="information-circle" size={14} color={theme.info} />
                   <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
-                    In live mode you would approve the payment in your {METHOD_META[method].label} app. In test mode it completes instantly.
+                    {showTestHelp
+                      ? `In live mode you would approve the payment in your ${METHOD_META[method].label} app. In test mode it completes instantly.`
+                      : `Enter the mobile number linked to your ${METHOD_META[method].label} account.`}
                   </Text>
                 </View>
               </Animated.View>

@@ -10,7 +10,7 @@ const { uuidParam } = require('../utils/validation');
 router.use(verifyToken);
 router.param('id', uuidParam('Vet not found'));
 
-// Vet self-management — must come before '/:id'
+// Vet self-management - must come before '/:id'
 router.get('/me/profile', authorizeRoles('vet'), getMyProfile);
 router.put('/me/profile', authorizeRoles('vet'), updateMyProfile);
 router.get('/me/availability', authorizeRoles('vet'), getMyAvailability);

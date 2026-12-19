@@ -9,8 +9,8 @@ import { useIsFocused } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useTheme } from '../context/ThemeContext';
 import { reportApi } from '../api/index';
-import { Button, Badge, Input, AnimatedPressable, usePressScale, sheetIn, fadeIn } from '../ui';
-import { TRANSITIONS, noteRequired, transitionLabel } from '../utils/streetReports';
+import { Button, Badge, Input, AnimatedPressable, usePressScale, sheetIn, fadeIn, useToast } from '../ui';
+import { STATUS_LABELS, TRANSITIONS, noteRequired, transitionLabel } from '../utils/streetReports';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { invalidateReportQueries } from '../utils/queryKeys';
 
@@ -124,14 +124,22 @@ function StatusOption({ label, status, selected, onPress }) {
 /**
  * Bottom-sheet for rescue coordination on one street report.
  * mode: 'status' (staff: change status + optional note) or 'note' (just add a note).
- * onDone(updatedReport | null) is called after a successful write.
+ * onDone(updatedReport | null) is called after a successful write, and with
+ * null when someone else changed the case first (the caller reloads it).
+ * The sheet shows the success toast itself; callers should not add another.
+ * hideStart: leave out "Start rescue" (the caller offers Accept case or
+ * Assign rescuer for that step instead).
+ * isReporter: the person who filed the report is writing the note.
  * Render it as the last child of the screen's root View.
  * bottomInset: pad the sheet for the bottom safe area. Defaults to true only
- * outside a tab navigator — inside one, the tab bar is laid out below the
+ * outside a tab navigator - inside one, the tab bar is laid out below the
  * screen and already covers that inset.
  */
-export default function ReportActionModal({ visible, report, mode = 'status', onClose, onDone, bottomInset }) {
+export default function ReportActionModal({
+  visible, report, mode = 'status', onClose, onDone, bottomInset, hideStart = false, isReporter = false,
+}) {
   const { theme, type, radius, space } = useTheme();
+  const toast = useToast();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useContext(BottomTabBarHeightContext);
   const keyboardOpen = useKeyboardOpen();
@@ -147,7 +155,9 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
   }, [visible, report?.id, mode]);
 
   if (!report) return null;
-  const options = mode === 'status' ? TRANSITIONS[report.status] || [] : [];
+  const options = mode === 'status'
+    ? (TRANSITIONS[report.status] || []).filter((s) => !(hideStart && report.status === 'pending' && s === 'in_progress'))
+    : [];
   const needsNote = target && noteRequired(report.status, target);
   const isStatus = mode === 'status';
 
@@ -155,10 +165,10 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
     if (inFlight.current) return;
     const text = note.trim();
     if (mode === 'status') {
-      if (!target) return Alert.alert('Choose a status', 'Select what happened with this case.');
-      if (needsNote && !text) return Alert.alert('Note required', 'Please explain the reason in the note.');
+      if (!target) return Alert.alert('Pick what happened', 'Choose one of the options above.');
+      if (needsNote && !text) return Alert.alert('Add a reason', 'Write a short reason in the note so others know why.');
     } else if (!text) {
-      return Alert.alert('Empty note', 'Write a short update first.');
+      return Alert.alert('Write a note first', 'Add a short update before saving.');
     }
     inFlight.current = true;
     setSaving(true);
@@ -167,22 +177,42 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
         const res = await reportApi.updateStatus(report.id, { status: target, note: text || undefined });
         invalidateReportQueries();
         onDone?.(res.data?.report || null);
+        toast.success(`Status changed to ${STATUS_LABELS[target] || target}`);
       } else {
         await reportApi.addNote(report.id, text);
         invalidateReportQueries();
         onDone?.(null);
+        toast.success(`Note added to ${report.report_number}`);
       }
+      inFlight.current = false;
       onClose?.();
     } catch (err) {
-      Alert.alert('Could not save', errorMessage(err));
+      if (err?.status === 409) {
+        // Someone changed the case first: load the latest version and let them look again.
+        invalidateReportQueries();
+        onDone?.(null);
+        inFlight.current = false;
+        onClose?.();
+        Alert.alert('Someone just updated this case', 'We loaded the latest version. Check it and try again.');
+      } else {
+        Alert.alert('Could not save', errorMessage(err));
+      }
     } finally {
       inFlight.current = false;
       if (mounted.current) setSaving(false);
     }
   };
 
-  // Don't drop the sheet half-way through a save.
-  const close = () => { if (!inFlight.current) onClose?.(); };
+  // Don't drop the sheet half-way through a save, and ask before throwing
+  // away a typed note.
+  const close = () => {
+    if (inFlight.current) return;
+    if (!note.trim()) { onClose?.(); return; }
+    Alert.alert(isStatus ? 'Discard this change?' : 'Discard this note?', undefined, [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => onClose?.() },
+    ]);
+  };
 
   return (
     <SheetOverlay visible={visible} onRequestClose={close}>
@@ -202,16 +232,9 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
         <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
         <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={styles.headerRow}>
-            <View style={[styles.headerIcon, { backgroundColor: isStatus ? theme.pastel.sky.bg : theme.pastel.butter.bg, borderRadius: radius.md }]}>
-              <Ionicons
-                name={isStatus ? 'swap-horizontal' : 'chatbubble-ellipses-outline'}
-                size={22}
-                color={isStatus ? theme.pastel.sky.fg : theme.pastel.butter.fg}
-              />
-            </View>
             <View style={styles.flex}>
               <Text style={[type.h3, { color: theme.text }]} accessibilityRole="header">
-                {isStatus ? 'Update Case' : 'Add Note'}
+                {isStatus ? 'Change status' : 'Add note'}
               </Text>
               <View style={styles.subRow}>
                 <Ionicons name="pricetag-outline" size={13} color={theme.textMuted} />
@@ -241,17 +264,21 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
               <View style={[styles.closedBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
                 <Ionicons name="lock-closed-outline" size={16} color={theme.textSecondary} />
                 <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>
-                  This case is closed — no further status changes.
+                  This case is closed. No further status changes.
                 </Text>
               </View>
             )
           )}
 
           <Input
-            label={mode === 'note' ? 'Coordination note' : needsNote ? 'Reason (required)' : 'Note (optional)'}
+            label={mode === 'note'
+              ? (isReporter ? 'Note for rescuers' : 'Coordination note')
+              : needsNote ? 'Reason (required)' : 'Note (optional)'}
             value={note}
             onChangeText={setNote}
-            placeholder={mode === 'note' ? 'e.g. Team dispatched, ETA 15 min' : 'What happened? e.g. Animal taken to shelter'}
+            placeholder={mode === 'note'
+              ? (isReporter ? 'e.g. The dog moved to the park gate' : 'e.g. Team on the way, there in 15 min')
+              : 'What happened? e.g. Animal taken to shelter'}
             multiline
             numberOfLines={4}
             maxLength={1000}
@@ -263,7 +290,7 @@ export default function ReportActionModal({ visible, report, mode = 'status', on
           <View style={styles.actions}>
             <Button title="Cancel" variant="secondary" onPress={close} disabled={saving} style={styles.flex} />
             <Button
-              title={isStatus ? 'Update' : 'Add Note'}
+              title={isStatus ? 'Save' : 'Add note'}
               icon={isStatus ? 'checkmark-circle' : 'send'}
               onPress={submit}
               loading={saving}
@@ -285,7 +312,6 @@ const styles = StyleSheet.create({
   sheet: { paddingHorizontal: 20, paddingTop: 10, borderWidth: 1, borderBottomWidth: 0, flexShrink: 1 },
   handle: { width: 40, height: 5, borderRadius: 3, alignSelf: 'center', marginBottom: 14 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  headerIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   subRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
   options: { gap: 8, marginTop: 18, marginBottom: 4 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1.5, paddingVertical: 10, paddingHorizontal: 12 },

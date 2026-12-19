@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, FlatList, RefreshControl, Platform } from "react-native";
+import { View, Text, StyleSheet, Platform } from "react-native";
+import { RefreshFlatList } from "../../ui/PawRefresh";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { vetApi } from "../../api/index";
@@ -63,7 +64,7 @@ const VetRow = memo(function VetRow({ vet: v, index, onOpen }) {
 
 const keyExtractor = (v, i) => String(v.id ?? i);
 
-export default function VetListScreen({ navigation }) {
+export default function VetListScreen({ navigation, route }) {
   const { theme, type } = useTheme();
   const pad = useScreenPadding();
   const [query, setQuery] = useState("");
@@ -93,9 +94,12 @@ export default function VetListScreen({ navigation }) {
   const vets = vetsData || [];
   const error = loadError ? errorMessage(loadError, "Could not load vets.") : null;
 
+  // A pet chosen earlier (e.g. on its profile) travels on to the booking.
+  const petId = route?.params?.petId;
+  const petName = route?.params?.petName;
   const openVet = useCallback(
-    (v) => navigation.navigate("VetProfile", { vetId: v.id, vetName: v.name }),
-    [navigation],
+    (v) => navigation.navigate("VetProfile", { vetId: v.id, vetName: v.name, ...(petId ? { petId, petName } : null) }),
+    [navigation, petId, petName],
   );
 
   const renderVet = useCallback(
@@ -107,7 +111,7 @@ const showCount = !loading && !error && vets.length > 0;
 
   return (
     <Screen scroll={false} padded={false} edges={[]}>
-      <FlatList
+      <RefreshFlatList
         data={vets}
         keyExtractor={keyExtractor}
         renderItem={renderVet}
@@ -117,20 +121,13 @@ const showCount = !loading && !error && vets.length > 0;
         removeClippedSubviews={Platform.OS === "android"}
         contentContainerStyle={pad}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={refresh}
-            tintColor={theme.primary}
-            colors={[theme.primary]}
-            progressBackgroundColor={theme.surface}
-            progressViewOffset={pad.paddingTop}
-          />
-        }
+        refreshing={refreshing}
+        onRefresh={refresh}
+        refreshOffset={pad.paddingTop}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View>
-            <ScreenHeader title="Find a Vet" emoji="🩺" tone="sky" subtitle="Trusted care, a tap away" />
+            <ScreenHeader title="Find a vet" tone="sky" subtitle={petName ? `Pick a vet for ${petName}` : "Trusted care, a tap away"} />
             <Input
               placeholder="Search by name, specialization or clinic"
               value={query}
@@ -160,7 +157,7 @@ const showCount = !loading && !error && vets.length > 0;
             query ? (
               <EmptyState compact emoji="🔍" tone="sky" title="No vets match your search" message="Try a different name, clinic or specialization." />
             ) : (
-              <EmptyState compact mascot="cat" tone="sky" title="No vets registered yet" message="Check back soon — new vets are joining all the time." />
+              <EmptyState compact mascot="cat" tone="sky" title="No vets registered yet" message="Check back soon. New vets are joining all the time." />
             )
           ) : null
         }

@@ -27,6 +27,8 @@
  *   serverAddress  runtime backend address (src/services/serverAddress.js)
  *   rateLimit  HTTP 429 handling: Retry-After parsing, the axios client (friendly
  *           message, no retry, cooldown for background requests), query cache retryAt
+ *   cacheKeys  query cache keys: each screen key is invalidated by the mutation
+ *           helpers that change its data (and only those); staff keys per role
  *
  * Fixtures are produced by test-ondevice/tools/gen_fixtures.py (Python, uses
  * app.py itself). Exit code 1 when any check fails.
@@ -56,6 +58,7 @@ const SUITES = {
   updater: require('./suites/updater'),
   serverAddress: require('./suites/serverAddress'),
   rateLimit: require('./suites/rateLimit'),
+  cacheKeys: require('./suites/cacheKeys'),
 };
 
 async function main() {

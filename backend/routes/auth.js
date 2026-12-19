@@ -8,7 +8,7 @@ const {
 const { verifyToken } = require("../middleware/auth");
 const { emailCheckLimiter } = require("../middleware/rateLimits");
 
-// Unauthenticated (signup screen) — throttled per IP against email enumeration.
+// Unauthenticated (signup screen) - throttled per IP against email enumeration.
 router.get("/email-available", emailCheckLimiter, checkEmailAvailability);
 router.get("/me", verifyToken, getMe);
 router.post("/sync-role", verifyToken, syncRole);

@@ -1,4 +1,4 @@
-// GET /api/notifications — the in-app notifications feed.
+// GET /api/notifications - the in-app notifications feed.
 //
 // Derived from existing tables only (no notifications table, no push): each
 // "source" reads the rows that concern the caller and turns them into items
@@ -54,32 +54,26 @@ const withCancelAudit = async (query) => {
 const notCancelledByMe = (ctx) => (a) => !(a.status === 'cancelled' && a.cancelled_by && a.cancelled_by === ctx.me);
 
 /**
- * My completed donations, one query per feed build:
+ * My completed donations:
  *   ids     campaign ids (newest first, ≤ 50)
  *   firstAt campaign id → when my earliest of these donations completed (ms)
  */
-const myDonatedCampaigns = (ctx) => {
-  if (!ctx.memo.donated) {
-    ctx.memo.donated = rows(supabase.from('donations')
-      .select('campaign_id,completed_at,created_at')
-      .eq('donor_id', ctx.me)
-      .eq('status', 'completed')
-      .order('created_at', DESC)
-      .limit(300))
-      .then((list) => {
-        const firstAt = new Map();
-        list.forEach((d) => {
-          const ms = Date.parse(d.completed_at || d.created_at);
-          if (!d.campaign_id || !Number.isFinite(ms)) return;
-          const prev = firstAt.get(d.campaign_id);
-          if (prev === undefined || ms < prev) firstAt.set(d.campaign_id, ms);
-        });
-        return { ids: F.idList(list.map((d) => d.campaign_id), 50), firstAt };
-      });
-  }
-  return ctx.memo.donated;
+const myDonatedCampaigns = async (ctx) => {
+  const list = await rows(supabase.from('donations')
+    .select('campaign_id,completed_at,created_at')
+    .eq('donor_id', ctx.me)
+    .eq('status', 'completed')
+    .order('created_at', DESC)
+    .limit(300));
+  const firstAt = new Map();
+  list.forEach((d) => {
+    const ms = Date.parse(d.completed_at || d.created_at);
+    if (!d.campaign_id || !Number.isFinite(ms)) return;
+    const prev = firstAt.get(d.campaign_id);
+    if (prev === undefined || ms < prev) firstAt.set(d.campaign_id, ms);
+  });
+  return { ids: F.idList(list.map((d) => d.campaign_id), 50), firstAt };
 };
-const donatedCampaignIds = (ctx) => myDonatedCampaigns(ctx).then((d) => d.ids);
 
 // ─── Sources ─────────────────────────────────────────────────────────────────
 // (ctx) => Promise<Array<(names) => item | item[] | null>>
@@ -215,24 +209,6 @@ const myDonations = async (ctx) => {
     .map((d) => {
       if (d.campaign_id) ctx.need.campaigns.add(d.campaign_id);
       return (names) => F.mapDonation(d, names, ctx);
-    });
-};
-
-/** Spending updates posted on campaigns I donated to (by someone else). */
-const campaignUpdates = async (ctx) => {
-  const ids = await donatedCampaignIds(ctx);
-  if (!ids.length) return [];
-  const list = await rows(supabase.from('fund_utilizations')
-    .select('id,campaign_id,amount,description,created_by,created_at')
-    .in('campaign_id', ids)
-    .gte('created_at', ctx.sinceIso)
-    .order('created_at', DESC)
-    .limit(50));
-  return list
-    .filter((u) => u.created_by !== ctx.me)
-    .map((u) => {
-      ctx.need.campaigns.add(u.campaign_id);
-      return (names) => F.mapCampaignUpdate(u, names, ctx);
     });
 };
 
@@ -401,7 +377,6 @@ const COMMON = [
   ['adoptions', adoptionDecisions],
   ['adoption_applications', adoptionApplications],
   ['donations', myDonations],
-  ['campaign_updates', campaignUpdates],
   ['campaign_goals', campaignGoals],
 ];
 const BY_ROLE = {
@@ -453,7 +428,6 @@ const buildFeed = async (user, win) => {
     sinceIso: new Date(win.since).toISOString(),
     need: { users: new Set(), pets: new Set(), listings: new Set(), campaigns: new Set() },
     known: { listings: new Map(), campaigns: new Map() },
-    memo: {},
   };
   const sources = sourcesFor(user.role);
   const settled = await Promise.allSettled(sources.map(([, run]) => run(ctx)));

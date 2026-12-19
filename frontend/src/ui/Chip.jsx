@@ -2,6 +2,7 @@
 //   <Chip label="Dogs" selected={f === 'dog'} onPress={() => setF('dog')} />
 //   <Chip label="🐱 Cats" />                    (emoji inside label is fine)
 //   <Chip label="Urgent" icon="flash" tone="rose" selected />
+//   <Chip label="Critical" dot="#EF4444" tone="rose" />   (coloured dot instead of the checkmark)
 // tone: pastel name used for the selected state (default brand green).
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -15,6 +16,7 @@ export const Chip = ({
   selected = false,
   onPress,
   icon,
+  dot,
   tone,
   size = 'md',
   disabled = false,
@@ -45,7 +47,8 @@ export const Chip = ({
   const small = size === 'sm';
   const content = (
     <View style={styles.row}>
-      {selected && !icon ? (
+      {dot ? <View style={[small ? styles.dotSm : styles.dot, { backgroundColor: dot }]} /> : null}
+      {selected && !icon && !dot ? (
         <Animated.View entering={fadeIn(0, 120)}>
           <Ionicons name="checkmark" size={small ? 12 : 14} color={fg} />
         </Animated.View>
@@ -91,6 +94,8 @@ const styles = StyleSheet.create({
   chip: { paddingVertical: 9, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1.5, alignSelf: 'flex-start' },
   small: { paddingVertical: 5, paddingHorizontal: 10 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
+  dotSm: { width: 8, height: 8, borderRadius: 4 },
 });
 
 export default Chip;

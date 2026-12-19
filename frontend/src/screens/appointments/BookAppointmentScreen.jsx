@@ -6,7 +6,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
-import { appointmentApi, vetApi } from "../../api/index";
+import { appointmentApi, petApi, vetApi } from "../../api/index";
 import {
   Screen, ScreenHeader, Card, Button, Input, Chip, Avatar, ErrorState, Skeleton, PawLoader, Mascot, SuccessBurst,
   FadeInView, AnimatedPressable, usePressScale, enter, fadeIn, popCute,
@@ -15,7 +15,9 @@ import { PetPicker } from "../../components/PetPicker";
 import { DAY_SHORT, describeDate, formatTime, formatDateTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
-import { invalidateAppointmentQueries } from "../../utils/queryKeys";
+import { invalidateAppointmentQueries, qk, TTL } from "../../utils/queryKeys";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { possessive } from "../ai/checks";
 
 const DAYS_AHEAD = 14;
 
@@ -87,13 +89,14 @@ function DateChip({ day, selected, onPress }) {
       <Animated.Text style={[type.h2, mainStyle]}>{info.day}</Animated.Text>
       <Animated.Text style={[type.caption, subStyle, { fontSize: 11 }]}>{info.month}</Animated.Text>
       <Animated.Text style={[type.caption, countStyle, styles.dateCount]}>
-        {none ? "—" : `${day.slots.length} free`}
+        {none ? "-" : `${day.slots.length} free`}
       </Animated.Text>
     </AnimatedPressable>
   );
 }
 
-// Params: { vetId, vetName, fee }  — or for rescheduling: { vetId, vetName, rescheduleId, petName }
+// Params: { vetId, vetName, fee, petId?, petName? }  (petId/petName when opened
+// for a pet, e.g. from its profile)  - or for rescheduling: { vetId, vetName, rescheduleId, petName }
 export default function BookAppointmentScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const { user } = useAuth();
@@ -101,7 +104,8 @@ export default function BookAppointmentScreen({ navigation, route }) {
   const [days, setDays] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
-  const [petId, setPetId] = useState("");
+  // The pet chosen on an earlier screen comes along; otherwise nothing is picked.
+  const [petId, setPetId] = useState(route.params?.petId || "");
   const [reason, setReason] = useState("");
   const [loadingSlots, setLoadingSlots] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -111,6 +115,19 @@ export default function BookAppointmentScreen({ navigation, route }) {
   const mounted = useMountedRef();
   const inFlight = useRef(false);
   const slotsReq = useRef(0);
+
+  // Same cached pet list as the picker: tells us the chosen pet's name and
+  // whether there is any pet to book for at all.
+  const petsQ = useCachedQuery(
+    qk.pets(),
+    () => petApi.getAll().then((res) => res?.data?.pets || []),
+    { ttl: TTL.pets },
+  );
+  const pets = petsQ.data || [];
+  const noPets = !rescheduleId && petsQ.hasData && pets.length === 0;
+  const chosenPetName = pets.find((p) => p.id === petId)?.name
+    || (petId && petId === route.params?.petId ? petName : null);
+  const vetLabel = vetName ? `Dr. ${vetName}` : "This vet";
 
   const loadSlots = useCallback(async (keepDate) => {
     const id = ++slotsReq.current;
@@ -125,7 +142,8 @@ export default function BookAppointmentScreen({ navigation, route }) {
       setSelectedDate((prev) => {
         const wanted = keepDate || prev;
         if (wanted && list.some((d) => d.date === wanted)) return wanted;
-        return (list.find((d) => d.slots.length) || list[0])?.date || null;
+        // First day with a free slot; none at all means fully booked (no day picked).
+        return list.find((d) => d.slots.length)?.date || null;
       });
     } catch (e) {
       if (mounted.current && id === slotsReq.current) setError(errorMessage(e, "Could not load free slots."));
@@ -140,9 +158,9 @@ export default function BookAppointmentScreen({ navigation, route }) {
 
   const submit = async () => {
     if (inFlight.current) return undefined; // double-tap guard
-    if (!rescheduleId && !petId) return Alert.alert("Missing info", "Please choose which pet the appointment is for.");
-    if (!selectedSlot) return Alert.alert("Missing info", "Please pick a time slot.");
-    if (!rescheduleId && !reason.trim()) return Alert.alert("Missing info", "Please describe the reason for the visit.");
+    if (!rescheduleId && !petId) return Alert.alert("Who is the visit for?", "Choose your pet first.");
+    if (!selectedSlot) return Alert.alert("Pick a time", "Choose a free time slot first.");
+    if (!rescheduleId && !reason.trim()) return Alert.alert("Add a reason", "Tell the vet briefly why you are coming.");
     inFlight.current = true;
     setSubmitting(true);
     try {
@@ -154,19 +172,20 @@ export default function BookAppointmentScreen({ navigation, route }) {
       refreshAppointmentReminders(user?.id);
       if (!mounted.current) return undefined;
       setDone({
+        pet: appt.pets?.name || chosenPetName || petName || null,
         when: appt.appointment_date,
         vet: vetName || appt.vet?.name ? `Dr. ${vetName || appt.vet.name}` : "the vet",
         minutes: selectedSlot.slot_minutes,
       });
     } catch (e) {
       if (e.status === 409) {
-        Alert.alert("Slot unavailable", e.message || "That slot was just booked. Please pick another time.");
+        Alert.alert("That time is taken", e.message || "That slot was just booked. Please pick another time.");
         if (mounted.current) {
           setSelectedSlot(null);
           loadSlots(selectedDate);
         }
       } else {
-        Alert.alert(rescheduleId ? "Could not reschedule" : "Could not book", errorMessage(e));
+        Alert.alert(rescheduleId ? "Couldn't move the visit" : "Couldn't book the visit", errorMessage(e));
       }
     } finally {
       inFlight.current = false;
@@ -195,7 +214,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
 
           <Animated.View entering={enter(120)} style={styles.successTexts}>
             <Text style={[type.h2, styles.centerText, { color: theme.text }]}>
-              {rescheduleId ? "Rescheduled" : "Appointment requested"}
+              {rescheduleId ? `${possessive(done.pet)} visit is moved` : `${possessive(done.pet)} visit is requested`}
             </Text>
             <Text style={[type.body, styles.centerText, { color: theme.textSecondary, marginTop: 6 }]}>
               The vet will confirm it shortly. We'll remind you before the visit.
@@ -204,6 +223,12 @@ export default function BookAppointmentScreen({ navigation, route }) {
 
           <Animated.View entering={enter(160)} style={styles.fullWidth}>
             <Card tint="sky" elevated={false} style={{ marginTop: space.xl }}>
+              {!!done.pet && (
+                <View style={[styles.summaryLine, { marginBottom: space.sm }]}>
+                  <Ionicons name="paw" size={18} color={theme.pastel.sky.fg} />
+                  <Text style={[type.bodyStrong, styles.flex, { color: theme.text }]} numberOfLines={1}>{done.pet}</Text>
+                </View>
+              )}
               <View style={styles.summaryLine}>
                 <Ionicons name="calendar" size={18} color={theme.pastel.sky.fg} />
                 <Text style={[type.bodyStrong, styles.flex, { color: theme.text }]}>{formatDateTime(done.when)}</Text>
@@ -219,21 +244,34 @@ export default function BookAppointmentScreen({ navigation, route }) {
                 </View>
               )}
             </Card>
-            <Button
-              title="View my appointments"
-              icon="calendar-outline"
-              size="lg"
-              fullWidth
-              onPress={() => navigation.navigate("Appointments")}
-              style={{ marginTop: space.lg }}
-            />
-            <Button
-              title="Back to vet"
-              variant="ghost"
-              fullWidth
-              onPress={() => navigation.goBack()}
-              style={{ marginTop: space.sm }}
-            />
+            {rescheduleId ? (
+              // Back to the list or the visit it was moved from.
+              <Button
+                title="View appointment"
+                icon="calendar-outline"
+                fullWidth
+                onPress={() => navigation.goBack()}
+                style={{ marginTop: space.lg }}
+              />
+            ) : (
+              <>
+                {/* Back to the list if it is already open, otherwise open it. */}
+                <Button
+                  title="View my vet visits"
+                  icon="calendar-outline"
+                  fullWidth
+                  onPress={() => navigation.popTo("Appointments")}
+                  style={{ marginTop: space.lg }}
+                />
+                <Button
+                  title="Back to vet"
+                  variant="ghost"
+                  fullWidth
+                  onPress={() => navigation.goBack()}
+                  style={{ marginTop: space.sm }}
+                />
+              </>
+            )}
           </Animated.View>
         </View>
       </Screen>
@@ -246,6 +284,9 @@ export default function BookAppointmentScreen({ navigation, route }) {
     ? SLOT_GROUPS.map((g) => ({ ...g, slots: day.slots.filter((s) => g.test(new Date(s.start).getHours())) })).filter((g) => g.slots.length)
     : [];
   const feeText = formatFee(fee);
+  // Every day in the window is full: say so once instead of a strip of empty days.
+  const fullyBooked = !loadingSlots && !error && days.length > 0 && days.every((d) => d.slots.length === 0);
+  const petParams = route.params?.petId ? { petId: route.params.petId, petName } : undefined;
 
   const footer = (
     <View>
@@ -262,7 +303,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
         </Animated.View>
       )}
       <Button
-        title={rescheduleId ? "Confirm New Time" : "Confirm Booking"}
+        title={rescheduleId ? "Confirm new time" : "Confirm booking"}
         icon="checkmark-circle"
         onPress={submit}
         loading={submitting}
@@ -277,8 +318,9 @@ export default function BookAppointmentScreen({ navigation, route }) {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader
-          title={rescheduleId ? "Reschedule" : "Book Appointment"}
-          emoji={rescheduleId ? "🔁" : "📅"}
+          title={rescheduleId
+            ? `Move ${possessive(petName)} visit`
+            : chosenPetName ? `Book a visit for ${chosenPetName}` : "Book a vet visit"}
           tone="sky"
           subtitle={rescheduleId ? "Pick a new time that works for you" : "A few taps and you're all set"}
         />
@@ -289,18 +331,18 @@ export default function BookAppointmentScreen({ navigation, route }) {
               <Avatar name={`Dr. ${vetName || ""}`} size={46} tone="sky" />
               <View style={styles.flex}>
                 <Text style={[type.caption, { color: theme.pastel.sky.fg }]}>with</Text>
-                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {vetName || "—"}</Text>
+                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {vetName || "-"}</Text>
               </View>
               {!!feeText && (
                 <View style={[styles.feePill, { backgroundColor: theme.surface }]}>
-                  <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]}>{feeText}{' '}</Text>
+                  <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{feeText}{' '}</Text>
                 </View>
               )}
             </View>
             {!!rescheduleId && (
               <View style={[styles.petLine, { borderTopColor: theme.pastel.sky.border }]}>
                 <Text style={[type.small, { color: theme.textSecondary }]}>Pet:{' '}</Text>
-                <Text style={[type.smallStrong, styles.flex, { color: theme.text }]}>🐾 {petName || "—"}</Text>
+                <Text style={[type.smallStrong, styles.flex, { color: theme.text }]}>{petName || "-"}</Text>
               </View>
             )}
           </Card>
@@ -308,11 +350,37 @@ export default function BookAppointmentScreen({ navigation, route }) {
 
         {!rescheduleId && (
           <Card index={1}>
-            <StepHeader n={1} title="Choose your pet" done={!!petId} />
-            <PetPicker value={petId} onChange={setPetId} label="Who's visiting the vet?" />
+            <StepHeader n={1} title="Choose your pet" done={!!petId && !noPets} />
+            {noPets ? (
+              <View style={[styles.noSlots, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+                <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>Add your pet first, then pick a time.</Text>
+                <Button title="Add pet" icon="add" size="sm" onPress={() => navigation.navigate("AddPet", { backAfterSave: true })} />
+              </View>
+            ) : (
+              <PetPicker value={petId} onChange={setPetId} label="Who's visiting the vet?" />
+            )}
           </Card>
         )}
 
+        {fullyBooked ? (
+          <Card index={2}>
+            <View style={[styles.noSlots, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+              <Ionicons name="calendar-clear-outline" size={18} color={theme.textMuted} />
+              <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>
+                {vetLabel} is fully booked for the next 2 weeks.
+              </Text>
+            </View>
+            <Button
+              title={rescheduleId ? "Go back" : "Choose another vet"}
+              icon={rescheduleId ? undefined : "search"}
+              size="sm"
+              variant="secondary"
+              style={styles.fullBookedBtn}
+              onPress={() => (rescheduleId ? navigation.goBack() : navigation.popTo("VetList", petParams))}
+            />
+          </Card>
+        ) : (
+        <>
         <Card index={2}>
           <StepHeader n={step(2)} title={rescheduleId ? "Choose a new date" : "Choose a date"} done={!!selectedDate && !!day?.slots.length} />
           {loadingSlots && !days.length ? (
@@ -379,7 +447,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
             !error && (
               <View style={[styles.noSlots, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
                 <Ionicons name="calendar-clear-outline" size={18} color={theme.textMuted} />
-                <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>No free slots on this day — try another date.</Text>
+                <Text style={[type.small, styles.flex, { color: theme.textSecondary }]}>No free slots on this day. Try another date.</Text>
               </View>
             )
           )}
@@ -390,6 +458,8 @@ export default function BookAppointmentScreen({ navigation, route }) {
             </View>
           )}
         </Card>
+        </>
+        )}
 
         {!rescheduleId && (
           <Card index={4}>
@@ -418,7 +488,7 @@ const styles = StyleSheet.create({
   stepHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
   stepCircle: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center" },
   vetRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  feePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  feePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, maxWidth: "45%" },
   petLine: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
   dateScroller: { flexGrow: 0, marginHorizontal: -16 },
   dateStrip: { gap: 8, paddingVertical: 4, paddingHorizontal: 16 },
@@ -429,6 +499,7 @@ const styles = StyleSheet.create({
   groupHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   slotWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   noSlots: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
+  fullBookedBtn: { alignSelf: "flex-start", marginTop: 10 },
   tzNote: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
   summary: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginBottom: 10 },
   summaryLine: { flexDirection: "row", alignItems: "center", gap: 10 },

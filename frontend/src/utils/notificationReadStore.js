@@ -70,7 +70,7 @@ const SIGNED_OUT = Object.freeze({ loaded: false, state: null, lastSeenAt: null,
 
 const stores = new Map();
 
-// { currentUserId(): string|null, get(): Promise<body>, put(body): Promise<body> } — set by the hook module.
+// { currentUserId(): string|null, get(): Promise<body>, put(body): Promise<body> } - set by the hook module.
 let transport = null;
 
 /** Install (or remove, with null) the server transport. */

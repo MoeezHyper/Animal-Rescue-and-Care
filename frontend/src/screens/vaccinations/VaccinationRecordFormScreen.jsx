@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -11,12 +11,19 @@ import {
   Screen, ScreenHeader, Card, Button, Input, Chip, FadeInView, AnimatedPressable, usePressScale, useToast,
   enter, exitFade, fadeIn,
 } from '../../ui';
-import { invalidateVaccinationsCache } from '../../utils/petHealthCache';
+import { invalidateVaccinationQueries } from '../../utils/queryKeys';
 import { refreshVaccineReminders } from '../../utils/vaccineReminders';
 import { todayYmd, isIsoDate, shiftYmd, formatYmd } from '../../utils/vaccineFormat';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../../utils/screenHelpers';
+import { possessive } from '../ai/checks';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+// The server says "administered date"; the form calls it "Date given".
+const friendlySaveError = (msg) =>
+  String(msg || '')
+    .replace(/^administered[ _]date/i, 'Date given')
+    .replace(/administered[ _]date/gi, 'date given');
 
 const imageOptions = {
   mediaTypes: ['images'],
@@ -79,10 +86,11 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
   const { theme, type, radius, shadow } = useTheme();
   const { user } = useAuth();
   const toast = useToast();
-  const { petId, petName = 'your pet', vaccineName, record } = route?.params || {};
+  const { petId, petName, vaccineName, record } = route?.params || {};
   const editing = Boolean(record?.id);
+  const petLabel = petName || 'your pet';
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => ({
     vaccine_name: record?.vaccine_name || vaccineName || '',
     dose_number: record?.dose_number ? String(record.dose_number) : '',
     administered_date: record?.administered_date || todayYmd(),
@@ -90,7 +98,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
     batch_number: record?.batch_number || '',
     clinic_name: record?.clinic_name || '',
     notes: record?.notes || '',
-  });
+  }));
   const [names, setNames] = useState([]);
   const [suggestion, setSuggestion] = useState(null);
   const [certificate, setCertificate] = useState(null); // newly picked { uri, name, type }
@@ -101,8 +109,32 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
   const touched = useRef({ next_due_date: editing, dose_number: editing });
   const inFlight = useRef(false);
   const mounted = useMountedRef();
+  const scrollRef = useRef(null);
+  // Unsaved-work guard: start values, fields the user changed (suggestions
+  // that fill a field on their own do not count) and the latest state.
+  const startForm = useRef(form);
+  const userKeys = useRef(new Set());
+  const allowLeave = useRef(false);
+  const latest = useRef({ form, certificate, removeCert });
+  latest.current = { form, certificate, removeCert };
+
+  const isDirty = useCallback(() => {
+    const { form: f, certificate: cert, removeCert: rm } = latest.current;
+    if (cert || rm) return true;
+    return [...userKeys.current].some((k) => String(f[k] ?? '').trim() !== String(startForm.current[k] ?? '').trim());
+  }, []);
+
+  useEffect(() => navigation.addListener('beforeRemove', (e) => {
+    if (allowLeave.current || !isDirty()) return;
+    e.preventDefault();
+    Alert.alert(editing ? 'Discard your changes?' : 'Discard this record?', undefined, [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation, isDirty, editing]);
 
   const set = (key) => (value) => {
+    userKeys.current.add(key);
     if (key in touched.current) touched.current[key] = true;
     setForm((f) => ({ ...f, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
@@ -197,7 +229,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
     if (form.next_due_date) {
       if (!isIsoDate(form.next_due_date)) e.next_due_date = 'Use YYYY-MM-DD, e.g. 2027-03-20';
       else if (isIsoDate(form.administered_date) && form.next_due_date <= form.administered_date) {
-        e.next_due_date = 'Must be after the administered date';
+        e.next_due_date = 'Must be after the date given';
       }
     }
     if (form.dose_number) {
@@ -205,7 +237,10 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
       if (!Number.isInteger(n) || n < 1 || n > 10) e.dose_number = 'Whole number from 1 to 10';
     }
     setErrors(e);
-    return Object.keys(e).length === 0;
+    const ok = Object.keys(e).length === 0;
+    // Most fields sit near the top: bring the first error into view.
+    if (!ok) scrollRef.current?.scrollTo?.({ y: 0, animated: true });
+    return ok;
   };
 
   const submit = async () => {
@@ -222,24 +257,34 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
       else if (removeCert) fd.append('remove_certificate', 'true');
 
       const res = editing ? await vaccinationApi.update(record.id, fd) : await vaccinationApi.add(fd);
-      // Saved — cache / reminder refresh is best-effort and must not report a failed save.
-      await invalidateVaccinationsCache().catch(() => {});
+      // Saved - cache / reminder refresh is best-effort and must not report a failed save.
+      await invalidateVaccinationQueries().catch(() => {});
       refreshVaccineReminders(user?.id);
 
       const saved = res.data.vaccination;
-      const autoNote = !editing && res.data.next_due_source === 'schedule' && saved?.next_due_date
-        ? `\nNext dose suggested for ${formatYmd(saved.next_due_date)}.` : '';
-      // Non-blocking confirmation; the toast outlives this screen.
-      toast.show({
-        message: `${editing ? 'Vaccination record updated.' : 'Vaccination record added.'}${autoNote}`,
-        type: 'success',
-        emoji: '💉',
-        duration: autoNote ? 4000 : 2600,
-      });
-      // The detail / list screens reload on focus.
-      if (mounted.current) navigation.goBack();
+      const vaccine = saved?.vaccine_name || form.vaccine_name.trim();
+      allowLeave.current = true; // saved: leaving is fine now
+      if (editing) {
+        toast.success(`${possessive(petName)} ${vaccine} record updated`);
+        // The record page reloads on focus.
+        if (mounted.current) navigation.goBack();
+      } else {
+        const nextDue = saved?.next_due_date ? `. Next dose ${formatYmd(saved.next_due_date)}.` : '';
+        toast.success(`${vaccine} saved to ${possessive(petName)} vaccinations${nextDue}`, {
+          duration: nextDue ? 4000 : 2600,
+        });
+        // Back to the vaccinations page, on this vaccine's card.
+        if (mounted.current) {
+          navigation.popTo('Vaccination', { focusPetId: petId, focusVaccine: vaccine }, { merge: true });
+        }
+      }
     } catch (err) {
-      Alert.alert('Could not save', errorMessage(err));
+      const msg = friendlySaveError(errorMessage(err));
+      if (/date given/i.test(msg)) {
+        setErrors((x) => ({ ...x, administered_date: msg }));
+        scrollRef.current?.scrollTo?.({ y: 0, animated: true });
+      }
+      Alert.alert('Could not save', msg);
     } finally {
       inFlight.current = false;
       if (mounted.current) setSaving(false);
@@ -255,9 +300,10 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
     <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
       <Screen
         keyboard={false}
+        scrollRef={scrollRef}
         footer={(
           <Button
-            title={editing ? 'Save Changes' : 'Save Record'}
+            title={editing ? 'Save changes' : 'Save'}
             icon="checkmark-circle"
             onPress={submit}
             loading={saving}
@@ -267,10 +313,8 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
         )}
       >
         <ScreenHeader
-          title={editing ? 'Edit Vaccination' : 'New Vaccination'}
-          emoji={editing ? '✏️' : '💉'}
-          tone="butter"
-          subtitle={`🐾 ${petName}`}
+          title={editing ? `Edit ${possessive(petName)} ${record.vaccine_name} record` : `Record a dose for ${petLabel}`}
+          subtitle="From the vet or the vaccination card"
         />
 
         {/* Vaccine */}
@@ -291,7 +335,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
                 <Chip
                   key={n.name}
                   size="sm"
-                  label={`${n.name}${n.core ? '' : ' (opt.)'}`}
+                  label={`${n.name}${n.core ? '' : ' (optional)'}`}
                   selected={nameKey === n.name.toLowerCase()}
                   onPress={() => set('vaccine_name')(n.name)}
                 />
@@ -361,7 +405,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
           <Input label="Clinic / hospital" placeholder="e.g. PetCare Clinic, Lahore" leftIcon="business-outline" value={form.clinic_name} onChangeText={set('clinic_name')} autoCapitalize="words" />
           <Input
             label="Vet name & notes"
-            placeholder="e.g. Dr. Ahmed — mild swelling, resolved"
+            placeholder="e.g. Dr. Ahmed, mild swelling, resolved"
             leftIcon="document-text-outline"
             value={form.notes}
             onChangeText={set('notes')}

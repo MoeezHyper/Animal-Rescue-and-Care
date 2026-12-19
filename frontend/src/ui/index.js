@@ -10,10 +10,12 @@ export { EmptyState } from './EmptyState';
 export { ErrorBoundary } from './ErrorBoundary';
 export { ErrorState } from './ErrorState';
 export { FloatingTabBar } from './FloatingTabBar';
+export { FocusBurst, TabFocusBurst, useTabFocusPulse } from './FocusBurst';
 export { IconButton } from './IconButton';
 export { Input } from './Input';
+export { SelectField } from './SelectField';
 export { ListRow, Divider } from './ListRow';
-export { Mascot, MASCOT_NAMES } from './Mascot';
+export { Mascot, AnimatedDog, MASCOT_NAMES } from './Mascot';
 export {
   AnimatedPressable,
   usePressScale,
@@ -35,6 +37,7 @@ export {
   AnimatedListItem,
 } from './motion';
 export { PawIcon, PawPattern } from './Paw';
+export { PetFace, speciesKind } from './PetFace';
 export { PetHeroAvatar } from './PetHeroAvatar';
 export { PawLoader, PawSpinner, FullScreenLoader } from './PawLoader';
 export { ProgressBar } from './ProgressBar';

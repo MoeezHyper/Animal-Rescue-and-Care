@@ -4,7 +4,7 @@
  * Based on the WSAVA (2024) and AAHA/AAFP canine & feline vaccination
  * guidelines, simplified for pet owners. Rabies is treated as a yearly core
  * vaccine because rabies is endemic in Pakistan and most local clinics give
- * it annually. This is guidance only — the vet's own plan always wins, which
+ * it annually. This is guidance only - the vet's own plan always wins, which
  * is why a record's own `next_due_date` overrides anything computed here.
  *
  * How a vaccine's "primary course" works
@@ -227,7 +227,7 @@ const sortRecordsAsc = (records) =>
 
 /**
  * Next due date for one schedule entry from its dose history (ascending).
- * Ignores records' own next_due_date — the caller applies that override.
+ * Ignores records' own next_due_date - the caller applies that override.
  * Returns { next_due_date, phase, dose_label }.
  */
 const scheduleNextDue = (entry, doses, birth) => {
@@ -323,7 +323,7 @@ const computeSchedule = (pet, records = [], opts = {}) => {
         status: statusForDays(days),
         phase: computed.phase,
         dose_label: computed.dose_label,
-        note: !birth && !fromRecord ? 'Pet age unknown — next dose estimated from the adult schedule.' : null,
+        note: !birth && !fromRecord ? 'Pet age unknown. Next dose estimated from the adult schedule.' : null,
       });
       continue;
     }
@@ -331,7 +331,7 @@ const computeSchedule = (pet, records = [], opts = {}) => {
     // No records yet: use the pet's age.
     const first = entry.series[0];
     if (!birth) {
-      items.push({ ...base, note: `Pet age unknown — add your pet's age or ask your vet. Usually first given at ${windowLabel(first)}.` });
+      items.push({ ...base, note: `Pet age unknown. Add your pet's age or ask your vet. Usually first given at ${windowLabel(first)}.` });
       continue;
     }
     const firstDue = addDays(birth, first.minWeeks * 7);
@@ -354,8 +354,8 @@ const computeSchedule = (pet, records = [], opts = {}) => {
         phase: ageWeeks < lastWin.maxWeeks ? 'puppy_series' : 'initial_series',
         dose_label: 'First dose',
         note: entry.core
-          ? `No record yet — give the first dose as soon as possible (usually at ${windowLabel(first)}). Already vaccinated? Add the record.`
-          : 'Optional vaccine — ask your vet whether your pet needs it.',
+          ? `No record yet. Give the first dose as soon as possible (usually at ${windowLabel(first)}). Already vaccinated? Add the record.`
+          : 'Optional vaccine. Ask your vet whether your pet needs it.',
       });
     }
   }
@@ -405,7 +405,7 @@ const computeSchedule = (pet, records = [], opts = {}) => {
     message: !species
       ? 'Standard schedules are available for dogs and cats only. Your recorded vaccines are still listed.'
       : !birth
-        ? "Pet age unknown — add your pet's age to get puppy/kitten dose dates."
+        ? "Pet age unknown. Add your pet's age to get puppy/kitten dose dates."
         : null,
     items,
     summary,

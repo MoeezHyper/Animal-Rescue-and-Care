@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Modal, Image, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Image, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
-import Animated from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { reportApi } from '../../api/index';
 import ReportActionModal from '../../components/ReportActionModal';
+import AssignRescuerSheet from '../../components/AssignRescuerSheet';
 import { getErrorMessage } from '../../api/axiosClient';
 import {
-  URGENCY_OPTIONS, getDeviceLocation, openInMaps, timeAgo, formatDistance,
+  URGENCY_OPTIONS, getDeviceLocation, hideStartFor, openInMaps, reportSubject, timeAgo, formatDistance,
 } from '../../utils/streetReports';
 import {
   Screen,
@@ -18,61 +17,86 @@ import {
   Badge,
   Button,
   Chip,
-  Avatar,
   StatCard,
   SectionTitle,
   EmptyState,
   ErrorState,
-  IconButton,
   PawIcon,
-  PawLoader,
   PawSpinner,
   SkeletonList,
   useToast,
-  fadeIn,
 } from '../../ui';
 import { DashboardHero, PressableArea, QuickActionTile, greetingFor } from './DashboardKit';
 import { NotificationBell } from '../../components/NotificationBell';
-import { invalidateReportQueries } from '../../utils/queryKeys';
+import { invalidateReportQueries, qk, TTL } from '../../utils/queryKeys';
+import { useCachedQuery } from '../../hooks/useCachedQuery';
 
+const EMPTY_LIST = [];
+
+// Text-only filters: colour shows the selection, no emoji noise.
 const STATUS_FILTERS = [
-  { value: 'open', label: '🚨 Open' },
-  { value: 'pending', label: '⏳ Pending' },
-  { value: 'in_progress', label: '🚑 In Progress' },
-  { value: 'resolved', label: '✅ Resolved' },
-  { value: 'closed', label: '📁 Closed' },
+  { value: 'open', label: 'Open' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'closed', label: 'Closed' },
   { value: '', label: 'All' },
 ];
+// Urgency chips carry a coloured dot (most urgent first) and a matching tint.
+const URGENCY_LOOK = {
+  critical: { dot: '#EF4444', tone: 'rose' },
+  high: { dot: '#F97316', tone: 'peach' },
+  medium: { dot: '#EAB308', tone: 'butter' },
+  low: { dot: '#22C55E', tone: 'mint' },
+};
+// "Everyone" is simply no rescuer filter (tap a selected chip to clear it).
 const ASSIGN_FILTERS = [
-  { value: '', label: 'Everyone' },
-  { value: 'me', label: '🙋 Assigned to me' },
+  { value: 'me', label: 'Assigned to me' },
   { value: 'unassigned', label: 'Unassigned' },
 ];
+const DEFAULT_STATUS = 'open';
+
+// Empty list. The NGO home already shows a mascot in its hero, so there the
+// empty state is a quiet card (one mascot per screen).
+function CasesEmpty({ withMascot, title, message, actionLabel, onAction }) {
+  const { theme, type } = useTheme();
+  if (withMascot) {
+    return <EmptyState compact mascot="dog" title={title} message={message} actionLabel={actionLabel} onAction={onAction} />;
+  }
+  return (
+    <Card elevated={false}>
+      <View style={styles.quietEmpty}>
+        <Text style={[type.title, { color: theme.text, textAlign: 'center' }]}>{title}</Text>
+        <Text style={[type.small, { color: theme.textSecondary, textAlign: 'center' }]}>{message}</Text>
+        {actionLabel && onAction ? (
+          <Button title={actionLabel} size="sm" variant="secondary" onPress={onAction} style={styles.quietAction} />
+        ) : null}
+      </View>
+    </Card>
+  );
+}
 
 // Rescue coordination dashboard. Used as the NGO home screen and as the
 // admin "RescueCoordination" screen (reached from the admin dashboard).
 export default function NGODashboardScreen({ navigation, route }) {
-  const { theme, type, space, radius, shadow } = useTheme();
+  const { theme, type, space, radius } = useTheme();
   const toast = useToast();
   const { user, role } = useAuth();
   const isAdmin = role === 'admin';
   const embeddedForAdmin = route?.name === 'RescueCoordination';
 
-  const [reports, setReports] = useState([]);
-  const [counts, setCounts] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
-  const [status, setStatus] = useState('open');
+  // The admin dashboard can open this list on a given status ('' = all cases).
+  const paramStatus = route?.params?.status;
+  const [status, setStatus] = useState(paramStatus ?? DEFAULT_STATUS);
   const [urgency, setUrgency] = useState('');
   const [assigned, setAssigned] = useState('');
-  const [origin, setOrigin] = useState(null);
   const [locState, setLocState] = useState('locating'); // locating | ok | off
+  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [action, setAction] = useState(null); // { report, mode }
-  const [assignFor, setAssignFor] = useState(null); // admin assign modal
-  const [rescuers, setRescuers] = useState(null);
-  const loadSeq = useRef(0);
+  const [assignFor, setAssignFor] = useState(null); // admin assign sheet
+  // Latest location attempt: resolves to { lat, lng } or null (location off).
+  const originRef = useRef(null);
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
 
@@ -81,49 +105,86 @@ export default function NGODashboardScreen({ navigation, route }) {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const locate = useCallback(async () => {
+  // Opened again with another status: show that one, with the other filters cleared.
+  useEffect(() => {
+    if (paramStatus === undefined) return;
+    setStatus(paramStatus);
+    setUrgency('');
+    setAssigned('');
+  }, [paramStatus]);
+
+  // One tap on a count shows exactly those cases.
+  const showOnly = (nextStatus, nextAssigned = '') => {
+    setStatus(nextStatus);
+    setUrgency('');
+    setAssigned(nextAssigned);
+  };
+  const filtered = status !== DEFAULT_STATUS || !!urgency || !!assigned;
+  const allCases = status === '' && !urgency && !assigned; // the "All" chip and nothing else
+
+  const locate = useCallback(() => {
     setLocState('locating');
-    try {
-      const { coords } = await getDeviceLocation({ timeoutMs: 8000 });
-      if (!mountedRef.current) return;
-      setOrigin({ lat: coords.latitude, lng: coords.longitude });
-      setLocState('ok');
-    } catch {
-      if (mountedRef.current) setLocState('off');
-    }
+    const attempt = getDeviceLocation({ timeoutMs: 8000 })
+      .then(({ coords }) => ({ lat: coords.latitude, lng: coords.longitude }))
+      .catch(() => null);
+    originRef.current = attempt;
+    attempt.then((o) => {
+      if (mountedRef.current && originRef.current === attempt) setLocState(o ? 'ok' : 'off');
+    });
+    return attempt;
   }, []);
 
+  // Declared before the queries below, so the first fetch already finds the
+  // location attempt to wait for.
   useEffect(() => { locate(); }, [locate]);
 
-  const load = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    try {
-      setError(null);
+  // Cached per filter set: shown instantly on return, refetched on focus when
+  // stale and after any report change (invalidateReportQueries). The position
+  // is not part of the key; each fetch waits for the current location attempt
+  // so the list comes back nearest-first, and remembers whether it did.
+  const casesQ = useCachedQuery(
+    qk.reportCases({ status, urgency, assigned, role }),
+    async () => {
+      const origin = await (originRef.current || null);
       const params = { limit: 50 };
       if (status) params.status = status;
       if (urgency) params.urgency = urgency;
       if (assigned) params.assigned = assigned;
       if (origin) { params.lat = origin.lat; params.lng = origin.lng; }
-      const [listRes, statsRes] = await Promise.all([reportApi.getAll(params), reportApi.getStats()]);
-      if (seq !== loadSeq.current || !mountedRef.current) return;
-      setReports(listRes?.data?.reports || []);
-      setCounts(statsRes?.data?.counts || null);
-    } catch (err) {
-      if (seq === loadSeq.current && mountedRef.current) setError(getErrorMessage(err, "Couldn't load rescue cases."));
-    } finally {
-      if (seq === loadSeq.current && mountedRef.current) setLoading(false);
-    }
-  }, [status, urgency, assigned, origin]);
+      const res = await reportApi.getAll(params);
+      return { reports: res?.data?.reports || [], near: !!origin };
+    },
+    // A new filter keeps the previous list on screen until its cases arrive.
+    { ttl: TTL.reports, keepPreviousData: true },
+  );
+  const statsQ = useCachedQuery(
+    qk.reportStats(role),
+    () => reportApi.getStats().then((res) => res?.data?.counts || null),
+    { ttl: TTL.reports },
+  );
 
-  // Reloads on focus and whenever filters/location change (the callback identity
-  // changes). Waits for the first location attempt so the list is nearest-first.
-  useFocusEffect(useCallback(() => { if (locState !== 'locating') load(); }, [load, locState]));
+  const reports = casesQ.data?.reports || EMPTY_LIST;
+  const counts = statsQ.data || null;
+  const loading = casesQ.loading;
+  const loadError = casesQ.error || statsQ.error;
+  const error = loadError ? getErrorMessage(loadError, "Couldn't load rescue cases.") : null;
+
+  // Cached cases sorted for another location state (e.g. location was off
+  // last time, or was just switched on by "Tap to retry"): fetch them again.
+  const casesNear = casesQ.isPreviousData ? undefined : casesQ.data?.near;
+  const refetchCases = casesQ.refetch;
+  useEffect(() => {
+    if (locState === 'locating' || casesNear === undefined) return;
+    if (casesNear !== (locState === 'ok')) refetchCases();
+  }, [locState, casesNear, refetchCases]);
+
+  const reload = () => Promise.all([casesQ.refetch(), statsQ.refetch()]);
 
   const onRefresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await load();
+      await reload();
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }
@@ -136,44 +197,11 @@ export default function NGODashboardScreen({ navigation, route }) {
     try {
       await reportApi.assign(r.id);
       invalidateReportQueries();
-      await load();
-      if (mountedRef.current) toast.success(`Case ${r.report_number || ''} accepted — thank you for helping!`, { emoji: '🐾' });
+      await reload();
+      if (mountedRef.current) toast.success(`${r.report_number || 'Case'} accepted. Thank you for helping!`);
     } catch (err) {
       Alert.alert('Could not accept case', getErrorMessage(err));
-      load();
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setBusyId(null);
-    }
-  };
-
-  const openAssign = async (r) => {
-    setAssignFor(r);
-    if (!rescuers) {
-      try {
-        const res = await reportApi.getRescuers();
-        if (mountedRef.current) setRescuers(res?.data?.rescuers || []);
-      } catch (err) {
-        if (!mountedRef.current) return;
-        setAssignFor(null);
-        Alert.alert('Could not load rescuers', getErrorMessage(err));
-      }
-    }
-  };
-
-  const assignTo = async (rescuer) => {
-    const r = assignFor;
-    if (!r || busyRef.current) return;
-    busyRef.current = true;
-    setAssignFor(null);
-    setBusyId(r.id);
-    try {
-      await reportApi.assign(r.id, { user_id: rescuer.id });
-      invalidateReportQueries();
-      await load();
-      if (mountedRef.current) toast.success(`Assigned to ${rescuer.name}`);
-    } catch (err) {
-      Alert.alert('Could not assign', getErrorMessage(err));
+      reload();
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusyId(null);
@@ -193,38 +221,37 @@ export default function NGODashboardScreen({ navigation, route }) {
       <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
         {embeddedForAdmin ? (
           <ScreenHeader
-            title="Rescue Cases"
-            emoji="🚑"
-            tone="rose"
-            subtitle="🛡️ Admin · Rescue Coordination"
+            title="Rescue cases"
+            subtitle="Every case across the network"
             back
           />
         ) : (
           <DashboardHero
+            celebrate="home"
             kicker={`${greeting.text} ${greeting.emoji}`}
             title={displayName}
             subtitle="Every rescue starts with you."
             mascot="heart"
-            badge={{ icon: isAdmin ? 'shield-checkmark' : 'business', label: isAdmin ? 'Admin · Rescue Coordination' : 'NGO Rescuer' }}
+            badge={{ icon: isAdmin ? 'shield-checkmark' : 'business', label: isAdmin ? 'Admin' : 'NGO Worker' }}
             action={<NotificationBell />}
           />
         )}
 
         {/* Case counts (tap to filter). Remount once counts arrive so the count-up runs on real numbers. */}
         <View style={styles.statsRow} key={counts ? 'ready' : 'waiting'}>
-          <StatCard value={counts?.pending ?? '–'} label="Pending" icon="hourglass-outline" tone="butter" countUp index={0}
-            onPress={() => setStatus('pending')} accessibilityLabel={`Pending: ${counts?.pending ?? 'unknown'}. Show pending cases`} />
-          <StatCard value={counts?.in_progress ?? '–'} label="In Progress" icon="pulse" tone="sky" countUp index={1}
-            onPress={() => setStatus('in_progress')} accessibilityLabel={`In Progress: ${counts?.in_progress ?? 'unknown'}. Show cases in progress`} />
-          <StatCard value={counts?.resolved ?? '–'} label="Resolved" icon="checkmark-circle-outline" tone="mint" countUp index={2}
-            onPress={() => setStatus('resolved')} accessibilityLabel={`Resolved: ${counts?.resolved ?? 'unknown'}. Show resolved cases`} />
+          <StatCard value={counts?.pending ?? '-'} label="Pending" icon="hourglass-outline" tone="butter" countUp index={0}
+            onPress={() => showOnly('pending')} accessibilityLabel={`Pending: ${counts?.pending ?? 'unknown'}. Show pending cases`} />
+          <StatCard value={counts?.in_progress ?? '-'} label="In progress" icon="pulse" tone="sky" countUp index={1}
+            onPress={() => showOnly('in_progress')} accessibilityLabel={`In progress: ${counts?.in_progress ?? 'unknown'}. Show cases in progress`} />
+          <StatCard value={counts?.resolved ?? '-'} label="Resolved" icon="checkmark-circle-outline" tone="mint" countUp index={2}
+            onPress={() => showOnly('resolved')} accessibilityLabel={`Resolved: ${counts?.resolved ?? 'unknown'}. Show resolved cases`} />
         </View>
 
         {!isAdmin && counts && (
           <Card
             tint="lavender"
             elevated={false}
-            onPress={() => { setAssigned('me'); setStatus('open'); }}
+            onPress={() => showOnly('open', 'me')}
             accessibilityLabel={`${counts.assigned_to_me} active cases assigned to you. Show them`}
           >
             <View style={styles.mineRow}>
@@ -241,28 +268,56 @@ export default function NGODashboardScreen({ navigation, route }) {
 
         {!embeddedForAdmin && (
           <View style={styles.actionsRow}>
-            <QuickActionTile layout="row" icon="megaphone-outline" tone="rose" label="Report Animal" caption="Spotted one in need?"
-              index={0} onPress={() => navigation.navigate('StreetReport')} style={styles.flex} />
+            <QuickActionTile layout="row" icon="megaphone-outline" tone="rose" label="Report an animal" caption="Street reports"
+              index={0} onPress={() => navigation.navigate('ReportTab', { screen: 'StreetReportHome', params: { start: 'form' }, pop: true })} style={styles.flex} />
             <QuickActionTile layout="row" icon="home-outline" tone="sky" label="Adoptions" caption="Your listings"
               index={1} onPress={() => navigation.navigate('Adoption', { tab: 'mine' })} style={styles.flex} />
           </View>
         )}
 
-        <SectionTitle title="Rescue Cases" emoji="🚑" subtitle="Filter by status, urgency or rescuer" />
+        <SectionTitle title="Rescue cases" subtitle="Tap a filter again to clear it" />
+        {/* Row 1: case status (one always selected). */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
           {STATUS_FILTERS.map((f) => (
-            <Chip key={f.label} size="sm" label={f.label} selected={status === f.value} onPress={() => setStatus(f.value)} />
+            <Chip
+              key={f.label}
+              size="sm"
+              label={f.label}
+              selected={status === f.value}
+              onPress={() => setStatus(f.value)}
+              accessibilityLabel={`Status: ${f.label}`}
+            />
           ))}
         </ScrollView>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
-          <Chip size="sm" label="Any urgency" selected={!urgency} onPress={() => setUrgency('')} />
-          {URGENCY_OPTIONS.slice().reverse().map((u) => (
-            <Chip key={u.value} size="sm" label={`${u.emoji} ${u.label}`} selected={urgency === u.value} onPress={() => setUrgency(u.value)} />
-          ))}
-        </ScrollView>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={bleedPad}>
+        {/* Row 2: optional urgency and rescuer filters; tap again to clear. */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={[bleedPad, styles.filterRow2]}>
+          {URGENCY_OPTIONS.slice().reverse().map((u) => {
+            const look = URGENCY_LOOK[u.value] || {};
+            return (
+              <Chip
+                key={u.value}
+                size="sm"
+                label={u.label}
+                dot={look.dot}
+                tone={look.tone}
+                selected={urgency === u.value}
+                onPress={() => setUrgency(urgency === u.value ? '' : u.value)}
+                accessibilityLabel={`Urgency: ${u.label}`}
+              />
+            );
+          })}
+          <View style={[styles.filterDivider, { backgroundColor: theme.border }]} />
           {ASSIGN_FILTERS.filter((f) => !(isAdmin && f.value === 'me')).map((f) => (
-            <Chip key={f.label} size="sm" label={f.label} selected={assigned === f.value} onPress={() => setAssigned(f.value)} />
+            <Chip
+              key={f.label}
+              size="sm"
+              label={f.label}
+              icon={f.value === 'me' ? 'person-outline' : 'person-add-outline'}
+              tone="sky"
+              selected={assigned === f.value}
+              onPress={() => setAssigned(assigned === f.value ? '' : f.value)}
+              accessibilityLabel={`Rescuer: ${f.label}`}
+            />
           ))}
         </ScrollView>
 
@@ -275,8 +330,8 @@ export default function NGODashboardScreen({ navigation, route }) {
           )}
           {locState === 'ok' && (
             <View style={styles.locRow}>
-              <Ionicons name="navigate" size={13} color={theme.primary} />
-              <Text style={[type.caption, { color: theme.textSecondary }]}>Sorted by nearest to you{' '}</Text>
+              <Ionicons name="navigate-outline" size={12} color={theme.textMuted} />
+              <Text style={[type.caption, { color: theme.textMuted }]}>Sorted by nearest to you{' '}</Text>
             </View>
           )}
           {locState === 'off' && (
@@ -287,7 +342,7 @@ export default function NGODashboardScreen({ navigation, route }) {
               style={({ pressed }) => [styles.locRow, styles.locOff, { backgroundColor: theme.warningSoft, borderRadius: radius.pill, opacity: pressed ? 0.7 : 1 }]}
             >
               <Ionicons name="location-outline" size={13} color={theme.warning} />
-              <Text style={[type.caption, styles.shrink, { color: theme.warning }]}>Location off — sorted by urgency. Tap to retry.{' '}</Text>
+              <Text style={[type.caption, styles.shrink, { color: theme.warning }]}>Location off, sorted by urgency. Tap to retry.{' '}</Text>
             </Pressable>
           )}
         </View>
@@ -298,7 +353,13 @@ export default function NGODashboardScreen({ navigation, route }) {
         ) : error && reports.length === 0 ? (
           <ErrorState message={error} onRetry={onRefresh} retrying={refreshing} />
         ) : reports.length === 0 ? (
-          <EmptyState compact mascot="dog" title="No cases match these filters 🎉" message="Nothing waiting here right now — try another filter." />
+          <CasesEmpty
+            withMascot={embeddedForAdmin}
+            title={!filtered ? 'No open cases right now' : allCases ? 'No street reports yet' : 'No cases match these filters'}
+            message={filtered && !allCases ? 'Try another filter, or go back to the open cases.' : 'New reports will show up here.'}
+            actionLabel={filtered && !allCases ? 'Show open cases' : undefined}
+            onAction={() => showOnly(DEFAULT_STATUS)}
+          />
         ) : reports.map((r, i) => {
           const mineCase = r.assigned_to === user?.id;
           const open = r.status === 'pending' || r.status === 'in_progress';
@@ -315,7 +376,7 @@ export default function NGODashboardScreen({ navigation, route }) {
                   )}
                   <View style={styles.flex}>
                     <View style={styles.badgeRow}>
-                      <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>{r.report_number}</Text>
+                      <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>{reportSubject(r)}</Text>
                       {r.distance_km != null && (
                         <View style={[styles.distance, { backgroundColor: theme.primaryLight, borderRadius: radius.pill }]}>
                           <Ionicons name="navigate-outline" size={11} color={theme.primary} />
@@ -323,13 +384,14 @@ export default function NGODashboardScreen({ navigation, route }) {
                         </View>
                       )}
                     </View>
+                    <Text style={[type.caption, styles.caseNumber, { color: theme.textSecondary }]} numberOfLines={1}>{r.report_number}</Text>
                     <View style={styles.pillRow}>
                       <Badge status={r.status} size="sm" />
                       {r.urgency && <Badge status={r.urgency} size="sm" dot />}
                     </View>
-                    <Text style={[type.small, styles.desc, { color: theme.text }]} numberOfLines={2}>
-                      {[r.species, r.animal_condition, r.description].filter(Boolean).join(' — ') || 'No description'}
-                    </Text>
+                    {!!r.description && (
+                      <Text style={[type.small, styles.desc, { color: theme.text }]} numberOfLines={2}>{r.description}</Text>
+                    )}
                   </View>
                 </View>
                 <View style={[styles.metaBox, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
@@ -348,7 +410,7 @@ export default function NGODashboardScreen({ navigation, route }) {
                   <View style={styles.metaRow}>
                     <Ionicons name="people-outline" size={13} color={mineCase ? theme.primary : theme.textMuted} />
                     <Text style={[type.caption, styles.flex, { color: mineCase ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
-                      {r.assignee?.name ? (mineCase ? 'You' : r.assignee.name) : 'Unassigned'}
+                      {r.assignee?.name ? `Rescuer: ${mineCase ? 'You' : r.assignee.name}` : 'No rescuer yet'}
                     </Text>
                   </View>
                 </View>
@@ -356,15 +418,15 @@ export default function NGODashboardScreen({ navigation, route }) {
 
               <View style={styles.btnRow}>
                 {!isAdmin && open && !r.assigned_to && (
-                  <Button title="Accept" icon="hand-left-outline" size="sm" onPress={() => accept(r)} loading={busyId === r.id} style={styles.btn} />
+                  <Button title="Accept case" icon="hand-left-outline" size="sm" onPress={() => accept(r)} loading={busyId === r.id} style={styles.btn} />
                 )}
                 {isAdmin && open && (
-                  <Button title="Assign" icon="people-outline" size="sm" onPress={() => openAssign(r)} loading={busyId === r.id} style={styles.btn} />
+                  <Button title="Assign rescuer" icon="people-outline" size="sm" onPress={() => setAssignFor(r)} style={styles.btn} />
                 )}
                 {canEdit(r) && r.status !== 'closed' && (
-                  <Button title="Status" icon="sync-outline" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'status' })} style={styles.btn} />
+                  <Button title="Change status" icon="sync-outline" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'status' })} style={styles.btn} />
                 )}
-                <Button title="Note" icon="create-outline" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'note' })} style={styles.btn} />
+                <Button title="Add note" icon="create-outline" size="sm" variant="secondary" onPress={() => setAction({ report: r, mode: 'note' })} style={styles.btn} />
                 <Button title="Map" icon="map-outline" size="sm" variant="secondary" onPress={() => openInMaps(r)} style={styles.btn} />
               </View>
             </Card>
@@ -376,57 +438,17 @@ export default function NGODashboardScreen({ navigation, route }) {
         visible={!!action}
         report={action?.report}
         mode={action?.mode}
+        hideStart={hideStartFor(action?.report, role)}
         onClose={() => setAction(null)}
-        onDone={() => load()}
+        onDone={() => reload()}
       />
 
-      <Modal visible={!!assignFor} transparent animationType="fade" onRequestClose={() => setAssignFor(null)}>
-        <Pressable
-          style={[styles.backdrop, { backgroundColor: theme.overlay }]}
-          onPress={() => setAssignFor(null)}
-          accessible={false}
-        >
-          <Animated.View
-            entering={fadeIn(0, 160)}
-            style={[styles.assignSheet, { backgroundColor: theme.card, borderRadius: radius.xl }, shadow.lg]}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.sheetHeader}>
-              <Text style={[type.h3, styles.flex, { color: theme.text }]} numberOfLines={1}>👥 Assign {assignFor?.report_number}</Text>
-              <IconButton name="close" size="sm" variant="surface" accessibilityLabel="Close" onPress={() => setAssignFor(null)} />
-            </View>
-            {!rescuers ? <PawLoader size="sm" label="Finding rescuers…" /> : rescuers.length === 0 ? (
-              <EmptyState compact mascot="cat" title="No NGO rescuers registered yet." />
-            ) : (
-              <ScrollView style={styles.sheetList}>
-                {rescuers.map((n, i) => {
-                  const current = assignFor?.assigned_to === n.id;
-                  return (
-                    <Animated.View key={n.id} entering={i < 6 ? fadeIn(i * 30) : undefined}>
-                      <Pressable
-                        onPress={() => assignTo(n)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Assign to ${n.name}${current ? ', current' : ''}`}
-                        android_ripple={{ color: theme.primaryLight }}
-                        style={({ pressed }) => [styles.rescuerRow, { borderColor: theme.border, opacity: pressed ? 0.7 : 1 }]}
-                      >
-                        <Avatar name={n.name} size={38} />
-                        <View style={styles.flex}>
-                          <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>
-                            {n.name}{current ? '  (current)' : ''}
-                          </Text>
-                          <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>{n.email}</Text>
-                        </View>
-                        <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
-                      </Pressable>
-                    </Animated.View>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </Animated.View>
-        </Pressable>
-      </Modal>
+      <AssignRescuerSheet
+        visible={!!assignFor}
+        report={assignFor}
+        onClose={() => setAssignFor(null)}
+        onAssigned={() => reload()}
+      />
     </View>
   );
 }
@@ -438,6 +460,8 @@ const styles = StyleSheet.create({
   mineIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   actionsRow: { flexDirection: 'row', gap: 10, marginTop: 6 },
   locLine: { marginBottom: 6, marginTop: 2 },
+  filterRow2: { alignItems: 'center' },
+  filterDivider: { width: StyleSheet.hairlineWidth * 2, height: 18, marginHorizontal: 2 },
   locRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   locOff: { alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: 5, paddingHorizontal: 10 },
   shrink: { flexShrink: 1 },
@@ -447,14 +471,12 @@ const styles = StyleSheet.create({
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   distance: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 2, paddingHorizontal: 8 },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  caseNumber: { marginTop: 1, fontVariant: ['tabular-nums'] },
   desc: { marginTop: 6 },
   metaBox: { marginTop: 12, paddingVertical: 8, paddingHorizontal: 10, gap: 4 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   btnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   btn: { flexGrow: 1 },
-  backdrop: { flex: 1, justifyContent: 'center', padding: 24 },
-  assignSheet: { padding: 20 },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-  sheetList: { maxHeight: 360 },
-  rescuerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
+  quietEmpty: { alignItems: 'center', gap: 4 },
+  quietAction: { marginTop: 10 },
 });

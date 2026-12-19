@@ -1,18 +1,20 @@
 import React, { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
-import { View, Text, StyleSheet, Image, FlatList, Platform, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, Image, Platform, ScrollView } from "react-native";
+import { RefreshFlatList } from "../ui/PawRefresh";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useTheme } from "../context/ThemeContext";
-import { aiApi } from "../api/index";
+import { aiApi, petApi } from "../api/index";
 import {
   Badge,
+  Button,
   Card,
   Chip,
   EmptyState,
+  PetFace,
   ErrorState,
   Screen,
   ScreenHeader,
-  SegmentedTabs,
   SkeletonList,
   timingConfig,
   useScreenPadding,
@@ -23,6 +25,10 @@ import { PendingSyncBadge, ScoreBar, confTone } from "./ai/aiUi";
 import { useCachedQuery } from "../hooks/useCachedQuery";
 import { qk, TTL } from "../utils/queryKeys";
 import { usePendingPredictions } from "../services/scanSync";
+import AttachToPetSheet from "../components/AttachToPetSheet";
+import { aiSpecies, checkTitle, possessive } from "./ai/checks";
+
+const fetchPets = () => petApi.getAll().then((r) => r?.data?.pets || []);
 
 const toNumber = (v) => {
   const n = Number(v);
@@ -66,11 +72,12 @@ const SORT_OPTIONS = [
   { key: "confidence", label: "Confidence" },
 ];
 
+// Optional type filter: tap a chip again to show every type. The dot uses the
+// same pastel as that type's result cards (see typeTone).
 const TYPE_FILTERS = [
-  { key: "all", label: "All", icon: "apps-outline" },
-  { key: "emotion", label: "Emotion", icon: "mic-outline" },
-  { key: "eye_disease", label: "Eye Disease", icon: "eye-outline" },
-  { key: "breed", label: "Breed", icon: "paw-outline" },
+  { key: "emotion", label: "Mood check", tone: "lavender" },
+  { key: "eye_disease", label: "Eye check", tone: "sky" },
+  { key: "breed", label: "Breed check", tone: "butter" },
 ];
 
 // Pastel per prediction family (AI = lavender, eye = sky, breed = butter).
@@ -80,28 +87,21 @@ const typeTone = (type = "") =>
 const getTypeIcon = (type) =>
   ({
     emotion: "😺",
-    emotion_cat: "🐱",
-    emotion_dog: "🐶",
     eye_disease: "👁️",
     eye_disease_cat: "👁️",
     eye_disease_dog: "👁️",
     breed: "🐾",
-    breed_cat: "🐱",
-    breed_dog: "🐶",
   })[type] || "🤖";
 
-const getTypeLabel = (type) =>
-  ({
-    emotion: "Emotion",
-    emotion_cat: "Cat Emotion",
-    emotion_dog: "Dog Emotion",
-    eye_disease: "Eye Disease",
-    eye_disease_cat: "Cat Eye Disease",
-    eye_disease_dog: "Dog Eye Disease",
-    breed: "Breed",
-    breed_cat: "Cat Breed",
-    breed_dog: "Dog Breed",
-  })[type] || type;
+// Cat/dog emotion and breed results show the drawn pet face; other types
+// keep their emoji.
+const PET_FACE_TYPES = { emotion_cat: "cat", emotion_dog: "dog", breed_cat: "cat", breed_dog: "dog" };
+const TypeIcon = ({ type, style }) =>
+  PET_FACE_TYPES[type] ? (
+    <PetFace species={PET_FACE_TYPES[type]} size={28} />
+  ) : (
+    <Text style={style}>{getTypeIcon(type)}</Text>
+  );
 
 const getResultSummary = (prediction) => {
   const r = prediction.result;
@@ -123,10 +123,19 @@ const formatDate = (dateStr) => {
 };
 
 export default function AllPredictionsScreen({ navigation, route }) {
-  const { theme, type, radius } = useTheme();
-  const { petId, petName = "Your pet", petSpecies } = route.params || {};
-  const speciesKey = String(petSpecies || "").toLowerCase();
-  const petEmoji = speciesKey === "dog" ? "🐶" : speciesKey === "cat" ? "🐱" : "🐾";
+  const { theme, type, radius, space } = useTheme();
+  const { petId, petSpecies } = route.params || {};
+  // No petId: the Quick checks list (checks not saved to a pet).
+  const quickMode = !petId;
+  // Callers without petName (notifications) get the name from the cached pet list.
+  const { data: pets } = useCachedQuery(qk.pets(), fetchPets, {
+    ttl: TTL.pets,
+    enabled: Boolean(petId && !route.params?.petName),
+  });
+  const cachedPet = petId && Array.isArray(pets) ? pets.find((p) => String(p.id) === String(petId)) : null;
+  const petName = route.params?.petName || cachedPet?.name || "Your pet";
+  const petFace = aiSpecies(petSpecies || cachedPet?.species);
+  const [attachFor, setAttachFor] = useState(null);
 
   const [sortBy, setSortBy] = useState("newest");
   const [filterType, setFilterType] = useState("all");
@@ -147,29 +156,37 @@ export default function AllPredictionsScreen({ navigation, route }) {
   );
   // Scans analysed on the phone whose background save hasn't finished yet:
   // listed first, marked "Waiting to sync", so nothing looks lost.
-  const pendingScans = usePendingPredictions(petId);
+  const allPending = usePendingPredictions(petId);
+  const pendingScans = useMemo(
+    () => (quickMode ? allPending.filter((p) => !p.pet_id) : allPending),
+    [allPending, quickMode],
+  );
+  const serverRows = useMemo(
+    () => (quickMode ? (rawHistory || []).filter((p) => !p.pet_id) : rawHistory || []),
+    [rawHistory, quickMode],
+  );
   const history = useMemo(
     () => [
       ...pendingScans,
-      ...(rawHistory || []).map((p) => ({
+      ...serverRows.map((p) => ({
         ...p,
         result: parseResult(p.result),
         confidence: toNumber(p.confidence),
       })),
     ],
-    [rawHistory, pendingScans],
+    [serverRows, pendingScans],
   );
-  const error = loadError ? getErrorMessage(loadError, "Could not load predictions.") : null;
+  const error = loadError ? getErrorMessage(loadError, "Could not load your checks.") : null;
 
   // Scan photos only show when a card is expanded: warm the image cache for
   // the newest few so expanding them doesn't wait on the download.
   useEffect(() => {
-    if (!rawHistory?.length) return;
-    rawHistory
+    if (!serverRows.length) return;
+    serverRows
       .filter((p) => p.input_url && !String(p.prediction_type || "").startsWith("emotion"))
       .slice(0, 6)
       .forEach((p) => { Image.prefetch(p.input_url).catch(() => {}); });
-  }, [rawHistory]);
+  }, [serverRows]);
 
   const onRefresh = refresh;
   const retryLoad = refresh;
@@ -197,7 +214,7 @@ export default function AllPredictionsScreen({ navigation, route }) {
 
   // Entrance animation only for the cards of the first populated list. A card
   // keeps its decision while it stays mounted (Card's tree differs with and
-  // without an entrance), and cards that mount later — filter changes, retry —
+  // without an entrance), and cards that mount later - filter changes, retry -
   // appear without replaying the stagger.
   const listShown = !loading && !(error && history.length === 0) && filteredAndSorted.length > 0;
   const entranceRef = useRef({ settled: false, decided: new Map() });
@@ -220,6 +237,11 @@ export default function AllPredictionsScreen({ navigation, route }) {
 
   const pad = useScreenPadding();
   const toggleExpanded = useCallback((key) => setExpandedId((cur) => (cur === key ? null : key)), []);
+  // "Add to a pet" on a quick check. Stable so the memoised cards don't re-render.
+  const openAttach = useCallback(
+    (h) => setAttachFor({ id: h.id, prediction_type: h.prediction_type, result: h.result }),
+    [],
+  );
 
   const renderItem = ({ item: h, index: i }) => {
     const key = h.id || String(i);
@@ -230,43 +252,73 @@ export default function AllPredictionsScreen({ navigation, route }) {
         expanded={expandedId === key}
         itemKey={key}
         onToggle={toggleExpanded}
+        quickMode={quickMode}
+        onAttach={quickMode ? openAttach : undefined}
       />
     );
   };
 
   const header = (
     <View>
-      <ScreenHeader
-        title={`${petName}'s AI Tests`}
-        emoji={petEmoji}
-        tone="lavender"
-        subtitle={`${history.length} prediction${history.length !== 1 ? "s" : ""} total`}
-      />
+      {quickMode ? (
+        <ScreenHeader
+          title="Quick checks"
+          icon="flash"
+          tone="lavender"
+          subtitle={`${history.length} not saved to a pet`}
+        />
+      ) : (
+        <ScreenHeader
+          title={`${possessive(petName)} health checks`}
+          art={petFace ? <PetFace species={petFace} size={28} /> : undefined}
+          emoji={petFace ? undefined : "🐾"}
+          tone="lavender"
+          subtitle={history.length === 1 ? "1 check" : `${history.length} checks`}
+        />
+      )}
 
-      {/* Sort Controls */}
-      <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>Sort by</Text>
-      <SegmentedTabs options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
-
-      {/* Filter Controls */}
-      <Text style={[type.overline, styles.controlLabel, { color: theme.textSecondary }]}>
-        Filter by type
-      </Text>
-      <View style={styles.chipRow}>
+      {/* Row 1: sort (one always selected). Row 2: optional type filter. */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, marginHorizontal: -space.screen }}
+        contentContainerStyle={[styles.chipRow, { paddingHorizontal: space.screen }]}
+      >
+        {SORT_OPTIONS.map((opt) => (
+          <Chip
+            key={opt.key}
+            size="sm"
+            label={opt.label}
+            selected={sortBy === opt.key}
+            onPress={() => setSortBy(opt.key)}
+            accessibilityLabel={`Sort: ${opt.label}`}
+          />
+        ))}
+      </ScrollView>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, marginHorizontal: -space.screen }}
+        contentContainerStyle={[styles.chipRow, { paddingHorizontal: space.screen }]}
+      >
         {TYPE_FILTERS.map((opt) => (
           <Chip
             key={opt.key}
+            size="sm"
             label={opt.label}
-            icon={filterType === opt.key ? undefined : opt.icon}
+            dot={theme.pastel[opt.tone].fg}
+            tone={opt.tone}
             selected={filterType === opt.key}
-            onPress={() => setFilterType(opt.key)}
+            onPress={() => setFilterType(filterType === opt.key ? "all" : opt.key)}
+            accessibilityLabel={`Type: ${opt.label}`}
           />
         ))}
-      </View>
+      </ScrollView>
 
       {/* Results count */}
       {filterType !== "all" && (
         <Text style={[type.caption, styles.resultCount, { color: theme.textSecondary }]}>
-          Showing {filteredAndSorted.length} of {history.length} results
+          Showing {filteredAndSorted.length} of {history.length} checks
         </Text>
       )}
 
@@ -288,43 +340,45 @@ export default function AllPredictionsScreen({ navigation, route }) {
       <EmptyState
         mascot={filterType !== "all" ? "cat" : "paw"}
         compact
-        title={filterType !== "all" ? "No matching predictions" : "No predictions yet"}
+        title={filterType !== "all" ? "No matching checks" : quickMode ? "No quick checks" : "No checks yet"}
         message={
           filterType !== "all"
             ? "Try a different filter"
-            : `Run AI modules to see ${petName}'s results here`
+            : quickMode
+              ? "Checks of strays or a friend's pet show up here."
+              : `Run a Mood, Eye or Breed check for ${petName} to see it here.`
         }
       />
     ) : null;
 
   // Long histories: a virtualised list instead of mapping every card into a ScrollView.
   return (
-    <Screen scroll={false} padded={false} edges={[]} pattern>
-      <FlatList
-        data={listShown ? filteredAndSorted : EMPTY_LIST}
-        keyExtractor={predictionKey}
-        renderItem={renderItem}
-        extraData={expandedId}
-        ListHeaderComponent={header}
-        ListEmptyComponent={empty}
-        contentContainerStyle={pad}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={8}
-        maxToRenderPerBatch={8}
-        windowSize={9}
-        removeClippedSubviews={Platform.OS === "android"}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.primary}
-            colors={[theme.primary]}
-            progressBackgroundColor={theme.surface}
-            progressViewOffset={pad.paddingTop}
-          />
-        }
+    <View style={styles.flex1}>
+      <Screen scroll={false} padded={false} edges={[]} pattern>
+        <RefreshFlatList
+          data={listShown ? filteredAndSorted : EMPTY_LIST}
+          keyExtractor={predictionKey}
+          renderItem={renderItem}
+          extraData={expandedId}
+          ListHeaderComponent={header}
+          ListEmptyComponent={empty}
+          contentContainerStyle={pad}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={9}
+          removeClippedSubviews={Platform.OS === "android"}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          refreshOffset={pad.paddingTop}
+        />
+      </Screen>
+      <AttachToPetSheet
+        visible={Boolean(attachFor)}
+        prediction={attachFor}
+        onClose={() => setAttachFor(null)}
       />
-    </Screen>
+    </View>
   );
 }
 
@@ -338,6 +392,8 @@ const PredictionCard = memo(function PredictionCard({
   expanded,
   itemKey,
   onToggle,
+  quickMode,
+  onAttach,
 }) {
   const { theme, type, radius } = useTheme();
   const details = expanded ? getDetailLines(h.result) : [];
@@ -346,19 +402,23 @@ const PredictionCard = memo(function PredictionCard({
   const p = theme.pastel[tone];
   const conf = h.confidence;
   const confFraction = conf != null ? (toPercent(conf) ?? 0) / 100 : 0;
+  // Quick checks name the species ("Cat eye check"): there is no pet to say it.
+  const caption = quickMode
+    ? checkTitle(h.prediction_type, { withSpecies: true, result: h.result })
+    : checkTitle(h.prediction_type);
   return (
     <Card
       index={index}
       onPress={() => onToggle(itemKey)}
-      accessibilityLabel={`${getTypeLabel(h.prediction_type)}: ${getResultSummary(h)}`}
+      accessibilityLabel={`${caption}: ${getResultSummary(h)}`}
       accessibilityHint={expanded ? "Collapse details" : "Show details"}
     >
       <View style={styles.histMain}>
         <View style={[styles.typeBubble, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-          <Text style={styles.typeEmoji}>{getTypeIcon(h.prediction_type)}</Text>
+          <TypeIcon type={h.prediction_type} style={styles.typeEmoji} />
         </View>
         <View style={styles.flex1}>
-          <Text style={[type.caption, { color: p.fg }]}>{getTypeLabel(h.prediction_type)}</Text>
+          <Text style={[type.caption, { color: p.fg }]}>{caption}</Text>
           <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
             {getResultSummary(h)}
           </Text>
@@ -370,6 +430,23 @@ const PredictionCard = memo(function PredictionCard({
         <Chevron open={expanded} color={theme.textMuted} />
       </View>
       {h.pending ? <PendingSyncBadge state={h.syncState} style={styles.pendingBadge} /> : null}
+      {onAttach ? (
+        h.pending ? (
+          <Text style={[type.caption, styles.attachRow, { color: theme.textSecondary }]}>
+            Syncing, you can add it to a pet once it's saved
+          </Text>
+        ) : h.id ? (
+          <Button
+            title="Add to a pet"
+            icon="add-circle-outline"
+            size="sm"
+            variant="soft"
+            onPress={() => onAttach(h)}
+            accessibilityLabel={`Add this ${caption.toLowerCase()} to a pet`}
+            style={styles.attachRow}
+          />
+        ) : null
+      ) : null}
       {expanded && (
         <Animated.View
           entering={FadeIn.duration(220)}
@@ -420,13 +497,13 @@ function Chevron({ open, color }) {
 
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
-  controlLabel: { marginBottom: 8, marginTop: 8 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  chipRow: { gap: 8, paddingBottom: 10 },
   resultCount: { marginBottom: 6 },
   histMain: { flexDirection: "row", alignItems: "center", gap: 12 },
   typeBubble: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
   typeEmoji: { fontSize: 22 },
   pendingBadge: { marginTop: 8 },
+  attachRow: { marginTop: 10, alignSelf: "flex-start" },
   detailBox: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 12, paddingTop: 12, gap: 8 },
   detailImage: { width: "100%", height: 170, marginBottom: 4 },
   detailRow: { flexDirection: "row", gap: 8 },

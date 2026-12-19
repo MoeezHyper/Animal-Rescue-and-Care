@@ -10,6 +10,7 @@ import {
 } from "../../ui";
 import { DAY_NAMES, formatClockTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
 import { errorMessage } from "../../utils/screenHelpers";
+import { formatRsShort } from "../../utils/donationFormat";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
 
@@ -33,6 +34,8 @@ export default function VetProfileScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const { role, user } = useAuth();
   const vetId = route.params?.vetId;
+  const petId = route.params?.petId;
+  const petName = route.params?.petName;
   // Cached per vet; refetched on focus once older than the TTL, and after the
   // vet edits their own profile / hours (invalidateVetQueries).
   const { data, error: loadError, loading: firstLoad, refreshing, refresh } = useCachedQuery(
@@ -68,7 +71,7 @@ export default function VetProfileScreen({ navigation, route }) {
   if (!vet) {
     return (
       <Screen pattern>
-        <ScreenHeader title="Vet Profile" compact />
+        <ScreenHeader title="Vet profile" compact />
         <EmptyState
           mascot="oops"
           title="Oops! Ruff moment."
@@ -92,17 +95,23 @@ export default function VetProfileScreen({ navigation, route }) {
 
   const footer = canBook ? (
     <Button
-      title="Book Appointment"
+      title={petName ? `Book a visit for ${petName}` : "Book a vet visit"}
       icon="calendar"
       size="lg"
       fullWidth
-      onPress={() => navigation.navigate("BookAppointment", { vetId: vet.id, vetName: vet.name, fee: vet.consultation_fee })}
+      onPress={() => navigation.navigate("BookAppointment", {
+        vetId: vet.id,
+        vetName: vet.name,
+        fee: vet.consultation_fee,
+        // A pet chosen earlier travels on to the booking.
+        ...(petId ? { petId, petName } : null),
+      })}
     />
   ) : null;
 
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh} footer={footer}>
-      <ScreenHeader title="Vet Profile" compact />
+      <ScreenHeader title="Vet profile" compact />
 
       {!!error && <ErrorState compact message={error} onRetry={onRefresh} retrying={refreshing} />}
 
@@ -133,13 +142,20 @@ export default function VetProfileScreen({ navigation, route }) {
       <View style={styles.statsRow}>
         <StatCard
           index={1}
-          value={vet.experience_years ?? "—"}
+          value={vet.experience_years ?? "-"}
           label="Years exp."
           icon="ribbon-outline"
           tone="butter"
           countUp
         />
-        <StatCard index={2} value={fee || "—"} label="Consultation" icon="cash-outline" tone="peach" />
+        <StatCard
+          index={2}
+          value={fee ? formatRsShort(vet.consultation_fee) : "-"}
+          label="Consultation"
+          icon="cash-outline"
+          tone="peach"
+          accessibilityLabel={`Consultation fee: ${fee || "not set"}`}
+        />
       </View>
 
       {!!vet.bio && (
@@ -170,7 +186,7 @@ export default function VetProfileScreen({ navigation, route }) {
       </Card>
 
       <Card index={5}>
-        <CardHeading icon="time-outline" title="Weekly Hours" />
+        <CardHeading icon="time-outline" title="Hours" />
         {DISPLAY_ORDER.map((dow, i) => {
           const d = byDay[dow];
           const isToday = dow === today;

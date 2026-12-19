@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -13,6 +13,7 @@ import {
   FadeInView,
   AnimatedPressable,
   usePressScale,
+  useToast,
 } from "../../ui";
 import { toneForCategory } from "./donationUi";
 import { CATEGORIES, CATEGORY_META, isIsoDate, todayIso } from "../../utils/donationFormat";
@@ -25,23 +26,40 @@ const STATUSES = [
   { key: "closed", label: "⛔ Closed", tone: "rose" },
 ];
 
-// Params: { campaign? } — present → edit, absent → create. (ngo / admin)
+// Params: { campaign? } - present → edit, absent → create. (ngo / admin)
 export default function CampaignFormScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
+  const toast = useToast();
   const editing = route.params?.campaign || null;
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => ({
     title: editing?.title || "",
     description: editing?.description || "",
     category: editing?.category || "general",
     goal_amount: editing ? String(editing.goal_amount) : "",
     ends_at: editing?.ends_at || "",
     status: editing?.status || "active",
-  });
+  }));
+  const initialForm = useRef(form);
   const [image, setImage] = useState(null);
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
+  const allowLeave = useRef(false); // set right before leaving after a successful save
   const mounted = useMountedRef();
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const isDirty = useCallback(() => {
+    const start = initialForm.current;
+    return !!image || Object.keys(start).some((k) => start[k] !== form[k]);
+  }, [form, image]);
+
+  useEffect(() => navigation.addListener("beforeRemove", (e) => {
+    if (allowLeave.current || inFlight.current || !isDirty()) return;
+    e.preventDefault();
+    Alert.alert(editing ? "Discard your changes?" : "Discard this campaign?", undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation, isDirty, editing]);
 
   const pickImage = async () => {
     try {
@@ -87,8 +105,9 @@ export default function CampaignFormScreen({ navigation, route }) {
       if (image) fd.append("image", image);
       const res = editing ? await donationApi.updateCampaign(editing.id, fd) : await donationApi.createCampaign(fd);
       invalidateDonationQueries();
-      Alert.alert("✅ Saved", editing ? "Campaign updated." : "Campaign is now live.");
+      toast.success(editing ? "Campaign updated" : `"${form.title.trim()}" is now live`);
       const saved = res.data?.campaign;
+      allowLeave.current = true;
       if (!mounted.current) return undefined;
       if (editing || !saved?.id) navigation.goBack();
       else navigation.replace("CampaignDetail", { campaignId: saved.id, campaign: saved });
@@ -121,8 +140,6 @@ export default function CampaignFormScreen({ navigation, route }) {
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader
           title={editing ? "Edit campaign" : "New campaign"}
-          emoji={editing ? "✏️" : "🎯"}
-          tone="peach"
           subtitle={editing ? "Keep supporters in the loop." : "Rally help for animals in need."}
         />
 

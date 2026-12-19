@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, Alert, KeyboardAvoidingView } from "react-native";
+import { View, Text, StyleSheet, Alert, KeyboardAvoidingView, InteractionManager } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -12,6 +12,7 @@ import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { isIsoDate } from "../../utils/vaccineFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from "../../utils/screenHelpers";
 import { invalidateAppointmentQueries } from "../../utils/queryKeys";
+import { possessive } from "../ai/checks";
 
 const addDaysLocal = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return toDateString(d); };
 const toForm = (a) => ({
@@ -20,6 +21,10 @@ const toForm = (a) => ({
   notes: a?.notes || "",
   follow_up_date: a?.follow_up_date || "",
 });
+const sameForm = (a, b) => Object.keys(a).every((k) => (a[k] || "") === (b[k] || ""));
+// Same row as before (nothing changed on the server): keep the old object so
+// coming back to the screen does not re-render it.
+const sameAppt = (a, b) => !!a && !!b && a.id === b.id && a.updated_at === b.updated_at && a.status === b.status;
 const FOLLOW_UPS = [{ label: "1 week", days: 7 }, { label: "2 weeks", days: 14 }, { label: "1 month", days: 30 }, { label: "3 months", days: 90 }];
 
 const STEPS = [
@@ -114,6 +119,22 @@ export default function AppointmentDetailScreen({ navigation, route }) {
   // Reloading on focus must not wipe a consultation the vet is typing.
   const showFormRef = useRef(showForm);
   showFormRef.current = showForm;
+  // Typed consultation details that are not saved yet (discard guard below).
+  const dirtyRef = useRef(false);
+  dirtyRef.current = showForm && !!appt && !sameForm(form, toForm(appt));
+  const discardTitle = appt?.status === "completed" ? "Discard your changes?" : "Discard this consultation?";
+  const discardTitleRef = useRef(discardTitle);
+  discardTitleRef.current = discardTitle;
+
+  // Leaving with unsaved consultation details asks first (Back, swipe, tab).
+  useEffect(() => navigation.addListener("beforeRemove", (e) => {
+    if (!dirtyRef.current) return;
+    e.preventDefault();
+    Alert.alert(discardTitleRef.current, undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation]);
 
   const fillForm = (a) => setForm(toForm(a));
 
@@ -122,30 +143,35 @@ export default function AppointmentDetailScreen({ navigation, route }) {
     try {
       const res = await appointmentApi.getOne(appointmentId);
       if (!mounted.current) return;
-      setAppt(res.data.appointment);
-      if (!showFormRef.current) setForm(toForm(res.data.appointment));
+      const next = res.data.appointment;
+      setAppt((prev) => (sameAppt(prev, next) ? prev : next));
+      if (!showFormRef.current) setForm((prev) => (sameForm(prev, toForm(next)) ? prev : toForm(next)));
     } catch (e) {
-      if (mounted.current) setError(errorMessage(e, "Could not load this appointment."));
+      if (mounted.current) setError(errorMessage(e, "Couldn't load this visit."));
     } finally {
       if (mounted.current) setLoading(false);
     }
   }, [appointmentId, mounted]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Reload after the screen transition has finished (no stutter on Back).
+  useFocusEffect(useCallback(() => {
+    const task = InteractionManager.runAfterInteractions(load);
+    return () => task.cancel();
+  }, [load]));
 
   const onRefresh = async () => { setRefreshing(true); await load(); if (mounted.current) setRefreshing(false); };
   const retry = () => { setLoading(true); load(); };
 
-  if (loading && !appt) return <FullScreenLoader message="Fetching the appointment…" />;
+  if (loading && !appt) return <FullScreenLoader message="Fetching the visit…" />;
 
   if (!appt) {
     return (
       <Screen pattern>
-        <ScreenHeader title="Appointment" compact />
+        <ScreenHeader title="Vet visit" compact />
         <EmptyState
           mascot="oops"
           title="Oops! Ruff moment."
-          message={error || "Appointment not found"}
+          message={error || "This visit is no longer available."}
           action={appointmentId ? { label: "Try again", icon: "refresh", variant: "secondary", onPress: retry } : undefined}
         />
       </Screen>
@@ -156,6 +182,10 @@ export default function AppointmentDetailScreen({ navigation, route }) {
   const isOwner = appt.owner_id === user?.id && !isAssignedVet;
   const isAdmin = role === "admin";
   const status = statusFor(appt);
+  const petName = appt.pets?.name;
+  const petVisit = `${possessive(petName)} visit`;
+  // A follow-up date that is today or later: the owner can book it right away.
+  const followUpDue = appt.status === "completed" && !!appt.follow_up_date && appt.follow_up_date >= toDateString(new Date());
   // Server allows completion from the appointment's (clinic) date onwards.
   const canComplete = isActive(appt) && (hasStarted(appt) || isSameLocalDay(appt.appointment_date));
 
@@ -171,20 +201,40 @@ export default function AppointmentDetailScreen({ navigation, route }) {
       if (successMsg) toast.success(successMsg);
       return true;
     } catch (e) {
-      Alert.alert("Could not update appointment", errorMessage(e));
+      Alert.alert("Couldn't update the visit", errorMessage(e));
       return false;
     } finally {
       if (mounted.current) setBusy(false);
     }
   });
 
-  const confirmAction = (title, message, onYes, destructive) =>
-    Alert.alert(title, message, [{ text: "No", style: "cancel" }, { text: "Yes", style: destructive ? "destructive" : "default", onPress: onYes }]);
+  // Cancel always asks first, then confirms with one toast.
+  const askCancel = (message) => {
+    if (busy) return;
+    Alert.alert(`Cancel ${petVisit}?`, message, [
+      { text: "Keep it", style: "cancel" },
+      { text: "Cancel visit", style: "destructive", onPress: () => patch({ status: "cancelled" }, "Visit cancelled") },
+    ]);
+  };
+  const closeForm = () => {
+    const close = () => { fillForm(appt); setShowForm(false); };
+    if (!dirtyRef.current) return close();
+    return Alert.alert(discardTitle, undefined, [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: close },
+    ]);
+  };
+  const bookFollowUp = () => navigation.navigate("BookAppointment", {
+    vetId: appt.vet_id,
+    vetName: appt.vet?.name,
+    petId: appt.pet_id,
+    petName,
+  });
 
   const saveConsultation = async () => {
     const fu = form.follow_up_date.trim();
-    if (fu && !isIsoDate(fu)) return Alert.alert("Invalid date", "Follow-up date must be a real date in YYYY-MM-DD format.");
-    if (appt.status !== "completed" && !form.diagnosis.trim()) return Alert.alert("Missing info", "Please enter a diagnosis.");
+    if (fu && !isIsoDate(fu)) return Alert.alert("Check the follow-up date", "That date doesn't look right. Tap a chip like +2 weeks instead.");
+    if (appt.status !== "completed" && !form.diagnosis.trim()) return Alert.alert("Add a diagnosis", "Write a short diagnosis to complete the visit.");
     const body = {
       diagnosis: form.diagnosis,
       prescription: form.prescription,
@@ -192,12 +242,13 @@ export default function AppointmentDetailScreen({ navigation, route }) {
       follow_up_date: fu || null,
     };
     if (appt.status !== "completed") body.status = "completed";
-    const ok = await patch(body, appt.status === "completed" ? "Consultation updated." : "Appointment completed and consultation recorded.");
+    const ok = await patch(body, appt.status === "completed" ? "Consultation updated" : `${petVisit} completed`);
     if (ok) setShowForm(false);
     return undefined;
   };
 
-  const openHistory = () => navigation.navigate("ConsultationHistory", { petId: appt.pet_id, petName: appt.pets?.name });
+  const openHistory = () => navigation.navigate("ConsultationHistory", { petId: appt.pet_id, petName });
+  const openVaccinations = () => navigation.navigate("Vaccination", { petId: appt.pet_id, petName });
   const upcoming = isActive(appt) && !hasStarted(appt);
   const tracked = ["pending", "confirmed", "completed"].includes(status);
 
@@ -205,10 +256,9 @@ export default function AppointmentDetailScreen({ navigation, route }) {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
       <Screen keyboard={false} refreshing={refreshing} onRefresh={onRefresh}>
         <ScreenHeader
-          title="Appointment"
-          emoji="🩺"
+          title={petName ? `${possessive(petName)} vet visit` : "Vet visit"}
           tone="sky"
-          right={<Badge dot status={status === "missed" ? "closed" : status} label={status === "missed" ? "NOT ATTENDED" : undefined} />}
+          right={<Badge dot status={status === "missed" ? "closed" : status} label={status === "missed" ? "NOT CLOSED" : status === "pending" ? "REQUESTED" : undefined} />}
         />
 
         {/* When + status */}
@@ -235,7 +285,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
                   color={status === "cancelled" ? theme.error : theme.textSecondary}
                 />
                 <Text style={[type.small, styles.flex, { color: theme.text }]}>
-                  {status === "cancelled" ? "This appointment was cancelled." : "This visit was never marked as completed."}
+                  {status === "cancelled" ? "This visit was cancelled." : "This visit is still open."}
                 </Text>
               </View>
             )}
@@ -244,7 +294,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
 
         {/* Who / why */}
         <Card index={1}>
-          <InfoRow icon="paw" label="Pet" value={`${appt.pets?.name || "—"}${appt.pets?.species ? ` (${appt.pets.species})` : ""}`} />
+          <InfoRow icon="paw" label="Pet" value={`${appt.pets?.name || "-"}${appt.pets?.species ? ` (${appt.pets.species})` : ""}`} />
           <InfoRow icon="medkit-outline" label="Vet" value={appt.vet?.name ? `Dr. ${appt.vet.name}` : "Former vet (account removed)"} />
           {!isOwner && (
             <InfoRow
@@ -259,7 +309,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
 
         {appt.status === "completed" && (
           <Card index={2} style={{ borderLeftWidth: 4, borderLeftColor: theme.primary }}>
-            <CardHeading icon="clipboard-outline" title="Consultation Results" />
+            <CardHeading icon="clipboard-outline" title="Consultation results" />
             <InfoRow icon="pulse-outline" label="Diagnosis" value={appt.diagnosis || "Not recorded"} />
             <InfoRow icon="medical-outline" label="Prescription" value={appt.prescription} />
             <InfoRow icon="create-outline" label="Vet notes" value={appt.notes} />
@@ -271,29 +321,35 @@ export default function AppointmentDetailScreen({ navigation, route }) {
         {isOwner && upcoming && (
           <FadeInView index={3} style={styles.actions}>
             <Button title="Reschedule" icon="repeat" variant="secondary" fullWidth
-              onPress={() => navigation.navigate("BookAppointment", { vetId: appt.vet_id, vetName: appt.vet?.name, rescheduleId: appt.id, petName: appt.pets?.name })} />
-            <Button title="Cancel Appointment" icon="close-circle-outline" variant="danger" fullWidth loading={busy}
-              onPress={() => !busy && confirmAction("Cancel appointment?", "The vet will be notified that you cancelled.", () => patch({ status: "cancelled" }), true)} />
+              onPress={() => navigation.navigate("BookAppointment", { vetId: appt.vet_id, vetName: appt.vet?.name, rescheduleId: appt.id, petId: appt.pet_id, petName })} />
+            <Button title="Cancel visit" icon="close-circle-outline" variant="danger" fullWidth loading={busy}
+              onPress={() => askCancel("The vet will be told that you cancelled.")} />
+          </FadeInView>
+        )}
+        {isOwner && followUpDue && !!appt.vet_id && (
+          <FadeInView index={3} style={styles.actions}>
+            <Button title="Book follow-up" icon="calendar-outline" fullWidth onPress={bookFollowUp} />
           </FadeInView>
         )}
         {isOwner && (
-          <Button title="Consultation history" icon="library-outline" variant="ghost" fullWidth style={{ marginTop: space.md }} onPress={openHistory} />
+          <Button title={`${possessive(petName)} vet visits`} icon="library-outline" variant="ghost" fullWidth style={{ marginTop: space.md }} onPress={openHistory} />
         )}
 
         {/* Vet / admin actions */}
-        {(isAssignedVet || isAdmin) && isActive(appt) && (
+        {/* An admin who booked this visit for their own pet gets the owner actions above. */}
+        {(isAssignedVet || (isAdmin && !isOwner)) && isActive(appt) && (
           <FadeInView index={3} style={styles.actions}>
             {appt.status === "pending" && (
-              <Button title="Confirm Appointment" icon="checkmark-circle" fullWidth loading={busy} onPress={() => patch({ status: "confirmed" })} />
+              <Button title="Confirm visit" icon="checkmark-circle" fullWidth loading={busy} onPress={() => patch({ status: "confirmed" }, `${petVisit} confirmed`)} />
             )}
             {isAssignedVet && canComplete && !showForm && (
-              <Button title="Complete & Record Consultation" icon="medkit" variant="accent" fullWidth onPress={() => setShowForm(true)} />
+              <Button title="Complete and record consultation" icon="medkit" variant="accent" fullWidth onPress={() => setShowForm(true)} />
             )}
             {isAdmin && !isAssignedVet && canComplete && (
-              <Button title="Mark Completed" icon="checkmark-done" variant="accent" fullWidth loading={busy} onPress={() => patch({ status: "completed" })} />
+              <Button title="Mark completed" icon="checkmark-done" variant="accent" fullWidth loading={busy} onPress={() => patch({ status: "completed" }, `${petVisit} completed`)} />
             )}
-            <Button title="Cancel Appointment" icon="close-circle-outline" variant="danger" fullWidth disabled={busy}
-              onPress={() => !busy && confirmAction("Cancel appointment?", "The owner will see it as cancelled.", () => patch({ status: "cancelled" }), true)} />
+            <Button title="Cancel visit" icon="close-circle-outline" variant="danger" fullWidth disabled={busy}
+              onPress={() => askCancel("The owner will see it as cancelled.")} />
             {!canComplete && isAssignedVet && (
               <View style={[styles.hint, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
                 <Ionicons name="information-circle-outline" size={16} color={theme.textSecondary} />
@@ -303,20 +359,24 @@ export default function AppointmentDetailScreen({ navigation, route }) {
           </FadeInView>
         )}
         {isAssignedVet && appt.status === "completed" && !showForm && (
-          <Button title="Edit Consultation" icon="create-outline" variant="secondary" fullWidth style={{ marginTop: space.md }} onPress={() => setShowForm(true)} />
+          <Button title="Edit consultation" icon="create-outline" variant="secondary" fullWidth style={{ marginTop: space.md }} onPress={() => setShowForm(true)} />
         )}
         {isAssignedVet && (
-          <Button title="Pet's consultation history" icon="library-outline" variant="ghost" fullWidth style={{ marginTop: space.md }} onPress={openHistory} />
+          <Button title={`${possessive(petName)} vet visits`} icon="library-outline" variant="ghost" fullWidth style={{ marginTop: space.md }} onPress={openHistory} />
+        )}
+        {/* The server lets the vet see vaccinations only for a visit that wasn't cancelled. */}
+        {isAssignedVet && appt.status !== "cancelled" && !!appt.pet_id && (
+          <Button title={`${possessive(petName)} vaccinations`} icon="shield-checkmark-outline" variant="ghost" fullWidth onPress={openVaccinations} />
         )}
 
         {isAssignedVet && showForm && (appt.status === "completed" || canComplete) && (
           <Animated.View entering={enter()}>
             <Card style={{ marginTop: space.md }}>
-              <CardHeading icon="medkit-outline" title="Record Consultation" />
+              <CardHeading icon="medkit-outline" title={appt.status === "completed" ? "Edit consultation" : "Record consultation"} />
               <Input label="Diagnosis *" placeholder="e.g. Otitis externa (left ear)" value={form.diagnosis} onChangeText={(v) => setForm((f) => ({ ...f, diagnosis: v }))} multiline numberOfLines={2} autoCapitalize="sentences" />
               <Input label="Prescription" placeholder="e.g. Ear drops 2x daily for 7 days" value={form.prescription} onChangeText={(v) => setForm((f) => ({ ...f, prescription: v }))} multiline numberOfLines={3} autoCapitalize="sentences" />
               <Input label="Notes" placeholder="Observations, advice for the owner…" value={form.notes} onChangeText={(v) => setForm((f) => ({ ...f, notes: v }))} multiline numberOfLines={3} autoCapitalize="sentences" />
-              <Input label="Follow-up date (YYYY-MM-DD, optional)" placeholder="2026-11-15" leftIcon="calendar-outline" value={form.follow_up_date} onChangeText={(v) => setForm((f) => ({ ...f, follow_up_date: v }))} />
+              <Input label="Follow-up date (optional)" placeholder="2026-11-15" hint="Tap a chip or type e.g. 2026-11-15" leftIcon="calendar-outline" value={form.follow_up_date} onChangeText={(v) => setForm((f) => ({ ...f, follow_up_date: v }))} />
               <View style={styles.chips}>
                 {FOLLOW_UPS.map((f) => {
                   const date = addDaysLocal(f.days);
@@ -336,8 +396,8 @@ export default function AppointmentDetailScreen({ navigation, route }) {
                 )}
               </View>
               <View style={styles.formActions}>
-                <Button title={appt.status === "completed" ? "Save Changes" : "Complete Appointment"} icon="checkmark-circle" fullWidth loading={busy} onPress={saveConsultation} />
-                <Button title="Close" variant="secondary" fullWidth disabled={busy} onPress={() => { fillForm(appt); setShowForm(false); }} />
+                <Button title={appt.status === "completed" ? "Save changes" : "Complete visit"} icon="checkmark-circle" fullWidth loading={busy} onPress={saveConsultation} />
+                <Button title="Close" variant="secondary" fullWidth disabled={busy} onPress={closeForm} />
               </View>
             </Card>
           </Animated.View>

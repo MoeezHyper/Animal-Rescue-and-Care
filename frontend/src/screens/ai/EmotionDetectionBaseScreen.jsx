@@ -13,17 +13,18 @@ import Animated from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { aiApi, runDeviceFirst } from "../../api/index";
-import { Badge, Button, Card, Screen, ScreenHeader, enter, fadeIn } from "../../ui";
-import { PetPicker } from "../../components/PetPicker";
+import { Badge, Button, Card, PetFace, Screen, ScreenHeader, enter, fadeIn } from "../../ui";
+import AttachToPetSheet from "../../components/AttachToPetSheet";
 import { invalidateAICache } from "../../utils/petHealthCache";
 import { keepModelsWhile, useOnDevicePrewarm } from "../../hooks/useOnDeviceAi";
 import { backgroundSaver, useScanSaveStatus } from "../../services/scanSync";
 import {
   audioFilePart,
-  describeAiError,
   extractPrediction,
+  scanErrorInfo,
   toFraction,
 } from "./aiHelpers";
+import { changeTarget, possessive, speciesLabel, switchSpecies } from "./checks";
 import {
   AiNoticeCard,
   AnalyzingCard,
@@ -33,14 +34,15 @@ import {
   OrDivider,
   ResultCard,
   ResultHero,
+  ResultSaveNote,
   RoundIconButton,
-  SaveStatusNote,
+  ScanTargetBar,
   ScoreBar,
   TipBox,
-  UnsavedNote,
   Waveform,
   confLabel,
   confTone,
+  useScanTarget,
 } from "./aiUi";
 
 // Pastel tone + emoji per emotion the models can return.
@@ -57,16 +59,12 @@ const metaFor = (emotion) => EMOTION_META[emotion] || { tone: "lavender", emoji:
 
 const PET_CONFIG = {
   cat: {
-    emoji: "🐱",
-    title: "Cat Emotion Detection",
-    subtitle: "Record or upload cat sounds to detect feline emotion using AI",
+    species: "cat",
     detect: (formData) => aiApi.detectCatEmotion(formData),
     showBreakdown: true,
   },
   dog: {
-    emoji: "🐶",
-    title: "Dog Emotion Detection",
-    subtitle: "Record or upload dog sounds to detect canine emotion using AI",
+    species: "dog",
     detect: (formData) => aiApi.detectDogEmotion(formData),
     showBreakdown: true,
   },
@@ -83,10 +81,14 @@ const formatDuration = (ms = 0) => {
 
 export default function EmotionDetectionBaseScreen({ navigation, route, petType }) {
   const { theme, type, radius } = useTheme();
-  const routePetId = route?.params?.petId || null;
-  const [selectedPetId, setSelectedPetId] = useState("");
-  const petId = routePetId || selectedPetId || null;
   const [result, setResult] = useState(null);
+  // Who the shown result was for (captured when Analyze was pressed).
+  const [resultTarget, setResultTarget] = useState(null);
+  // response.data of a synchronous save (server or device result saved at once).
+  const [serverData, setServerData] = useState(null);
+  // Quick check added to a pet afterwards, and the scan the sheet is open for.
+  const [linkedPet, setLinkedPet] = useState(null);
+  const [attachFor, setAttachFor] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [mismatchNote, setMismatchNote] = useState(null);
@@ -99,11 +101,14 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
   const sendingRef = useRef(false);
+  const autoRanRef = useRef(false);
 
-  // Recorded audio preview state
-  const [recordedUri, setRecordedUri] = useState(null);
-  const [uploadedName, setUploadedName] = useState(null);
-  const [uploadedMime, setUploadedMime] = useState(null);
+  // Recorded audio preview state. "Check as a dog" passes the same clip in
+  // route.params.recording ({ uri, name?, mimeType? }).
+  const initialRecording = route?.params?.recording || null;
+  const [recordedUri, setRecordedUri] = useState(initialRecording?.uri || null);
+  const [uploadedName, setUploadedName] = useState(initialRecording?.name || null);
+  const [uploadedMime, setUploadedMime] = useState(initialRecording?.mimeType || null);
   const [isPlaying, setIsPlaying] = useState(false);
   const soundRef = useRef(null);
 
@@ -112,6 +117,12 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
 
   const config = PET_CONFIG[petType] || PET_CONFIG.cat;
   const petLabel = petType === "dog" ? "dog" : "cat";
+  const target = useScanTarget(route, petLabel);
+  const petName = target.petName;
+  const headerTitle = target.isQuick
+    ? `${speciesLabel(petLabel)} mood check`
+    : `${possessive(petName)} mood check`;
+  const headerSubtitle = target.isQuick ? `Hear how this ${petLabel} is feeling` : `Hear how ${petName} is feeling`;
   // Load the models while the screen is open and analyse a clip ahead of the tap.
   useOnDevicePrewarm({ feature: "emotion", species: petLabel, uri: recordedUri });
 
@@ -135,6 +146,16 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
       releasePlayer();
       setAudioModeAsync({ allowsRecording: false }).catch(() => {});
     };
+  }, []);
+
+  // "Check as a dog" opens this screen with the same clip: analyze it once.
+  useEffect(() => {
+    if (autoRanRef.current) return;
+    if (!route?.params?.autoRun || !recordedUri) return;
+    autoRanRef.current = true;
+    navigation.setParams({ autoRun: undefined });
+    analyzeRecording();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const startRecording = async () => {
@@ -193,10 +214,15 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         return;
       }
       if (durationMs > 0 && durationMs < MIN_RECORDING_MS) {
-        Alert.alert("Too Short", `Please record at least a second of your ${petLabel}'s sound.`);
+        Alert.alert(
+          "Too Short",
+          target.isQuick
+            ? `Please record at least a second of the ${petLabel}'s sound.`
+            : `Please record at least a second of ${possessive(petName)} sound.`,
+        );
         return;
       }
-      // Don't auto-analyze — store URI for preview
+      // Don't auto-analyze - store URI for preview
       setRecordedUri(uri);
       setUploadedName(null);
       setUploadedMime(null);
@@ -299,9 +325,14 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
     // Ref, not state: a fast double tap fires before `loading` re-renders.
     if (sendingRef.current) return false;
     sendingRef.current = true;
+    // Who this check is for, fixed for this run.
+    const scanTarget = target;
 
     setLoading(true);
     setResult(null);
+    setResultTarget(null);
+    setServerData(null);
+    setLinkedPet(null);
     setMismatchNote(null);
     setUnsaved(false);
     setSaveId(null);
@@ -322,7 +353,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         buildForm: () => {
           const fd = new FormData();
           fd.append("audio", audioPart);
-          if (petId) fd.append("pet_id", petId);
+          if (scanTarget.petId) fd.append("pet_id", scanTarget.petId);
           return fd;
         },
         upload: config.detect,
@@ -331,7 +362,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           endpoint: `ai/emotion/${petLabel}`,
           fileField: "audio",
           file: audioPart,
-          fields: { pet_id: petId },
+          fields: { pet_id: scanTarget.petId || null },
           meta: { predictionType: `emotion_${petLabel}` },
         }),
       });
@@ -342,18 +373,45 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
       if (!mountedRef.current) return true;
       setUnsaved(saveError || false);
       setSaveId(queued?.id || null);
+      setServerData(response?.data || null);
+      setResultTarget(scanTarget);
       setResult(prediction);
-      // New scan saved — drop cached history so dashboards show it.
+      // New scan saved - drop cached history so dashboards show it.
       // (A background save does this itself once it is stored.)
-      if (response) invalidateAICache(petId);
+      if (response) invalidateAICache(scanTarget.petId);
       return true;
     } catch (err) {
       if (!mountedRef.current) return false;
-      const info = describeAiError(err, petLabel);
+      const info = scanErrorInfo(err, {
+        species: petLabel,
+        petName: scanTarget.petName,
+        isQuick: scanTarget.isQuick,
+        input: "audio",
+      });
+      // Quick check that heard the other animal: offer the same clip as that animal.
+      const switchTo = info.switchTo;
+      const switchLabel = switchTo ? `Check as a ${switchTo}` : null;
+      const doSwitch = () =>
+        switchSpecies(navigation, {
+          check: scanTarget.check || "mood",
+          species: switchTo,
+          media: { recording: { uri, name: name || null, mimeType: mimeType || null } },
+        });
       if (info.inline) {
-        setMismatchNote({ title: info.title, message: info.message });
+        setMismatchNote({
+          title: info.title,
+          message: info.message,
+          action: switchTo ? { label: switchLabel, onPress: doSwitch } : null,
+        });
       }
-      Alert.alert(info.title, info.message, [{ text: "OK" }]);
+      if (switchTo) {
+        Alert.alert(info.title, info.message, [
+          { text: "Not now", style: "cancel" },
+          { text: switchLabel, onPress: doSwitch },
+        ]);
+      } else {
+        Alert.alert(info.title, info.message, [{ text: "OK" }]);
+      }
       return false;
     } finally {
       lastUploadAtRef.current = Date.now();
@@ -375,196 +433,218 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
     ? `Stop Recording  ${formatDuration(recorderState?.durationMillis)}`
     : "Start Recording";
   const meta = result ? metaFor(result.emotion) : null;
+  const resultIsQuick = !resultTarget || resultTarget.isQuick;
+  const resultName = resultTarget?.petName;
 
   return (
-    <Screen>
-      <ScreenHeader
-        title={config.title}
-        emoji={config.emoji}
-        tone="lavender"
-        subtitle={config.subtitle}
-      />
-
-      {!routePetId && (
-        <PetPicker
-          label="Save result to (optional)"
-          optional
-          noneLabel="Don't link a pet"
-          species={petLabel}
-          value={selectedPetId}
-          onChange={setSelectedPetId}
+    <View style={styles.flex1}>
+      <Screen>
+        <ScreenHeader
+          title={headerTitle}
+          art={<PetFace species={config.species} size={26} />}
+          tone="lavender"
+          subtitle={headerSubtitle}
         />
-      )}
 
-      <Card index={0} style={styles.captureCard}>
-        <View style={styles.cardTitleRow}>
-          <Ionicons name="radio-outline" size={18} color={theme.primary} />
-          <Text style={[type.title, styles.flex1, { color: theme.text }]}>Capture Audio</Text>
-          {isRecording ? <Badge label="REC" status="critical" dot size="sm" /> : null}
-        </View>
-
-        <MicButton
-          recording={isRecording}
-          onPress={isRecording ? stopRecording : startRecording}
-          disabled={recordDisabled}
-          accessibilityLabel={recordLabel}
+        <ScanTargetBar
+          target={target}
+          disabled={loading || isRecording}
+          onChange={() => changeTarget(navigation, target.check)}
         />
-        <Text
-          style={[
-            type.title,
-            styles.center,
-            { color: isRecording ? theme.error : recordDisabled ? theme.textMuted : theme.text },
-          ]}
-        >
-          {recordLabel}
-        </Text>
-        <Text style={[type.small, styles.center, { color: theme.textSecondary, marginTop: 2 }]}>
-          {isRecording
-            ? `Listening… keep the phone close to your ${petLabel}.`
-            : recordedUri
-            ? "Your clip is ready below. Analyze it, or discard it to record again."
-            : `Tap the mic and let your ${petLabel} do the talking.`}
-        </Text>
 
-        <OrDivider />
-        <Button
-          title="Upload Audio File"
-          icon="folder-open-outline"
-          onPress={pickAudio}
-          variant="secondary"
-          disabled={loading || !!recordedUri || isRecording}
-          fullWidth
-        />
-      </Card>
+        <Card index={0} style={styles.captureCard}>
+          <View style={styles.cardTitleRow}>
+            <Ionicons name="radio-outline" size={18} color={theme.primary} />
+            <Text style={[type.title, styles.flex1, { color: theme.text }]}>Capture Audio</Text>
+            {isRecording ? <Badge label="REC" status="critical" dot size="sm" /> : null}
+          </View>
 
-      {/* Recorded audio preview */}
-      {recordedUri && !loading && (
-        <Animated.View entering={enter()}>
-          <Card style={styles.previewCard}>
-            <View style={styles.cardTitleRow}>
-              <View style={[styles.iconBubble, { backgroundColor: theme.pastel.lavender.bg, borderRadius: radius.md }]}>
-                <Ionicons
-                  name={uploadedName ? "document-attach-outline" : "mic-outline"}
-                  size={18}
-                  color={theme.pastel.lavender.fg}
-                />
-              </View>
-              <View style={styles.flex1}>
-                <Text style={[type.title, { color: theme.text }]}>
-                  {uploadedName ? "File Ready" : "Recording Ready"}
-                </Text>
-                {uploadedName ? (
-                  <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>
-                    {uploadedName}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View style={[styles.playerRow, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
-              <RoundIconButton
-                name={isPlaying ? "stop" : "play"}
-                onPress={isPlaying ? stopPreview : playPreview}
-                color={isPlaying ? theme.error : theme.primary}
-                iconColor={isPlaying ? theme.onError : theme.onPrimary}
-                accessibilityLabel={isPlaying ? "Stop preview" : "Play preview"}
-              />
-              <Waveform playing={isPlaying} color={isPlaying ? theme.primary : theme.borderStrong} />
-            </View>
-
-            <View style={styles.previewActions}>
-              <Button
-                title="Discard"
-                icon="trash-outline"
-                onPress={discardRecording}
-                variant="secondary"
-                style={styles.flex1}
-              />
-              <Button
-                title="Analyze AI"
-                icon="sparkles"
-                onPress={analyzeRecording}
-                style={styles.flex1}
-              />
-            </View>
-          </Card>
-        </Animated.View>
-      )}
-
-      {loading && <AnalyzingCard label="Analyzing pet emotions..." />}
-
-      {mismatchNote && !loading && (
-        <AiNoticeCard
-          title={mismatchNote.title}
-          message={mismatchNote.message}
-          mascot="oops"
-          tip={`Tip: record close to your ${petLabel} in a quiet room 🎧`}
-        />
-      )}
-
-      {result && meta && (
-        <ResultCard tone={meta.tone}>
-          <ResultHero
-            emoji={meta.emoji}
-            tone={meta.tone}
-            kicker={`Your ${petLabel} sounds…`}
-            title={result.emotion}
-          >
-            <Badge
-              label={`${confLabel(confidencePct / 100)} confidence`}
-              tone={confTone(confidencePct / 100)}
-              icon="pulse"
-            />
-            <OnDeviceBadge result={result} />
-          </ResultHero>
-
-          <ScoreBar
-            label="Confidence"
-            value={confidencePct / 100}
-            tone={meta.tone}
-            labelWidth={84}
-            strong
+          <MicButton
+            recording={isRecording}
+            onPress={isRecording ? stopRecording : startRecording}
+            disabled={recordDisabled}
+            accessibilityLabel={recordLabel}
           />
-          <Text style={[type.caption, styles.center, { color: theme.textSecondary, marginBottom: 12 }]}>
-            Confidence: {confidencePct.toFixed(1)}%
+          <Text
+            style={[
+              type.title,
+              styles.center,
+              { color: isRecording ? theme.error : recordDisabled ? theme.textMuted : theme.text },
+            ]}
+          >
+            {recordLabel}
+          </Text>
+          <Text style={[type.small, styles.center, { color: theme.textSecondary, marginTop: 2 }]}>
+            {isRecording
+              ? target.isQuick
+                ? `Listening… keep the phone close to the ${petLabel}.`
+                : `Listening… keep the phone close to ${petName}.`
+              : recordedUri
+              ? "Your clip is ready below. Analyze it, or discard it to record again."
+              : target.isQuick
+              ? `Tap the mic and let the ${petLabel} do the talking.`
+              : `Tap the mic and let ${petName} do the talking.`}
           </Text>
 
-          {result.advice ? (
-            <Animated.View entering={fadeIn(160, 220)}>
-              <TipBox icon="bulb-outline" tone="butter" style={styles.blockGap}>
-                {result.advice}
-              </TipBox>
-            </Animated.View>
-          ) : null}
+          <OrDivider />
+          <Button
+            title="Upload Audio File"
+            icon="folder-open-outline"
+            onPress={pickAudio}
+            variant="secondary"
+            disabled={loading || !!recordedUri || isRecording}
+            fullWidth
+          />
+        </Card>
 
-          {config.showBreakdown && breakdown.length > 0 && (
-            <View style={styles.blockGap}>
-              <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 10 }]}>
-                Emotion Breakdown
-              </Text>
-              {breakdown.map(([emotion, score], i) => (
-                <ScoreBar
-                  key={emotion}
-                  label={emotion}
-                  value={score}
-                  tone={metaFor(emotion).tone}
-                  index={i}
-                  labelWidth={80}
-                  strong={emotion === result.emotion}
+        {/* Recorded audio preview */}
+        {recordedUri && !loading && (
+          <Animated.View entering={enter()}>
+            <Card style={styles.previewCard}>
+              <View style={styles.cardTitleRow}>
+                <View style={[styles.iconBubble, { backgroundColor: theme.pastel.lavender.bg, borderRadius: radius.md }]}>
+                  <Ionicons
+                    name={uploadedName ? "document-attach-outline" : "mic-outline"}
+                    size={18}
+                    color={theme.pastel.lavender.fg}
+                  />
+                </View>
+                <View style={styles.flex1}>
+                  <Text style={[type.title, { color: theme.text }]}>
+                    {uploadedName ? "File Ready" : "Recording Ready"}
+                  </Text>
+                  {uploadedName ? (
+                    <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>
+                      {uploadedName}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+
+              <View style={[styles.playerRow, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
+                <RoundIconButton
+                  name={isPlaying ? "stop" : "play"}
+                  onPress={isPlaying ? stopPreview : playPreview}
+                  color={isPlaying ? theme.error : theme.primary}
+                  iconColor={isPlaying ? theme.onError : theme.onPrimary}
+                  accessibilityLabel={isPlaying ? "Stop preview" : "Play preview"}
                 />
-              ))}
-            </View>
-          )}
-          {saveId ? (
-            <SaveStatusNote state={save.state} message={save.message} onRetry={save.retry} onDiscard={save.discard} />
-          ) : null}
-          {unsaved ? <UnsavedNote error={unsaved} /> : null}
-          <InfoNote>
-            AI estimate from sound only — always consider your {petLabel}'s body language too.
-          </InfoNote>
-        </ResultCard>
-      )}
-    </Screen>
+                <Waveform playing={isPlaying} color={isPlaying ? theme.primary : theme.borderStrong} />
+              </View>
+
+              <View style={styles.previewActions}>
+                <Button
+                  title="Discard"
+                  icon="trash-outline"
+                  onPress={discardRecording}
+                  variant="secondary"
+                  style={styles.flex1}
+                />
+                <Button
+                  title="Analyze sound"
+                  icon="sparkles"
+                  onPress={analyzeRecording}
+                  style={styles.flex1}
+                />
+              </View>
+            </Card>
+          </Animated.View>
+        )}
+
+        {loading && <AnalyzingCard label="Listening for the mood..." />}
+
+        {mismatchNote && !loading && (
+          <AiNoticeCard
+            title={mismatchNote.title}
+            message={mismatchNote.message}
+            mascot="oops"
+            tip={
+              target.isQuick
+                ? `Tip: record close to the ${petLabel} in a quiet room 🎧`
+                : `Tip: record close to ${petName} in a quiet room 🎧`
+            }
+            action={mismatchNote.action || undefined}
+          />
+        )}
+
+        {result && meta && (
+          <ResultCard tone={meta.tone}>
+            <ResultHero
+              emoji={meta.emoji}
+              tone={meta.tone}
+              kicker={resultIsQuick ? `This ${petLabel} sounds…` : `${resultName} sounds…`}
+              title={result.emotion}
+            >
+              <Badge
+                label={`${confLabel(confidencePct / 100)} confidence`}
+                tone={confTone(confidencePct / 100)}
+                icon="pulse"
+              />
+              <OnDeviceBadge result={result} />
+            </ResultHero>
+
+            <ScoreBar
+              label="Confidence"
+              value={confidencePct / 100}
+              tone={meta.tone}
+              labelWidth={84}
+              strong
+            />
+            <Text style={[type.caption, styles.center, { color: theme.textSecondary, marginBottom: 12 }]}>
+              Confidence: {confidencePct.toFixed(1)}%
+            </Text>
+
+            {result.advice ? (
+              <Animated.View entering={fadeIn(160, 220)}>
+                <TipBox icon="bulb-outline" tone="butter" style={styles.blockGap}>
+                  {result.advice}
+                </TipBox>
+              </Animated.View>
+            ) : null}
+
+            {config.showBreakdown && breakdown.length > 0 && (
+              <View style={styles.blockGap}>
+                <Text style={[type.overline, { color: theme.textSecondary, marginBottom: 10 }]}>
+                  Emotion Breakdown
+                </Text>
+                {breakdown.map(([emotion, score], i) => (
+                  <ScoreBar
+                    key={emotion}
+                    label={emotion}
+                    value={score}
+                    tone={metaFor(emotion).tone}
+                    index={i}
+                    labelWidth={80}
+                    strong={emotion === result.emotion}
+                  />
+                ))}
+              </View>
+            )}
+            <ResultSaveNote
+              navigation={navigation}
+              check="mood"
+              target={resultTarget}
+              response={serverData}
+              save={saveId ? save : null}
+              unsaved={unsaved}
+              linkedPet={linkedPet}
+              onAddToPet={setAttachFor}
+            />
+            <InfoNote>
+              {resultIsQuick
+                ? `AI estimate from sound only. Always look at the ${petLabel}'s body language too.`
+                : `AI estimate from sound only. Always look at ${possessive(resultName)} body language too.`}
+            </InfoNote>
+          </ResultCard>
+        )}
+      </Screen>
+      <AttachToPetSheet
+        visible={Boolean(attachFor)}
+        prediction={attachFor}
+        onClose={() => setAttachFor(null)}
+        onAttached={(pet) => setLinkedPet(pet)}
+      />
+    </View>
   );
 }
 

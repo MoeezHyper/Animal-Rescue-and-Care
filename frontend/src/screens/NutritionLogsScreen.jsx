@@ -23,20 +23,22 @@ import {
   usePressScale,
   exitFade,
   layoutMove,
+  useToast,
 } from '../ui';
+import { possessive } from './ai/checks';
 
 const SORT_OPTIONS = [
-  { key: 'newest', label: 'Newest First', icon: 'arrow-down' },
-  { key: 'oldest', label: 'Oldest First', icon: 'arrow-up' },
-  { key: 'highest_calories', label: 'High Cal', icon: 'flame' },
-  { key: 'lowest_calories', label: 'Low Cal', icon: 'leaf-outline' },
+  { key: 'newest', label: 'Newest' },
+  { key: 'oldest', label: 'Oldest' },
+  { key: 'highest_calories', label: 'Most kcal' },
+  { key: 'lowest_calories', label: 'Least kcal' },
 ];
 
+// Optional time filter: tap a selected chip again to go back to all time ('all').
 const DATE_FILTERS = [
-  { key: 'all', label: 'All Time' },
   { key: 'today', label: 'Today' },
-  { key: '7days', label: 'Last 7 Days' },
-  { key: '30days', label: 'Last 30 Days' },
+  { key: '7days', label: 'Last 7 days' },
+  { key: '30days', label: 'Last 30 days' },
 ];
 
 /** Number formatting that tolerates null / numeric strings ("165.00" → "165"). */
@@ -108,6 +110,7 @@ function DeleteChip({ onPress, busy, disabled, foodName }) {
 export default function NutritionLogsScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const { petId, petName } = route.params || {};
+  const toast = useToast();
 
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -118,7 +121,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
   const [error, setError] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   // Brief window after a delete lands, so the remaining cards can glide into
-  // place. Layout/exit animations run only around deletes — never on
+  // place. Layout/exit animations run only around deletes - never on
   // search, filter or sort changes, which can touch every card.
   const [settlingDelete, setSettlingDelete] = useState(false);
   useEffect(() => {
@@ -128,7 +131,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
   }, [settlingDelete]);
   const animateRemoval = !!deletingId || settlingDelete;
 
-  // The virtual 'generic' tracker has no stored history — never query it
+  // The virtual 'generic' tracker has no stored history - never query it
   const hasRealPet = !!petId && petId !== 'generic';
   const mountedRef = useRef(true);
   const deletingRef = useRef(false);
@@ -179,7 +182,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
     } catch (e) {
       console.log('Error loading logs:', e);
       if (mountedRef.current) {
-        setError(getErrorMessage(e, 'Could not load meal history. Pull down to retry.'));
+        setError(getErrorMessage(e, "Couldn't load meals. Check your connection and try again."));
       }
     } finally {
       if (mountedRef.current) setLoading(false);
@@ -198,8 +201,8 @@ export default function NutritionLogsScreen({ navigation, route }) {
   const deleteLog = (log) => {
     if (deletingId || deletingRef.current) return;
     Alert.alert(
-      'Delete Entry',
-      `Remove "${log.food_item}" (${formatNum(log.calories)} kcal) logged on ${log.log_date}?`,
+      'Delete this meal?',
+      `${log.food_item} (${formatNum(log.calories)} kcal) from ${prettyDate(log.log_date)}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -217,8 +220,9 @@ export default function NutritionLogsScreen({ navigation, route }) {
                 setLogs(prev => prev.filter(l => l.id !== log.id));
                 setSettlingDelete(true);
               }
+              toast.success('Meal deleted');
             } catch (e) {
-              Alert.alert('Error', getErrorMessage(e, 'Could not delete this entry.'));
+              Alert.alert("Couldn't delete this meal", getErrorMessage(e, 'Check your connection and try again.'));
             } finally {
               deletingRef.current = false;
               if (mountedRef.current) setDeletingId(null);
@@ -297,24 +301,25 @@ export default function NutritionLogsScreen({ navigation, route }) {
   }, [getFilteredAndSortedLogs]);
 
   const hasFilters = searchQuery.trim().length > 0 || dateFilter !== 'all';
+  const clearFilters = () => {
+    setSearchQuery('');
+    setDateFilter('all');
+  };
+
+  const bleed = { flexGrow: 0, marginHorizontal: -space.screen };
+  const bleedPad = { paddingHorizontal: space.screen, gap: 8, paddingBottom: 10 };
 
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh}>
       {/* Header */}
       <ScreenHeader
-        title="Nutrition History"
-        emoji="📖"
-        tone="peach"
-        subtitle={
-          <>
-            Viewing all logged meals for <Text style={[type.bodyStrong, { color: theme.text }]}>{petName}</Text>
-          </>
-        }
+        title={`${possessive(petName)} meals`}
+        subtitle="Every meal you saved"
       />
 
       {/* Search Input */}
       <Input
-        placeholder="Search food item..."
+        placeholder="Search meals"
         leftIcon="search"
         value={searchQuery}
         onChangeText={setSearchQuery}
@@ -331,47 +336,47 @@ export default function NutritionLogsScreen({ navigation, route }) {
         ) : undefined}
       />
 
-      {/* Date Filter Selection */}
-      <Text style={[type.caption, styles.filterLabel, { color: theme.textSecondary }]}>Filter by Time</Text>
+      {/* Row 1: sort order (one always selected). */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        style={styles.chipScroll}
-        contentContainerStyle={styles.chipContent}
+        style={bleed}
+        contentContainerStyle={bleedPad}
+      >
+        {SORT_OPTIONS.map((opt) => (
+          <Chip
+            key={opt.key}
+            size="sm"
+            label={opt.label}
+            selected={sortBy === opt.key}
+            onPress={() => setSortBy(opt.key)}
+            accessibilityLabel={`Sort: ${opt.label}`}
+          />
+        ))}
+      </ScrollView>
+
+      {/* Row 2: optional time filter; tap again to clear. */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        style={bleed}
+        contentContainerStyle={[bleedPad, styles.filterRow2]}
       >
         {DATE_FILTERS.map((opt) => (
           <Chip
             key={opt.key}
             size="sm"
             label={opt.label}
-            selected={dateFilter === opt.key}
-            onPress={() => setDateFilter(opt.key)}
-          />
-        ))}
-      </ScrollView>
-
-      {/* Sort Selection */}
-      <Text style={[type.caption, styles.filterLabel, { color: theme.textSecondary }]}>Sort Meals</Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        style={styles.chipScroll}
-        contentContainerStyle={styles.chipContent}
-      >
-        {SORT_OPTIONS.map((opt) => (
-          <Chip
-            key={opt.key}
-            size="sm"
-            icon={opt.icon}
             tone="peach"
-            label={opt.label}
-            selected={sortBy === opt.key}
-            onPress={() => setSortBy(opt.key)}
+            selected={dateFilter === opt.key}
+            onPress={() => setDateFilter(dateFilter === opt.key ? 'all' : opt.key)}
+            accessibilityLabel={`Time: ${opt.label}`}
           />
         ))}
       </ScrollView>
+      <Text style={[type.caption, styles.filterLabel, { color: theme.textSecondary }]}>Tap a date filter again to clear it</Text>
 
       {/* Summary tiles for the current list */}
       {getFilteredAndSortedLogs.length > 0 && (
@@ -379,14 +384,14 @@ export default function NutritionLogsScreen({ navigation, route }) {
           <StatCard
             index={0}
             value={getFilteredAndSortedLogs.length}
-            label="Total Meals Shown"
+            label="Meals shown"
             emoji="🍽️"
             tone="peach"
           />
           <StatCard
             index={1}
             value={`${totalCaloriesFiltered} kcal`}
-            label="Total Energy"
+            label="Calories"
             icon="flame"
             tone="mint"
           />
@@ -395,8 +400,7 @@ export default function NutritionLogsScreen({ navigation, route }) {
 
       {/* Logs List */}
       <SectionTitle
-        title="Meal Records"
-        emoji="🦴"
+        title="Meals"
         subtitle={!loading && hasRealPet && logs.length > 0
           ? `${getFilteredAndSortedLogs.length} of ${logs.length} meals`
           : undefined}
@@ -406,8 +410,9 @@ export default function NutritionLogsScreen({ navigation, route }) {
       ) : !hasRealPet ? (
         <EmptyState
           mascot="cat"
-          title="No pet selected"
-          message="Meal history is stored per registered pet. Go back and pick one of your pets."
+          title="No pet picked"
+          message="Meals are saved for each of your pets. Pick one on the Nutrition page."
+          action={{ label: 'Pick a pet', variant: 'outline', onPress: () => navigation.goBack() }}
         />
       ) : error && logs.length === 0 ? (
         <EmptyState
@@ -421,10 +426,13 @@ export default function NutritionLogsScreen({ navigation, route }) {
         <EmptyState
           mascot="bowl"
           tone="peach"
-          title={logs.length === 0 ? 'No meals logged yet' : 'No matching food logs'}
+          title={logs.length === 0 ? 'No meals yet' : 'No matching meals'}
           message={logs.length === 0
-            ? 'Meals you log on the Nutrition Tracking screen will appear here. Hungry tummies are waiting!'
-            : 'No nutrition tracking items were found with your current filters. Try resetting the filters or typing a different search query.'}
+            ? `Meals you add for ${petName || 'your pet'} show up here.`
+            : 'Nothing matches this search or date.'}
+          action={logs.length === 0
+            ? { label: 'Add a meal', variant: 'outline', onPress: () => navigation.goBack() }
+            : { label: 'Clear filters', variant: 'outline', onPress: clearFilters }}
         />
       ) : (
         getFilteredAndSortedLogs.map((log, i) => {
@@ -492,9 +500,8 @@ export default function NutritionLogsScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
-  filterLabel: { marginTop: 4, marginBottom: 8 },
-  chipScroll: { flexGrow: 0, marginHorizontal: -20, marginBottom: 12 },
-  chipContent: { paddingHorizontal: 20, gap: 8 },
+  filterLabel: { marginTop: -4, marginBottom: 4 },
+  filterRow2: { alignItems: 'center' },
   statRow: { flexDirection: 'row', gap: 12 },
 
   logCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },

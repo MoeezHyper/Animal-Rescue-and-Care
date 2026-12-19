@@ -1,5 +1,6 @@
 import React, { memo, useCallback } from "react";
-import { View, Text, StyleSheet, FlatList, RefreshControl, Platform } from "react-native";
+import { View, Text, StyleSheet, Platform } from "react-native";
+import { RefreshFlatList } from "../../ui/PawRefresh";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { donationApi } from "../../api/index";
@@ -16,7 +17,7 @@ import {
   Skeleton,
   useScreenPadding,
 } from "../../ui";
-import { formatRs, formatDate, methodLabel } from "../../utils/donationFormat";
+import { formatRs, formatRsShort, formatDate, methodLabel } from "../../utils/donationFormat";
 import { errorMessage } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
@@ -64,7 +65,7 @@ const DonationRow = memo(function DonationRow({ donation: d, index, onOpen }) {
         {d.status === "failed" && d.failure_reason ? <Text style={[type.caption, { color: theme.error, marginTop: 2 }]}>{d.failure_reason}</Text> : null}
       </View>
       <View style={styles.right}>
-        <Text style={[type.bodyStrong, { color: d.status === "completed" ? theme.primary : theme.textSecondary }]}>{formatRs(d.amount)}{' '}</Text>
+        <Text style={[type.bodyStrong, { color: d.status === "completed" ? theme.primary : theme.textSecondary }]} numberOfLines={1}>{formatRs(d.amount)}{' '}</Text>
         <Badge status={d.status} size="sm" />
       </View>
     </Card>
@@ -98,7 +99,7 @@ export default function MyDonationsScreen({ navigation }) {
   );
 
   const title = (
-    <ScreenHeader title="My donations" emoji="🧾" tone="peach" subtitle="Every gift here helped a tail wag a little harder." />
+    <ScreenHeader title="My donations" emoji="🧾" tone="peach" subtitle="Every gift helped a tail wag harder" />
   );
 
   if (loading) {
@@ -122,7 +123,14 @@ export default function MyDonationsScreen({ navigation }) {
       {title}
       {!!totals && (
         <View style={styles.statsRow}>
-          <StatCard index={0} value={formatRs(totals.total_donated)} label="Total given" icon="heart" tone="peach" />
+          <StatCard
+            index={0}
+            value={formatRsShort(totals.total_donated)}
+            label="Total given"
+            icon="heart"
+            tone="peach"
+            accessibilityLabel={`Total given: ${formatRs(totals.total_donated)}`}
+          />
           <StatCard index={1} value={asNumber(totals.completed_count)} label="Donations" icon="receipt-outline" tone="mint" countUp />
           <StatCard index={2} value={asNumber(totals.causes_supported)} label="Causes" icon="paw" tone="sky" countUp />
         </View>
@@ -134,23 +142,16 @@ export default function MyDonationsScreen({ navigation }) {
 
   return (
     <Screen scroll={false} padded={false} edges={[]}>
-      <FlatList
+      <RefreshFlatList
         style={styles.flex}
         contentContainerStyle={pad}
         data={donations}
         keyExtractor={keyExtractor}
         ListHeaderComponent={header}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.primary}
-            colors={[theme.primary]}
-            progressBackgroundColor={theme.surface}
-            progressViewOffset={pad.paddingTop}
-          />
-        }
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        refreshOffset={pad.paddingTop}
         ListEmptyComponent={error ? null : (
           <EmptyState
             mascot="heart"

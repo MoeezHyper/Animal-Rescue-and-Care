@@ -53,7 +53,7 @@ function PasswordStrength({ password }) {
 
   const verdict =
     passed === PW_RULES.length
-      ? { text: "Strong — paw-some! 🐾", color: theme.success }
+      ? { text: "Strong", color: theme.success }
       : passed >= 2
         ? { text: "Getting there", color: theme.warning }
         : { text: "Too weak", color: theme.error };
@@ -97,7 +97,7 @@ function MatchHint({ style }) {
   return (
     <Animated.View entering={FadeIn.duration(180)} style={[styles.matchRow, style]}>
       <Ionicons name="checkmark-circle" size={14} color={theme.success} />
-      <Text style={[type.caption, styles.flex, { color: theme.pastel.mint.fg }]}>Passwords match ✓</Text>
+      <Text style={[type.caption, styles.flex, { color: theme.pastel.mint.fg }]}>Passwords match</Text>
     </Animated.View>
   );
 }
@@ -113,6 +113,8 @@ export default function ResetPasswordScreen({ navigation }) {
   } = useAuth();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  // Shown under the fields instead of alerts.
+  const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   // Blocks a second tap that lands before `loading` re-renders the button.
   const busyRef = useRef(false);
@@ -124,21 +126,22 @@ export default function ResetPasswordScreen({ navigation }) {
     passwordResetCompleted;
 
   const reset = async () => {
-    if (!canReset) return Alert.alert("Error", "Invalid or expired reset link");
-    if (!password) return Alert.alert("Error", "Please enter a password");
-    if (password !== confirm)
-      return Alert.alert("Error", "Passwords do not match");
+    if (!canReset) {
+      return Alert.alert("Link expired", "This link has expired. Ask for a new one from the sign-in screen.");
+    }
 
     const hasUpper = /[A-Z]/.test(password);
     const hasLower = /[a-z]/.test(password);
     const hasSpecial = /[!@#$%^&*(),.?":{}|<>\-_]/.test(password);
 
-    if (password.length < 8 || !hasUpper || !hasLower || !hasSpecial) {
-      return Alert.alert(
-        "Error",
-        "Min 8 chars, 1 special, mix of upper & lowercase"
-      );
+    const e = {};
+    if (!password) e.password = "Choose a new password";
+    else if (password.length < 8 || !hasUpper || !hasLower || !hasSpecial) {
+      e.password = "Use 8+ characters with upper, lower and a symbol";
     }
+    if (password && password !== confirm) e.confirm = "Passwords don't match";
+    setErrors(e);
+    if (Object.keys(e).length) return undefined;
 
     if (busyRef.current) return;
     busyRef.current = true;
@@ -147,7 +150,7 @@ export default function ResetPasswordScreen({ navigation }) {
       await completePasswordReset(password);
       setDone(true);
     } catch (err) {
-      Alert.alert("Error", getErrorMessage(err, "Password reset failed"));
+      Alert.alert("Couldn't reset your password", getErrorMessage(err, "Please try again."));
     } finally {
       busyRef.current = false;
       setLoading(false);
@@ -158,6 +161,14 @@ export default function ResetPasswordScreen({ navigation }) {
     setNavigatingToLogin(true);
     navigation.reset({ index: 0, routes: [{ name: "Login" }] });
     cancelRecoverySession().catch(() => {});
+  };
+
+  // Expired or used link: straight to Forgot password (with Sign in under
+  // it for Back), so the user can ask for a fresh link in one tap.
+  const sendNewLink = async () => {
+    setNavigatingToLogin(true);
+    await cancelRecoverySession().catch(() => {});
+    navigation.reset({ index: 1, routes: [{ name: "Login" }, { name: "ForgotPassword" }] });
   };
 
   if (navigatingToLogin) {
@@ -180,7 +191,7 @@ export default function ResetPasswordScreen({ navigation }) {
             </View>
             <Text style={[type.overline, { color: theme.primary, marginBottom: 6 }]}>Success{' '}</Text>
             <Text style={[type.h2, styles.center, { color: theme.text }]} accessibilityRole="header">
-              Password Updated{' '}
+              Password updated{' '}
             </Text>
             <Text style={[type.body, styles.center, styles.successText, { color: theme.textSecondary }]}>
               Your password has been changed successfully. Use your new password
@@ -188,7 +199,7 @@ export default function ResetPasswordScreen({ navigation }) {
             </Text>
           </Card>
           <Button
-            title="Continue to Login"
+            title="Continue to sign in"
             iconRight="arrow-forward"
             onPress={goToLogin}
             size="lg"
@@ -204,10 +215,11 @@ export default function ResetPasswordScreen({ navigation }) {
       <Screen edges={["top", "bottom"]} contentContainerStyle={styles.centerScreen}>
         <EmptyState
           mascot="oops"
-          title="Invalid Reset Link"
-          message="Request a new reset email and open the latest link from your inbox."
+          title="This link has expired"
+          message="Reset links work once and expire. Ask for a new one."
         />
-        <Button title="Back to Login" icon="arrow-back" onPress={goToLogin} size="lg" fullWidth />
+        <Button title="Send a new link" icon="mail-outline" onPress={sendNewLink} size="lg" fullWidth />
+        <Button title="Back to sign in" onPress={goToLogin} variant="ghost" fullWidth style={styles.gapTop} />
       </Screen>
     );
   }
@@ -235,7 +247,7 @@ export default function ResetPasswordScreen({ navigation }) {
           style={[type.h1, styles.center, { color: theme.text }]}
           accessibilityRole="header"
         >
-          Reset Password
+          Reset password
         </Animated.Text>
         <Animated.Text
           entering={enter(80)}
@@ -248,30 +260,38 @@ export default function ResetPasswordScreen({ navigation }) {
       <Animated.View entering={enter(120)}>
         <Card padding={18} style={styles.formCard}>
           <Input
-            label="New Password"
+            label="New password"
             placeholder="8+ chars, upper, lower, special"
             leftIcon="lock-closed-outline"
             value={password}
-            onChangeText={setPassword}
+            onChangeText={(v) => {
+              setPassword(v);
+              if (errors.password) setErrors(({ password: _p, ...rest }) => rest);
+            }}
             secureTextEntry
             autoComplete="new-password"
             textContentType="newPassword"
+            error={errors.password}
           />
           {password ? <PasswordStrength password={password} /> : null}
           <Input
-            label="Confirm Password"
+            label="Confirm password"
             placeholder="Repeat password"
             leftIcon="shield-checkmark-outline"
             value={confirm}
-            onChangeText={setConfirm}
+            onChangeText={(v) => {
+              setConfirm(v);
+              if (errors.confirm) setErrors(({ confirm: _c, ...rest }) => rest);
+            }}
             secureTextEntry
             autoComplete="new-password"
             textContentType="newPassword"
+            error={errors.confirm}
             style={confirm && password === confirm ? styles.inputBeforeHint : undefined}
           />
           {confirm && password === confirm ? <MatchHint style={styles.matchGap} /> : null}
           <Button
-            title="Reset Password"
+            title="Reset password"
             icon="checkmark-circle-outline"
             onPress={reset}
             loading={loading}
@@ -280,7 +300,7 @@ export default function ResetPasswordScreen({ navigation }) {
           />
         </Card>
         <Button
-          title="Back to Login"
+          title="Back to sign in"
           onPress={goToLogin}
           variant="ghost"
           fullWidth

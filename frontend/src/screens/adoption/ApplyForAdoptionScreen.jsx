@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, Image, Alert, Switch, Pressable,
 } from 'react-native';
@@ -8,7 +8,7 @@ import { adoptionApi } from '../../api/index';
 import {
   Screen, ScreenHeader, Card, Button, Input, Chip, ProgressBar, useToast,
 } from '../../ui';
-import { HOME_TYPE_OPTIONS, formatAge, speciesEmoji } from '../../utils/adoption';
+import { HOME_TYPE_OPTIONS, formatAge, SpeciesGlyph } from '../../utils/adoption';
 import { errorMessage, useMountedRef } from '../../utils/screenHelpers';
 import { invalidateAdoptionQueries } from '../../utils/queryKeys';
 
@@ -68,8 +68,23 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
   const mounted = useMountedRef();
+  const allowLeave = useRef(false); // set right before leaving after a successful send
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const petName = listing.pet_name || 'this pet';
+
+  const isDirty = useCallback(() => (
+    !!(form.message.trim() || form.phone.trim() || form.address.trim() || form.experience.trim()
+      || form.home_type || form.has_other_pets || form.has_children)
+  ), [form]);
+
+  useEffect(() => navigation.addListener('beforeRemove', (e) => {
+    if (allowLeave.current || !isDirty()) return;
+    e.preventDefault();
+    Alert.alert('Discard your application?', undefined, [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
+    ]);
+  }), [navigation, isDirty]);
 
   const submit = async () => {
     if (inFlight.current) return; // double-tap guard
@@ -96,10 +111,30 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
         experience: form.experience.trim() || undefined,
       });
       invalidateAdoptionQueries();
-      toast.success(`Application sent! The poster will review it for ${petName}. Track it under "Applied".`, { emoji: '💌', duration: 4000 });
+      toast.success(`Application sent for ${petName}. You can follow it here or under Applied.`, { duration: 4000 });
+      allowLeave.current = true;
       if (mounted.current) navigation.goBack();
     } catch (err) {
-      Alert.alert(err.status === 409 ? 'Already applied' : 'Could not apply', errorMessage(err));
+      if (err.status === 409) {
+        // Already applied, or the pet stopped taking applications: nothing to
+        // fix in this form, so refresh the lists and go back to the listing.
+        invalidateAdoptionQueries();
+        const already = /already applied/i.test(errorMessage(err));
+        const leave = () => {
+          allowLeave.current = true;
+          if (mounted.current) navigation.goBack();
+        };
+        Alert.alert(
+          already ? 'You already applied' : `${petName} is not taking applications`,
+          already
+            ? `You can follow your application for ${petName} on the listing or under Applied.`
+            : 'The poster is no longer accepting applications for this pet. Other pets are waiting in Browse.',
+          [{ text: 'OK', onPress: leave }],
+          { cancelable: true, onDismiss: leave },
+        );
+      } else {
+        Alert.alert('Could not apply', errorMessage(err));
+      }
     } finally {
       inFlight.current = false;
       if (mounted.current) setSending(false);
@@ -119,10 +154,8 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
       )}
     >
       <ScreenHeader
-        title="Adoption Application"
-        emoji="💌"
-        tone="rose"
-        subtitle={`Tell the poster why you're a great match for ${petName}.`}
+        title={`Apply to adopt ${petName}`}
+        subtitle="Only the message is required"
       />
 
       {/* Who you're applying for */}
@@ -132,7 +165,7 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
             <Image source={{ uri: listing.images[0] }} style={[styles.petThumb, { borderRadius: radius.md }]} accessibilityIgnoresInvertColors />
           ) : (
             <View style={[styles.petThumb, styles.center, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
-              <Text style={{ fontSize: 30 }}>{speciesEmoji(listing.species)}</Text>
+              <SpeciesGlyph species={listing.species} size={30} />
             </View>
           )}
           <View style={styles.flex1}>
@@ -145,13 +178,13 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
         <View style={[styles.progressRow, { backgroundColor: theme.surface, borderRadius: radius.md }]}>
           <ProgressBar value={progress} tone="rose" height={8} showPaw />
           <Text style={[type.caption, { color: theme.textSecondary, marginTop: 6 }]}>
-            {filled >= 4 ? 'Looking great — ready to send! 🐾' : form.message.trim() ? 'Nice! A few more details help the poster decide.' : 'Start with a short message to the poster.'}
+            {filled >= 4 ? 'Looking great, ready to send! 🐾' : form.message.trim() ? 'Nice! A few more details help the poster decide.' : 'Start with a short message to the poster.'}
           </Text>
         </View>
       </Card>
 
       <Card index={1}>
-        <SectionHead icon="chatbubble-ellipses-outline" tone="rose" title="About you" subtitle="Only the message is required" />
+        <SectionHead icon="chatbubble-ellipses-outline" tone="rose" title="About you" />
         <Input
           label="Message to the poster *"
           placeholder={`Why would you be a great home for ${petName}?`}

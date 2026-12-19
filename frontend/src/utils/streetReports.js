@@ -1,11 +1,11 @@
-// Shared helpers for Module 8 — Street Animal Reporting
+// Shared helpers for Module 8 - Street Animal Reporting
 import { Alert, Linking } from 'react-native';
 import * as Location from 'expo-location';
 
 export const STATUS_STEPS = ['pending', 'in_progress', 'resolved', 'closed'];
 export const STATUS_LABELS = {
   pending: 'Pending',
-  in_progress: 'In Progress',
+  in_progress: 'In progress',
   resolved: 'Resolved',
   closed: 'Closed',
 };
@@ -35,14 +35,24 @@ export const TRANSITIONS = {
 export const noteRequired = (from, to) =>
   (from === 'pending' && to === 'closed') || (from === 'resolved' && to === 'in_progress');
 
+// Action names for each status change (text only; the option row draws its own icon).
 export const transitionLabel = (from, to) => {
-  if (from === 'pending' && to === 'in_progress') return '🚑 Start rescue';
-  if (from === 'pending' && to === 'closed') return '🚫 Close (invalid / duplicate)';
-  if (from === 'in_progress' && to === 'resolved') return '✅ Mark resolved';
-  if (from === 'resolved' && to === 'closed') return '📁 Close case';
-  if (from === 'resolved' && to === 'in_progress') return '🔁 Reopen';
+  if (from === 'pending' && to === 'in_progress') return 'Start rescue';
+  if (from === 'pending' && to === 'closed') return 'Close as invalid or duplicate';
+  if (from === 'in_progress' && to === 'resolved') return 'Mark resolved';
+  if (from === 'resolved' && to === 'closed') return 'Close case';
+  if (from === 'resolved' && to === 'in_progress') return 'Reopen case';
   return STATUS_LABELS[to] || to;
 };
+
+// "Start rescue" is not offered while a case still waits for a rescuer:
+// NGO workers accept the case instead, admins assign it to someone.
+export const hideStartFor = (report, role) => !!report && report.status === 'pending'
+  && (role === 'admin' || (role === 'ngo' && !report.assigned_to));
+
+// What a report is about, used as its title: "Dog · Injured leg".
+export const reportSubject = (r) =>
+  `${r?.species || 'Animal'}${r?.animal_condition ? ` · ${r.animal_condition}` : ''}`;
 
 export const hasCoords = (r) =>
   r && r.latitude != null && r.longitude != null &&
@@ -94,9 +104,9 @@ const withTimeout = (promise, ms) =>
 /**
  * Gets the device position. Asks for permission when needed.
  * Resolves { coords, approximate } or throws an Error with `.code`:
- *   'denied'   — permission refused (err.canAskAgain tells whether to send the user to Settings)
- *   'disabled' — location services are off
- *   'unavailable' — no fix and no last known position
+ *   'denied'   - permission refused (err.canAskAgain tells whether to send the user to Settings)
+ *   'disabled' - location services are off
+ *   'unavailable' - no fix and no last known position
  */
 export const getDeviceLocation = async ({ timeoutMs = 12000 } = {}) => {
   const perm = await Location.requestForegroundPermissionsAsync();

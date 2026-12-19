@@ -155,7 +155,7 @@ test("targets: fresh appointment + vaccine reminders carry type/id/uid and open 
   const r1 = L.routeForTarget(L.targetFromResponse(response("appt_a1_1h", nativeStore.get("appt_a1_1h").content.data)), "user");
   assert.deepEqual(r1, { name: "Main", params: { screen: "HomeTab", params: { screen: "AppointmentDetail", params: { appointmentId: "a1" }, initial: false } } });
   const r2 = L.routeForTarget(L.targetFromResponse(response("vacc_p1:rabies_due", nativeStore.get("vacc_p1:rabies_due").content.data)), "user");
-  assert.deepEqual(r2, { name: "Main", params: { screen: "HomeTab", params: { screen: "Vaccination", params: { petId: "p1" }, initial: false } } });
+  assert.deepEqual(r2, { name: "Main", params: { screen: "HomeTab", params: { screen: "Vaccination", params: { petId: "p1", vaccineKey: "rabies" }, initial: false } } });
   // stored (AsyncStorage) content is unchanged; the target is added when arming
   const stored = JSON.parse(asyncStore.get("appointment_reminders_v1")).map.a1.reminders[0];
   assert.equal(stored.id, "appt_a1_24h");

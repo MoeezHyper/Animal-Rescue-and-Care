@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import Svg, { Circle } from "react-native-svg";
 import Animated, {
   useAnimatedProps,
@@ -11,6 +12,7 @@ import { useTheme } from "../../context/ThemeContext";
 import { adminApi } from "../../api/index";
 import { getErrorMessage } from "../../api/axiosClient";
 import { parseServerDate } from "../ai/aiHelpers";
+import { checkTitle } from "../ai/checks";
 import {
   Screen,
   ScreenHeader,
@@ -26,22 +28,22 @@ import {
   FadeInView,
   Divider,
   EASE,
+  AnimatedPressable,
+  usePressScale,
+  enter,
+  exitFade,
+  layoutMove,
 } from "../../ui";
 import { useCountUp } from "./DashboardKit";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { qk, TTL } from "../../utils/queryKeys";
 
-// ── Prediction-type human-readable labels ────────────────────────────────────
-const TYPE_LABELS = {
-  emotion_cat: "Cat Emotion",
-  emotion_dog: "Dog Emotion",
-  eye_disease: "Eye Disease",
-  eye_disease_cat: "Cat Eye Disease",
-  eye_disease_dog: "Dog Eye Disease",
-  breed: "Breed",
-  breed_cat: "Cat Breed",
-  breed_dog: "Dog Breed",
-};
+// Shared with All Uploads (same cache entry, same shape).
+export const fetchHealthOverview = () =>
+  adminApi.getHealthOverview().then((res) => res?.data?.overview || {});
 
-const formatType = (t) => TYPE_LABELS[t] || t?.replace(/_/g, " ") || "Unknown";
+// Prediction type -> check name: "eye_disease_cat" -> "Cat eye check".
+const formatType = (t) => checkTitle(t, { withSpecies: true });
 
 const toNumber = (v) => {
   const n = Number(v);
@@ -86,51 +88,68 @@ const ConfidenceRing = ({ percent, color, track, size = 104, stroke = 11, childr
   );
 };
 
-// ── Ranked bar row for the top-5 breakdowns ──────────────────────────────────
-const ConditionBar = ({ rank, condition, count, maxCount, tone }) => {
-  const { theme, type } = useTheme();
-  const p = theme.pastel[tone];
-  const fraction = maxCount > 0 ? count / maxCount : 0;
-
-  return (
-    <View style={styles.conditionRow}>
-      <View style={styles.conditionInfo}>
-        <View style={[styles.rank, { backgroundColor: p.bg }]}>
-          <Text style={[type.caption, { color: p.fg }]}>{rank}</Text>
-        </View>
-        <Text style={[type.smallStrong, styles.flex, { color: theme.text }]} numberOfLines={1}>
-          {condition}
-        </Text>
-        <Text style={[type.smallStrong, { color: theme.textSecondary }]}>{count}{' '}</Text>
-      </View>
-      <ProgressBar value={fraction} tone={tone} height={8} accessibilityLabel={`${condition}: ${count}`} />
-    </View>
-  );
-};
-
-const MostCommonRow = ({ icon, tone, category, name, count, maxCount }) => {
+// ── "Most common" row: the top item of a category, tap to drop down the rest ──
+// Collapsed it shows only the leader (name, checks, bar). Tapping it reveals
+// the runners-up (up to the top 5) as a light ranked list.
+const MostCommonRow = ({ icon, tone, category, items, maxCount }) => {
   const { theme, type, radius } = useTheme();
+  const [open, setOpen] = useState(false);
+  const { animatedStyle, handlers } = usePressScale(0.98);
   const p = theme.pastel[tone];
-  const fraction = maxCount > 0 ? count / maxCount : 0;
+  const top = items[0];
+  const rest = items.slice(1);
+  const fraction = maxCount > 0 ? top.count / maxCount : 0;
+  const expandable = rest.length > 0;
+  const checks = (n) => `${n} check${n !== 1 ? "s" : ""}`;
 
   return (
-    <View style={styles.mcRow}>
-      <View style={[styles.mcIconCol, { backgroundColor: p.bg, borderRadius: radius.md }]}>
-        <Text style={styles.mcIcon}>{icon}</Text>
-      </View>
-      <View style={styles.flex}>
-        <View style={styles.mcMetaRow}>
-          <Text style={[type.overline, styles.flex, { color: theme.textSecondary }]}>{category}</Text>
-          <Text style={[type.caption, { color: p.fg }]}>
-            {count} check{count !== 1 ? "s" : ""}{' '}
-          </Text>
+    <Animated.View layout={layoutMove}>
+      <AnimatedPressable
+        onPress={expandable ? () => setOpen((o) => !o) : undefined}
+        disabled={!expandable}
+        {...handlers}
+        accessibilityRole={expandable ? "button" : undefined}
+        accessibilityState={expandable ? { expanded: open } : undefined}
+        accessibilityLabel={`Most common ${category.toLowerCase()}: ${top.name}, ${checks(top.count)}${
+          expandable ? `. ${open ? "Hide" : "Show"} ${rest.length} more` : ""
+        }`}
+        style={[styles.mcRow, animatedStyle]}
+      >
+        <View style={[styles.mcIconCol, { backgroundColor: p.bg, borderRadius: radius.md }]}>
+          <Text style={styles.mcIcon}>{icon}</Text>
         </View>
-        <Text style={[type.title, styles.mcName, { color: theme.text }]} numberOfLines={1}>
-          {name}
-        </Text>
-        <ProgressBar value={fraction} tone={tone} height={6} accessibilityLabel={`${name}: ${count} checks`} />
-      </View>
-    </View>
+        <View style={styles.flex}>
+          <View style={styles.mcMetaRow}>
+            <Text style={[type.overline, styles.flex, { color: theme.textSecondary }]}>{category}</Text>
+            <Text style={[type.caption, { color: p.fg }]}>{checks(top.count)}{' '}</Text>
+          </View>
+          <Text style={[type.title, styles.mcName, { color: theme.text }]} numberOfLines={1}>
+            {top.name}
+          </Text>
+          <ProgressBar value={fraction} tone={tone} height={6} />
+        </View>
+        {expandable ? (
+          <View style={[styles.mcToggle, { backgroundColor: theme.surfaceAlt, borderRadius: radius.pill }]}>
+            <Text style={[type.caption, { color: theme.textSecondary }]}>+{rest.length}</Text>
+            <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color={theme.textSecondary} />
+          </View>
+        ) : null}
+      </AnimatedPressable>
+
+      {open ? (
+        <Animated.View entering={enter()} exiting={exitFade()} style={[styles.mcList, { borderColor: theme.border }]}>
+          {rest.map((item, i) => (
+            <View key={item.name} style={styles.mcItem}>
+              <Text style={[type.caption, styles.mcRank, { color: p.fg }]}>{i + 2}</Text>
+              <Text style={[type.small, styles.flex, { color: theme.text }]} numberOfLines={1}>
+                {item.name}
+              </Text>
+              <Text style={[type.caption, { color: theme.textSecondary }]}>{item.count}{' '}</Text>
+            </View>
+          ))}
+        </Animated.View>
+      ) : null}
+    </Animated.View>
   );
 };
 
@@ -144,54 +163,19 @@ const confidenceColor = (theme, c) => (c >= 70 ? theme.success : c >= 40 ? theme
 
 export default function HealthOverviewScreen({ navigation }) {
   const { theme, type } = useTheme();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(null);
-
-  const mountedRef = React.useRef(true);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await adminApi.getHealthOverview();
-      if (!mountedRef.current) return;
-      setError(null);
-      setData(res.data?.overview || {});
-    } catch (e) {
-      if (!mountedRef.current) return;
-      setError(getErrorMessage(e, "Failed to load the health overview."));
-    }
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    (async () => {
-      await load();
-      if (mountedRef.current) setLoading(false);
-    })();
-    return () => {
-      mountedRef.current = false;
-    };
-  }, [load]);
-
-  const onRefresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    try {
-      await load();
-    } finally {
-      if (mountedRef.current) setRefreshing(false);
-    }
-  };
-
-  const retryInitial = async () => {
-    setLoading(true);
-    try {
-      await load();
-    } finally {
-      if (mountedRef.current) setLoading(false);
-    }
-  };
+  // Cached (admin aggregate, short TTL): shown instantly on return, refetched
+  // on focus when stale and after pets / AI scans change. All Uploads reads
+  // the same entry.
+  const {
+    data,
+    error: loadError,
+    loading,
+    refreshing,
+    refresh,
+  } = useCachedQuery(qk.adminHealthOverview(), fetchHealthOverview, { ttl: TTL.staffStats });
+  const error = loadError ? getErrorMessage(loadError, "Failed to load the health overview.") : null;
+  const onRefresh = refresh;
+  const retryInitial = refresh;
 
   if (loading) {
     return <FullScreenLoader message="Loading health overview…" />;
@@ -200,7 +184,7 @@ export default function HealthOverviewScreen({ navigation }) {
   if (error && !data) {
     return (
       <Screen>
-        <ScreenHeader title="Health Overview" emoji="🏥" tone="sky" />
+        <ScreenHeader title="Health overview" />
         <ErrorState message={error} onRetry={retryInitial} retrying={loading} />
       </Screen>
     );
@@ -223,28 +207,14 @@ export default function HealthOverviewScreen({ navigation }) {
     confidence: toNumber(u.confidence),
   }));
 
-  const maxDiseaseCount =
-    commonDiseases.length > 0
-      ? Math.max(...commonDiseases.map((c) => c.count))
-      : 1;
-
-  const maxBreedCount =
-    commonBreeds.length > 0
-      ? Math.max(...commonBreeds.map((c) => c.count))
-      : 1;
-
-  const maxEmotionCount =
-    commonEmotions.length > 0
-      ? Math.max(...commonEmotions.map((c) => c.count))
-      : 1;
-
   const displayedUploads = recentList.slice(0, 3);
 
-  const TREND_SECTIONS = [
-    { key: "disease", title: "👁️ Eye Conditions", items: commonDiseases, max: maxDiseaseCount, tone: "rose" },
-    { key: "breed", title: "🐾 Breeds", items: commonBreeds, max: maxBreedCount, tone: "mint" },
-    { key: "emotion", title: "😺 Emotions", items: commonEmotions, max: maxEmotionCount, tone: "lavender" },
-  ].filter((section) => section.items.length > 1);
+  // One row per category in "Most Common"; each drops down to its top 5.
+  const mostCommon = [
+    { key: "disease", icon: "👁️", category: "Eye problem", items: commonDiseases, tone: "rose" },
+    { key: "breed", icon: "🐾", category: "Breed", items: commonBreeds, tone: "mint" },
+    { key: "emotion", icon: "😺", category: "Mood", items: commonEmotions, tone: "lavender" },
+  ].filter((section) => section.items.length > 0);
 
   const byType = predictionStats.byType || [];
   const maxTypeCount = byType.length > 0 ? Math.max(...byType.map((t) => Number(t.count) || 0)) : 1;
@@ -253,46 +223,52 @@ export default function HealthOverviewScreen({ navigation }) {
 
   return (
     <Screen refreshing={refreshing} onRefresh={onRefresh}>
-      <ScreenHeader
-        title="Health Overview"
-        emoji="🏥"
-        tone="sky"
-        subtitle="Platform-wide health analytics"
-      />
+      <ScreenHeader title="Health overview" subtitle="Platform-wide health analytics" />
       {error ? (
         <ErrorState compact message={`Couldn't refresh: ${error}`} onRetry={onRefresh} retrying={refreshing} />
       ) : null}
 
       {/* ── Top Stats Grid ─────────────────────────────────────── */}
       <View style={styles.statsRow}>
-        <StatCard value={totalUsers} label="Total Users" icon="people-outline" tone="sky" countUp index={0} />
-        <StatCard value={totalPets} label="Total Pets" icon="paw" tone="mint" countUp index={1} />
+        <StatCard value={totalUsers} label="Total users" icon="people-outline" tone="sky" countUp index={0} />
+        <StatCard value={totalPets} label="Total pets" icon="paw" tone="mint" countUp index={1} />
       </View>
       <View style={styles.statsRow}>
-        <StatCard value={totalHealthChecks} label="Health Checks" icon="pulse" tone="lavender" countUp index={2} />
-        <StatCard value={criticalCases} label="Critical Cases" icon="alert-circle-outline" tone="rose" countUp index={3} />
+        <StatCard value={totalHealthChecks} label="Health checks" icon="pulse" tone="lavender" countUp index={2} />
+        <StatCard value={criticalCases} label="Critical cases" icon="alert-circle-outline" tone="rose" countUp index={3} />
       </View>
 
-      {/* ── AI Prediction Statistics ───────────────────────────── */}
-      <SectionTitle title="AI Prediction Statistics" icon="sparkles-outline" />
+      {/* ── Health check stats ─────────────────────────────────── */}
+      <SectionTitle title="Health check stats" icon="sparkles-outline" />
       <FadeInView index={1}>
         <Card>
           <View style={styles.predStatsHeader}>
             <View style={styles.predStatItem}>
-              <Text style={[type.overline, { color: theme.textSecondary }]}>Total Analyses</Text>
+              <Text style={[type.overline, { color: theme.textSecondary }]}>Total checks</Text>
               <CountUpText value={toNumber(predictionStats.total) ?? 0} style={[type.display, { color: theme.primary }]} />
               {predictionStats.analyzed != null && predictionStats.total > predictionStats.analyzed ? (
                 <Text style={[type.caption, { color: theme.textSecondary }]}>
-                  Trends and averages use the latest {predictionStats.analyzed} analyses.
+                  Trends and averages use the latest {predictionStats.analyzed} checks.
                 </Text>
               ) : (
-                <Text style={[type.caption, { color: theme.textSecondary }]}>AI checks run on the platform</Text>
+                <Text style={[type.caption, { color: theme.textSecondary }]}>Checks run in the app</Text>
               )}
             </View>
-            <ConfidenceRing percent={avgConfidence} color={lav.fg} track={lav.bg}>
-              <Text style={[type.h3, { color: theme.text }]}>{avgConfidence}%{' '}</Text>
-              <Text style={[type.caption, styles.ringLabel, { color: theme.textSecondary }]} numberOfLines={2}>Avg Confidence{' '}</Text>
-            </ConfidenceRing>
+            <View style={styles.ringCol} accessible accessibilityLabel={`Average confidence ${avgConfidence}%`}>
+              <ConfidenceRing percent={avgConfidence} color={lav.fg} track={lav.bg} size={108} stroke={10}>
+                <Text
+                  style={[type.h3, styles.ringValue, { color: theme.text }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
+                >
+                  {avgConfidence}%{' '}
+                </Text>
+              </ConfidenceRing>
+              <Text style={[type.caption, styles.ringLabel, { color: theme.textSecondary }]} numberOfLines={1}>
+                Avg confidence{' '}
+              </Text>
+            </View>
           </View>
 
           {byType.length > 0 && (
@@ -320,83 +296,44 @@ export default function HealthOverviewScreen({ navigation }) {
         </Card>
       </FadeInView>
 
-      {/* ── Most Common Trends ─────────────────────────────────── */}
-      {(commonDiseases.length > 0 || commonBreeds.length > 0 || commonEmotions.length > 0) && (
+      {/* ── Most Common (tap a row for the rest of its top 5) ───── */}
+      {mostCommon.length > 0 && (
         <>
-          <SectionTitle title="Most Common" icon="trending-up-outline" />
+          <SectionTitle title="Most common" icon="trending-up-outline" subtitle="Tap a row to see the top 5" />
           <FadeInView index={2}>
             <Card>
-              {commonDiseases.length > 0 && (
-                <MostCommonRow
-                  icon="👁️"
-                  tone="rose"
-                  category="Disease"
-                  name={commonDiseases[0].name}
-                  count={commonDiseases[0].count}
-                  maxCount={totalHealthChecks || 1}
-                />
-              )}
-
-              {commonBreeds.length > 0 && (
-                <View style={[styles.mcDivider, { borderTopColor: theme.border }]}>
+              {mostCommon.map((section, i) => (
+                <View
+                  key={section.key}
+                  style={i > 0 ? [styles.mcDivider, { borderTopColor: theme.border }] : null}
+                >
                   <MostCommonRow
-                    icon="🐾"
-                    tone="mint"
-                    category="Breed"
-                    name={commonBreeds[0].name}
-                    count={commonBreeds[0].count}
+                    icon={section.icon}
+                    tone={section.tone}
+                    category={section.category}
+                    items={section.items}
                     maxCount={totalHealthChecks || 1}
                   />
                 </View>
-              )}
-
-              {commonEmotions.length > 0 && (
-                <View style={[styles.mcDivider, { borderTopColor: theme.border }]}>
-                  <MostCommonRow
-                    icon="😺"
-                    tone="lavender"
-                    category="Emotion"
-                    name={commonEmotions[0].name}
-                    count={commonEmotions[0].count}
-                    maxCount={totalHealthChecks || 1}
-                  />
-                </View>
-              )}
+              ))}
             </Card>
           </FadeInView>
         </>
       )}
 
-      {/* ── Top-5 breakdown per category ────────────────────────── */}
-      {TREND_SECTIONS.map((section, si) => (
-        <Card key={section.key} index={3 + si}>
-          <Text style={[type.title, styles.trendTitle, { color: theme.text }]}>{section.title}</Text>
-          {section.items.map((item, i) => (
-            <ConditionBar
-              key={item.name}
-              rank={i + 1}
-              condition={item.name}
-              count={item.count}
-              maxCount={section.max}
-              tone={section.tone}
-            />
-          ))}
-        </Card>
-      ))}
-
       {totalHealthChecks === 0 && (
         <EmptyState
           compact
           mascot="paw"
-          title="No AI health checks have been run yet."
-          message="Trends will appear here once owners start using the AI checks."
+          title="No health checks yet"
+          message="Trends show up here once owners run health checks."
         />
       )}
 
-      {/* ── Recent Uploads ─────────────────────────────────────── */}
+      {/* ── Recent checks ──────────────────────────────────────── */}
       {displayedUploads.length > 0 && (
         <>
-          <SectionTitle title="Recent Uploads" icon="cloud-upload-outline" />
+          <SectionTitle title="Recent checks" icon="cloud-upload-outline" />
           {displayedUploads.map((u, i) => (
             <Card key={u.id} index={i}>
               <View style={styles.uploadTop}>
@@ -431,12 +368,12 @@ export default function HealthOverviewScreen({ navigation }) {
           ))}
           {recentList.length > 3 && (
             <Button
-              title={`Show More (${recentList.length})`}
+              title={`See all ${recentList.length}`}
               variant="soft"
               iconRight="arrow-forward"
               fullWidth
               style={styles.showMore}
-              onPress={() => navigation.navigate("AllUploads", { uploads: recentList })}
+              onPress={() => navigation.navigate("AllUploads")}
             />
           )}
         </>
@@ -448,7 +385,9 @@ export default function HealthOverviewScreen({ navigation }) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   ringSvg: { transform: [{ rotate: "-90deg" }] },
-  ringLabel: { fontSize: 10, lineHeight: 13, textAlign: "center", maxWidth: 76 },
+  ringCol: { alignItems: "center", gap: 6 },
+  ringValue: { maxWidth: 76, textAlign: "center" },
+  ringLabel: { textAlign: "center" },
   statsRow: { flexDirection: "row", gap: 10 },
 
   predStatsHeader: { flexDirection: "row", alignItems: "center", gap: 16 },
@@ -457,10 +396,6 @@ const styles = StyleSheet.create({
   typeBarRow: { gap: 6 },
   typeBarLabel: { flexDirection: "row", alignItems: "center", gap: 8 },
 
-  trendTitle: { marginBottom: 12 },
-  conditionRow: { marginBottom: 14, gap: 6 },
-  conditionInfo: { flexDirection: "row", alignItems: "center", gap: 8 },
-  rank: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
 
   uploadTop: {
     flexDirection: "row",
@@ -477,4 +412,8 @@ const styles = StyleSheet.create({
   mcMetaRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 2 },
   mcName: { marginBottom: 8 },
   mcDivider: { borderTopWidth: 1, marginTop: 12, paddingTop: 12 },
+  mcToggle: { flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: 4, paddingHorizontal: 8 },
+  mcList: { marginTop: 10, marginLeft: 60, borderLeftWidth: 2, paddingLeft: 12, gap: 8 },
+  mcItem: { flexDirection: "row", alignItems: "center", gap: 10 },
+  mcRank: { width: 16, textAlign: "center" },
 });

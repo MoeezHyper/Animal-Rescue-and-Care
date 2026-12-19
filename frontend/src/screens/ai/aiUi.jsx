@@ -1,7 +1,10 @@
 // Shared UI building blocks for the AI health-check screens (emotion / eye /
-// breed). Pure presentation: no API calls, no navigation decisions.
+// breed). Presentation only, plus the cached pet list for a scan's target.
 //
-//   <AiSpeciesChoiceScreen …/>   cat / dog picker used by the 3 selection screens
+//   <CheckIcon check/>           icon of a Mood / Eye / Breed check (screens/ai/checks.js)
+//   useScanTarget(route, species) who a scan screen is checking (pet or quick check)
+//   <ScanTargetBar …/>           "Checking Bella" / "Quick check" row with a Change link
+//   <ResultSaveNote …/>          the one save note under a result (pet history or Quick checks)
 //   <ImageDropZone …/>           dashed photo drop zone + preview + scan sweep
 //   <MicButton …/>               big record button with a pulse while recording
 //   <Waveform playing />         audio preview bars (bounce while playing)
@@ -14,9 +17,9 @@
 //   <UnsavedNote/>               on-device result that couldn't be saved (offline)
 //   <SaveStatusNote …/>          background save of an on-device result (saving / saved / offline / failed)
 //   <PendingSyncBadge state/>    "Waiting to sync" marker in history lists
-import React, { useEffect } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import React, { useEffect, useMemo } from "react";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import Animated, {
   Easing,
   FadeIn,
@@ -33,19 +36,22 @@ import Animated, {
 } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { isRateLimited } from "../../utils/rateLimit";
+import { petApi } from "../../api/index";
+import { useCachedQuery } from "../../hooks/useCachedQuery";
+import { qk, TTL } from "../../utils/queryKeys";
+import { CHECKS, checkFromRouteName, openHistory, openQuickChecks, possessive } from "./checks";
 import {
   AnimatedPressable,
+  Avatar,
   Badge,
   Button,
   Card,
   FadeInView,
   Mascot,
-  PawIcon,
   PawLoader,
   PawSpinner,
+  PetFace,
   ProgressBar,
-  Screen,
-  ScreenHeader,
   SuccessBurst,
   enter,
   fadeIn,
@@ -81,53 +87,6 @@ function useBob(cycles = 2, enabled = true) {
   return v;
 }
 
-// ─── Cat / dog selection screen ─────────────────────────────────────────────
-// options: [{ key, emoji, title, subtitle, route, tone }]
-export function AiSpeciesChoiceScreen({ navigation, route, emoji, title, subtitle, options }) {
-  const { theme, type, radius, space } = useTheme();
-  const passParams = route?.params || {};
-
-  return (
-    <Screen pattern>
-      <ScreenHeader title={title} emoji={emoji} tone="lavender" subtitle={subtitle} />
-
-      {options.map((opt, i) => {
-        const p = theme.pastel[opt.tone] || theme.pastel.mint;
-        return (
-          <Card
-            key={opt.key}
-            index={i}
-            tint={opt.tone}
-            elevated={false}
-            onPress={() => navigation.navigate(opt.route, passParams)}
-            accessibilityLabel={opt.title}
-            accessibilityHint={opt.subtitle}
-            style={[styles.choiceCard, { padding: space.lg, marginVertical: space.sm }]}
-          >
-            <View style={[styles.choiceBubble, { backgroundColor: theme.surface, borderRadius: radius.lg }]}>
-              <Text style={styles.choiceEmoji}>{opt.emoji}</Text>
-            </View>
-            <View style={styles.flex1}>
-              <Text style={[type.title, { color: p.fg }]}>{opt.title}</Text>
-              <Text style={[type.small, { color: theme.text, marginTop: 2 }]}>{opt.subtitle}</Text>
-            </View>
-            <View style={[styles.choiceArrow, { backgroundColor: theme.surface }]}>
-              <Ionicons name="chevron-forward" size={18} color={p.fg} />
-            </View>
-          </Card>
-        );
-      })}
-
-      <FadeInView index={options.length} style={[styles.tipRow, { marginTop: space.lg }]}>
-        <PawIcon size={16} color={theme.primary} />
-        <Text style={[type.small, styles.flex1, { color: theme.textSecondary }]}>
-          Tip: start from a pet's profile and the result is saved to their health history automatically.
-        </Text>
-      </FadeInView>
-    </Screen>
-  );
-}
-
 // ─── Photo drop zone ────────────────────────────────────────────────────────
 function ScanSweep({ height }) {
   const { theme, shadow } = useTheme();
@@ -157,6 +116,7 @@ function ScanSweep({ height }) {
 export function ImageDropZone({
   uri,
   placeholderEmoji = "🐾",
+  placeholderArt,
   label = "No image selected",
   hint = "Tap here to choose a photo from your gallery",
   onPress,
@@ -219,7 +179,7 @@ export function ImageDropZone({
       ]}
     >
       <Animated.View style={[styles.dropBubble, { backgroundColor: theme.surface }, bobStyle]}>
-        <Text style={styles.dropEmoji}>{placeholderEmoji}</Text>
+        {placeholderArt || <Text style={styles.dropEmoji}>{placeholderEmoji}</Text>}
         <View style={[styles.dropPlus, { backgroundColor: theme.primary, borderColor: theme.surface }]}>
           <Ionicons name="add" size={14} color={theme.onPrimary} />
         </View>
@@ -331,7 +291,7 @@ export function Waveform({ playing, color }) {
 }
 
 // ─── Status cards ───────────────────────────────────────────────────────────
-export function AnalyzingCard({ label, hint = "Hang tight — this usually takes a few seconds." }) {
+export function AnalyzingCard({ label, hint = "Hang tight, this usually takes a few seconds." }) {
   const { theme, type } = useTheme();
   return (
     <Animated.View entering={FadeIn.duration(220)}>
@@ -344,7 +304,9 @@ export function AnalyzingCard({ label, hint = "Hang tight — this usually takes
   );
 }
 
-export function AiNoticeCard({ title, message, tip, mascot = "oops", tone = "butter" }) {
+// `action` (optional): { label, onPress, icon? } adds a small button under the
+// message, e.g. "Check as a dog" on a quick check that found the other animal.
+export function AiNoticeCard({ title, message, tip, mascot = "oops", tone = "butter", action }) {
   const { theme, type, radius } = useTheme();
   const p = theme.pastel[tone] || theme.pastel.butter;
   return (
@@ -357,6 +319,16 @@ export function AiNoticeCard({ title, message, tip, mascot = "oops", tone = "but
           <Text style={[type.title, { color: p.fg }]}>{title}</Text>
           <Text style={[type.small, { color: theme.text, marginTop: 4 }]}>{message}</Text>
           {tip ? <Text style={[type.caption, { color: p.fg, marginTop: 8 }]}>{tip}</Text> : null}
+          {action ? (
+            <Button
+              title={action.label}
+              icon={action.icon || "swap-horizontal"}
+              size="sm"
+              variant="soft"
+              onPress={action.onPress}
+              style={styles.noticeAction}
+            />
+          ) : null}
         </View>
       </Card>
     </Animated.View>
@@ -376,7 +348,7 @@ export function ResultCard({ children, tone, style }) {
 
 // Big centred icon bubble + title + optional badge row. `burst` plays the
 // paw/heart celebration once when it turns true.
-export function ResultHero({ emoji, icon, tone = "lavender", title, titleColor, kicker, children, burst = false }) {
+export function ResultHero({ emoji, art, icon, tone = "lavender", title, titleColor, kicker, children, burst = false }) {
   const { theme, type } = useTheme();
   const p = theme.pastel[tone] || theme.pastel.lavender;
   return (
@@ -386,7 +358,9 @@ export function ResultHero({ emoji, icon, tone = "lavender", title, titleColor, 
           entering={popCute(80)}
           style={[styles.heroBubble, { backgroundColor: p.bg, borderColor: p.border }]}
         >
-          {emoji ? (
+          {art ? (
+            art
+          ) : emoji ? (
             <Text style={styles.heroEmoji}>{emoji}</Text>
           ) : (
             <Ionicons name={icon || "sparkles"} size={38} color={p.fg} />
@@ -411,7 +385,7 @@ export function ResultHero({ emoji, icon, tone = "lavender", title, titleColor, 
 }
 
 // Label · animated bar · percentage.  value: 0..1
-// `stacked`: label (may wrap) + percentage on one row, full-width bar below —
+// `stacked`: label (may wrap) + percentage on one row, full-width bar below -
 // for long names such as breeds or eye conditions.
 export function ScoreBar({ label, value, tone = "mint", index = 0, labelWidth = 84, strong = false, stacked = false }) {
   const { theme, type } = useTheme();
@@ -484,7 +458,7 @@ export function UnsavedNote({ error, style }) {
   if (isRateLimited(error)) {
     return (
       <InfoNote icon="time-outline" style={style}>
-        Analysed on this device, but not saved to your history (too many requests just now — please wait a moment
+        Analysed on this device, but not saved to your history (too many requests just now, please wait a moment
         before scanning again).
       </InfoNote>
     );
@@ -529,7 +503,7 @@ export function SaveStatusNote({
     failed: "Couldn't save to history",
     dropped: message ? `Couldn't save to history: ${message}` : "Couldn't save to history",
     saved: savedLabel,
-    discarded: "Not saved — discarded",
+    discarded: "Not saved: discarded",
   }[state];
   const iconColor = state === "saved" ? theme.success : state === "failed" || state === "dropped" ? theme.error
     : state === "discarded" ? theme.textMuted : theme.warning;
@@ -557,6 +531,217 @@ export function SaveStatusNote({
         </View>
       ) : null}
     </Animated.View>
+  );
+}
+
+// ─── Who a check is for ─────────────────────────────────────────────────────
+// Icon of a Mood / Eye / Breed check, in the check's pastel colour by default.
+export function CheckIcon({ check, size = 22, color }) {
+  const { theme } = useTheme();
+  const c = CHECKS[check];
+  if (!c) return null;
+  const Icon = c.iconFamily === "mci" ? MaterialCommunityIcons : Ionicons;
+  return <Icon name={c.icon} size={size} color={color || theme.pastel[c.tone]?.fg || theme.primary} />;
+}
+
+const fetchPets = () => petApi.getAll().then((r) => r?.data?.pets || []);
+
+/**
+ * Who a scan screen is checking, from its route params (built by checks.js
+ * petParams). A pet check has petId; a quick check has none. `species` is the
+ * screen's own species ("cat" / "dog"). When only petId came in (old callers),
+ * the name, species and photo come from the cached pet list.
+ * Returns { petId, petName, petSpecies, petAvatar, species, isQuick, check }.
+ */
+export function useScanTarget(route, species) {
+  const params = route?.params || {};
+  const petId = params.petId ? String(params.petId) : null;
+  const rawName = params.petName || "";
+  const needsLookup = Boolean(petId && !rawName);
+  const { data: pets } = useCachedQuery(qk.pets(), fetchPets, { ttl: TTL.pets, enabled: needsLookup });
+  const pet = needsLookup && Array.isArray(pets) ? pets.find((p) => String(p.id) === petId) || null : null;
+  const routeName = route?.name;
+  const petSpecies = params.petSpecies || pet?.species || "";
+  const petAvatar = params.petAvatar || pet?.avatar_url || null;
+  const petName = petId ? rawName || pet?.name || "Your pet" : "";
+
+  return useMemo(
+    () => ({
+      petId,
+      petName,
+      petSpecies,
+      petAvatar,
+      species,
+      isQuick: !petId,
+      check: checkFromRouteName(routeName),
+    }),
+    [petId, petName, petSpecies, petAvatar, species, routeName],
+  );
+}
+
+// "Checking Bella" (pet) or "Quick check, not saved to a pet" (quick) with a
+// Change link. `target`: a useScanTarget object.
+export function ScanTargetBar({ target, onChange, disabled = false, style }) {
+  const { theme, type, radius } = useTheme();
+  if (!target) return null;
+  const off = disabled || !onChange;
+  return (
+    <View style={[styles.targetBar, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }, style]}>
+      {target.isQuick ? (
+        <View style={[styles.targetBubble, { backgroundColor: theme.surface }]}>
+          <PetFace species={target.species} size={32} />
+        </View>
+      ) : (
+        <Avatar uri={target.petAvatar} name={target.petName} species={target.species} size={36} />
+      )}
+      <View style={styles.flex1}>
+        <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>
+          {target.isQuick ? "Quick check, not saved to a pet" : `Checking ${target.petName}`}
+        </Text>
+        <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={1}>
+          {target.isQuick ? `Another ${target.species}` : `Results go to ${possessive(target.petName)} health history`}
+        </Text>
+      </View>
+      <Pressable
+        onPress={onChange}
+        disabled={off}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Change who this check is for"
+        accessibilityState={{ disabled: off }}
+        style={off ? styles.dimmed : null}
+      >
+        <Text style={[type.smallStrong, { color: theme.primary }]}>Change{' '}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+// The one save note under a scan result: pet history or Quick checks.
+//   response: response.data of a synchronous save, else null
+//   save:     useScanSaveStatus(saveId) for a background save, else null
+//   unsaved:  save error of an on-device result that couldn't be saved, or false
+//   linkedPet: pet the result was added to afterwards (AttachToPetSheet), or null
+//   onAddToPet(prediction): opens the Add to a pet sheet
+export function ResultSaveNote({ navigation, check, target, response, save, unsaved, linkedPet, onAddToPet }) {
+  const { theme, type, radius } = useTheme();
+  const isBreed = check === "breed";
+  const isQuick = !target?.petId;
+
+  // 1. Analysed on the phone, not saved.
+  if (unsaved) return <UnsavedNote error={unsaved} />;
+
+  // 2. Background save still running (or stuck).
+  if (save && save.state && save.state !== "saved") {
+    const who = possessive(target?.petName);
+    const savingLabel = isQuick
+      ? "Saving to Quick checks…"
+      : isBreed
+        ? `Saving… ${who} breed will be updated once it's saved`
+        : `Saving to ${who} health history…`;
+    const offlineLabel = isQuick
+      ? "Will save to Quick checks when you're back online"
+      : isBreed
+        ? `Will save to ${who} health history and update the breed when you're back online`
+        : `Will save to ${who} health history when you're back online`;
+    const showHint = isQuick && ["saving", "offline", "auth"].includes(save.state);
+    return (
+      <>
+        <SaveStatusNote
+          state={save.state}
+          message={save.message}
+          onRetry={save.retry}
+          onDiscard={save.discard}
+          savingLabel={savingLabel}
+          offlineLabel={offlineLabel}
+        />
+        {showHint ? <InfoNote icon="paw-outline">You can add it to a pet once it's saved.</InfoNote> : null}
+      </>
+    );
+  }
+
+  // 3. Saved (or the server answered with a warning).
+  const saved = save?.state === "saved";
+  const data = response || (saved ? save.outcome?.data : null) || null;
+  const prediction = data?.prediction || null;
+  const warning = data?.warning || null;
+
+  let savedPet = null;
+  if (linkedPet) savedPet = linkedPet;
+  else if (prediction?.pet_id) {
+    savedPet = { id: prediction.pet_id, name: target?.petName, species: target?.petSpecies || target?.species };
+  } else if (!data && saved && target?.petId) {
+    // Saved in the background but the server answer is gone (app restarted).
+    savedPet = { id: target.petId, name: target.petName, species: target.petSpecies || target.species };
+  }
+
+  const showSaved = Boolean(prediction?.id) || saved;
+  if (!warning && !showSaved) return null;
+
+  return (
+    <>
+      {warning ? (
+        <Animated.View
+          entering={fadeIn(0, 160)}
+          accessibilityLiveRegion="polite"
+          style={[styles.saveRow, { backgroundColor: theme.warningSoft, borderRadius: radius.md }]}
+        >
+          <View style={styles.saveHead}>
+            <Ionicons name="alert-circle-outline" size={16} color={theme.warning} />
+            <Text style={[type.small, styles.flex1, { color: theme.text }]}>{warning}</Text>
+          </View>
+        </Animated.View>
+      ) : null}
+      {showSaved ? (
+        <Animated.View
+          key={savedPet ? `pet-${savedPet.id}` : "quick"}
+          entering={fadeIn(0, 160)}
+          accessibilityLiveRegion="polite"
+          style={[styles.saveRow, { backgroundColor: theme.successSoft, borderRadius: radius.md }]}
+        >
+          <View style={styles.saveHead}>
+            <Ionicons name="checkmark-circle" size={16} color={theme.success} />
+            <Text style={[type.smallStrong, styles.flex1, { color: theme.text }]}>
+              {savedPet
+                ? `Saved to ${possessive(savedPet.name)} health history${isBreed ? " and profile" : ""}`
+                : "Saved to Quick checks"}
+            </Text>
+          </View>
+          <View style={styles.saveActions}>
+            {savedPet ? (
+              <Button
+                title="View history"
+                icon="time-outline"
+                size="sm"
+                variant="soft"
+                onPress={() => openHistory(navigation, { id: savedPet.id, name: savedPet.name, species: savedPet.species })}
+              />
+            ) : (
+              <>
+                <Button
+                  title="See quick checks"
+                  icon="flash-outline"
+                  size="sm"
+                  variant="soft"
+                  onPress={() => openQuickChecks(navigation)}
+                />
+                {prediction?.id && onAddToPet ? (
+                  <Button
+                    title="Add to a pet"
+                    icon="add-circle-outline"
+                    size="sm"
+                    variant="soft"
+                    onPress={() =>
+                      onAddToPet({ id: prediction.id, prediction_type: prediction.prediction_type, result: prediction.result })
+                    }
+                  />
+                ) : null}
+              </>
+            )}
+          </View>
+        </Animated.View>
+      ) : null}
+    </>
   );
 }
 
@@ -606,13 +791,6 @@ export function RoundIconButton({ name, onPress, color, iconColor, size = 48, ac
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
 
-  // species choice
-  choiceCard: { flexDirection: "row", alignItems: "center", gap: 14 },
-  choiceBubble: { width: 60, height: 60, alignItems: "center", justifyContent: "center" },
-  choiceEmoji: { fontSize: 32 },
-  choiceArrow: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-  tipRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
-
   // drop zone
   zoneOuter: { marginVertical: 8 },
   dropZone: { borderWidth: 2, borderStyle: "dashed", alignItems: "center", justifyContent: "center", paddingHorizontal: 24 },
@@ -656,6 +834,7 @@ const styles = StyleSheet.create({
   centerCard: { alignItems: "center", paddingVertical: 24 },
   noticeCard: { flexDirection: "row", alignItems: "center", gap: 14 },
   noticeMascot: { width: 76, height: 76, alignItems: "center", justifyContent: "center" },
+  noticeAction: { marginTop: 10, alignSelf: "flex-start" },
   resultCard: { padding: 20 },
   hero: { alignItems: "center", marginBottom: 8 },
   heroBubbleWrap: { alignItems: "center", justifyContent: "center" },
@@ -673,6 +852,9 @@ const styles = StyleSheet.create({
   pendingBadge: { alignSelf: "flex-start" },
   saveHead: { flexDirection: "row", alignItems: "center", gap: 8 },
   saveActions: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  targetBar: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, marginBottom: 12 },
+  targetBubble: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  dimmed: { opacity: 0.5 },
   orRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 12 },
   orLine: { flex: 1, height: StyleSheet.hairlineWidth },
   roundBtn: { alignItems: "center", justifyContent: "center" },

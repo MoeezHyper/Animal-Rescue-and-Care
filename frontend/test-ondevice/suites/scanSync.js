@@ -65,7 +65,7 @@ function makeWorld(Q, opts = {}) {
     events: [],
     saved: [],
     logs: [],
-    script: [], // queued uploader behaviours (functions) — default: success
+    script: [], // queued uploader behaviours (functions) - default: success
     failStorage: false,
   };
   const storage = {

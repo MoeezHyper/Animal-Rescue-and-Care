@@ -22,7 +22,7 @@ process.on("unhandledRejection", (reason) => {
 // 'error' handler below reports and exits, so only print the banner on success.
 const server = app.listen(PORT, (err) => {
   if (err) return;
-  console.log(`\n🐾 Integrated Animal Welfare and Rescue System — API`);
+  console.log(`\n🐾 Integrated Animal Welfare and Rescue System API`);
   console.log(`🚀 Server running on http://localhost:${PORT}`);
   console.log(`🌍 Environment: ${process.env.NODE_ENV || "development"}\n`);
 });
@@ -48,7 +48,7 @@ let shuttingDown = false;
 const shutdown = (signal, exitCode = 0) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`\n${signal} received — closing server...`);
+  console.log(`\n${signal} received, closing server...`);
   server.close(() => {
     console.log("Server closed.");
     process.exit(exitCode);

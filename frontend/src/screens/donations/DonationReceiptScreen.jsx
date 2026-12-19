@@ -4,6 +4,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { donationApi } from "../../api/index";
+import { useAuth } from "../../context/AuthContext";
 import {
   Screen,
   ScreenHeader,
@@ -20,10 +21,19 @@ import {
 import { formatRs, formatDateTime, methodLabel } from "../../utils/donationFormat";
 import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
 
+// Why there is no receipt, by donation status (failed / pending / refunded).
+const NO_RECEIPT_NOTE = {
+  failed: "This payment failed, so no money was taken and no receipt was issued.",
+  pending: "This payment hasn't been confirmed yet, so there is no receipt. Check back here later.",
+  refunded: "This payment was refunded, so there is no receipt.",
+};
+
 // Params: { receipt? (from POST /donations), donationId?, justPaid?,
 //           notified? (true only if the confirmation notification was posted) }
 export default function DonationReceiptScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
+  const { user, role } = useAuth();
+  const isAdmin = role === "admin"; // test-mode notes are for admins only
   const { donationId, justPaid, notified } = route.params || {};
   const [receipt, setReceipt] = useState(route.params?.receipt || null);
   const [donation, setDonation] = useState(null);
@@ -36,7 +46,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
   const load = useCallback(async () => {
     if (hasParamReceipt) return;
     if (!donationId) {
-      // Nothing to fetch — don't leave the spinner up forever.
+      // Nothing to fetch - don't leave the spinner up forever.
       setError("Donation not found.");
       setLoading(false);
       return;
@@ -75,7 +85,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
         `Date: ${formatDateTime(receipt.paid_at)}\n` +
         `Paid with: ${receipt.method_label}\n` +
         `Transaction: ${receipt.transaction_id}` +
-        (receipt.test_mode ? "\n(TEST MODE — no real money charged)" : ""),
+        (receipt.test_mode && isAdmin ? "\n(TEST MODE: no real money charged)" : ""),
     }).catch(() => {});
   };
 
@@ -87,7 +97,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
   if (!receipt) {
     return (
       <Screen>
-        <ScreenHeader title="Donation" emoji="🧾" tone="sky" />
+        <ScreenHeader title="Donation" />
         {error ? (
           <EmptyState
             mascot="oops"
@@ -108,7 +118,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
               </View>
               <View style={styles.flex}>
                 <Badge status={donation.status} />
-                <Text style={[type.h2, { color: theme.text, marginTop: space.xs }]}>{formatRs(donation.amount)}</Text>
+                <Text style={[type.h2, { color: theme.text, marginTop: space.xs }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatRs(donation.amount)}</Text>
               </View>
             </View>
             <View style={[styles.divider, { borderColor: theme.border }]} />
@@ -118,8 +128,22 @@ export default function DonationReceiptScreen({ navigation, route }) {
             {donation.failure_reason ? <Row k="Reason" v={donation.failure_reason} /> : null}
             <View style={[styles.noteBox, { backgroundColor: theme.infoSoft, borderRadius: radius.sm }]}>
               <Ionicons name="information-circle" size={16} color={theme.info} />
-              <Text style={[type.caption, styles.flex, { color: theme.text }]}>No receipt is issued for unsuccessful payments. No money was taken.</Text>
+              <Text style={[type.caption, styles.flex, { color: theme.text }]}>
+                {NO_RECEIPT_NOTE[donation.status] || "There is no receipt for this payment."}
+              </Text>
             </View>
+            {/* The donor's own failed payment: one tap back to the same form. */}
+            {donation.status === "failed" && !!user?.id && donation.donor_id === user.id ? (
+              <Button
+                title="Try again"
+                icon="refresh"
+                size="sm"
+                onPress={() => navigation.navigate("Donate", {
+                  campaign: donation.campaign?.id ? { id: donation.campaign.id, title: donation.campaign.title } : null,
+                })}
+                style={{ marginTop: space.md, alignSelf: "flex-start" }}
+              />
+            ) : null}
           </Card>
         ) : (
           <EmptyState
@@ -156,7 +180,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
           </FadeInView>
         </View>
       ) : (
-        <ScreenHeader title="Donation receipt" emoji="🧾" tone="sky" />
+        <ScreenHeader title="Donation receipt" />
       )}
 
       <FadeInView delay={justPaid ? 130 : 40}>
@@ -169,7 +193,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
             <Badge status="completed" label="PAID" icon="checkmark" />
           </View>
           <Text style={[type.h3, { color: theme.text, marginTop: space.sm }]} selectable>{receipt.receipt_number}</Text>
-          <Text style={[type.display, { color: theme.primary, marginTop: space.xs }]}>{formatRs(receipt.amount)}</Text>
+          <Text style={[type.display, { color: theme.primary, marginTop: space.xs }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatRs(receipt.amount)}</Text>
 
           {/* Perforated edge */}
           <View style={styles.perforation}>
@@ -184,9 +208,9 @@ export default function DonationReceiptScreen({ navigation, route }) {
           <Row k="Transaction ID" v={receipt.transaction_id} selectable />
           {receipt.donor_name ? <Row k="Donor" v={receipt.donor_name + (receipt.is_anonymous ? " (shown publicly as Anonymous)" : "")} /> : null}
           {receipt.message ? <Row k="Message" v={`“${receipt.message}”`} /> : null}
-          {!!receipt.test_mode && (
+          {!!receipt.test_mode && isAdmin && (
             <View style={[styles.testNote, { backgroundColor: theme.warningSoft, borderRadius: radius.sm }]}>
-              <Text style={[type.caption, styles.flex, { color: theme.pastel.butter.fg }]}>🧪 TEST MODE — simulated payment, no real money was charged.</Text>
+              <Text style={[type.caption, styles.flex, { color: theme.pastel.butter.fg }]}>🧪 TEST MODE: simulated payment, no real money was charged.</Text>
             </View>
           )}
         </View>
@@ -210,7 +234,7 @@ function Row({ k, v, selectable }) {
   return (
     <View style={styles.row}>
       <Text style={[type.small, { color: theme.textSecondary }]}>{k}{' '}</Text>
-      <Text style={[type.smallStrong, styles.rowVal, { color: theme.text }]} selectable={selectable}>{v || "—"}</Text>
+      <Text style={[type.smallStrong, styles.rowVal, { color: theme.text }]} selectable={selectable}>{v || "-"}</Text>
     </View>
   );
 }

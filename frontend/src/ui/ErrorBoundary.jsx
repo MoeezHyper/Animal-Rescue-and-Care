@@ -17,7 +17,7 @@ const ErrorFallback = ({ onRetry }) => {
       </View>
       <Text style={[type.h2, styles.title, { color: theme.text }]}>Something went wrong</Text>
       <Text style={[type.body, styles.message, { color: theme.textSecondary }]}>
-        The app hit an unexpected problem. Your data is safe — please try again.
+        The app hit an unexpected problem. Your data is safe. Please try again.
       </Text>
       <Pressable
         onPress={onRetry}

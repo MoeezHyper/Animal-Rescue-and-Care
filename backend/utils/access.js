@@ -18,7 +18,7 @@ const canAccessPet = async (petId, user) => {
 
   // Lookup failures are thrown (→ 500), never silently reported as "not found".
   // A pet's owner never changes, so the owner id is cached briefly (dropped
-  // when the pet is deleted — see invalidatePetOwner).
+  // when the pet is deleted - see invalidatePetOwner).
   const ownerId = await cache.getOrLoad(keys.petOwner(petId), TTL.PET_OWNER, async () => {
     const { data: pet, error } = await supabase
       .from('pets').select('owner_id').eq('id', petId).maybeSingle();
@@ -29,7 +29,7 @@ const canAccessPet = async (petId, user) => {
   if (ownerId === user.id || user.role === 'admin') return true;
 
   if (user.role === 'vet') {
-    // A cancelled booking grants nothing — only live or completed appointments count.
+    // A cancelled booking grants nothing - only live or completed appointments count.
     const { count, error: apptError } = await supabase
       .from('appointments')
       .select('id', { count: 'exact', head: true })

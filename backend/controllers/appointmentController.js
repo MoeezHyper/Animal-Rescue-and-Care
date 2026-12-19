@@ -61,7 +61,7 @@ const cleanText = (v) => {
 const createAppointment = async (req, res) => {
   try {
     const { pet_id, vet_id, appointment_date } = req.body || {};
-    if (!isUuid(pet_id) || !isUuid(vet_id)) return fail(res, 400, 'pet_id and vet_id are required');
+    if (!isUuid(pet_id) || !isUuid(vet_id)) return fail(res, 400, 'Please choose a pet and a vet.');
     if (vet_id === req.user.id) return fail(res, 400, 'You cannot book an appointment with yourself');
     const reason = cleanText(req.body.reason);
     if (!reason) return fail(res, 400, 'Please give a reason for the visit');
@@ -165,7 +165,13 @@ const updateAppointment = async (req, res) => {
 
     const body = req.body || {};
     const isVet = appt.vet_id === req.user.id;
-    const isStaff = isVet || req.user.role === 'admin';
+    // An admin who booked this visit for their own pet cancels or reschedules
+    // it like any owner (same rules); every other change goes through staff.
+    const bodyKeys = Object.keys(body);
+    const ownerRequest = bodyKeys.length === 1
+      && ((bodyKeys[0] === 'status' && body.status === 'cancelled') || bodyKeys[0] === 'appointment_date');
+    const actsAsOwner = !isVet && appt.owner_id === req.user.id && ownerRequest;
+    const isStaff = !actsAsOwner && (isVet || req.user.role === 'admin');
     const now = Date.now();
     const startMs = new Date(appt.appointment_date).getTime();
     let updates;
@@ -178,7 +184,7 @@ const updateAppointment = async (req, res) => {
 
       if (updates.status !== undefined && updates.status !== appt.status) {
         if (!(TRANSITIONS[appt.status] || []).includes(updates.status)) {
-          return fail(res, 400, `Cannot change status from ${appt.status} to ${updates.status}`);
+          return fail(res, 400, `This visit can't be marked ${updates.status} now.`);
         }
         if (updates.status === 'completed' && epochToClinic(startMs).date > clinicToday(now)) {
           return fail(res, 400, 'An appointment can only be completed on or after its date');
@@ -202,7 +208,7 @@ const updateAppointment = async (req, res) => {
       if (updates.follow_up_date !== undefined) {
         if (updates.follow_up_date === null || updates.follow_up_date === '') updates.follow_up_date = null;
         else if (!isValidDate(updates.follow_up_date)) return fail(res, 400, 'follow_up_date must be YYYY-MM-DD');
-        else if (updates.follow_up_date < epochToClinic(startMs).date) return fail(res, 400, 'follow_up_date cannot be before the appointment');
+        else if (updates.follow_up_date < epochToClinic(startMs).date) return fail(res, 400, "The follow-up date can't be before the visit.");
       }
     } else {
       // Owner
@@ -250,7 +256,7 @@ const updateAppointment = async (req, res) => {
   }
 };
 
-// GET /api/appointments/history?pet_id=   — completed consultations
+// GET /api/appointments/history?pet_id=   - completed consultations
 //   with pet_id: owner, admin, or a vet who has seen the pet (sees all vets' consultations for it)
 //   without:     owner → all own pets; vet → consultations they performed; admin → all
 const getHistory = async (req, res) => {
@@ -271,7 +277,7 @@ const getHistory = async (req, res) => {
   }
 };
 
-// GET /api/appointments/vets — kept for older clients; /api/vets has the full profile.
+// GET /api/appointments/vets - kept for older clients; /api/vets has the full profile.
 const getVets = async (req, res) => {
   try {
     const vets = await cache.getOrLoad(keys.vetBasicList(), TTL.VETS, async () => {

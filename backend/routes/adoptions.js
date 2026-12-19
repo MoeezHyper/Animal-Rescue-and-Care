@@ -9,7 +9,7 @@ const upload = require('../middleware/upload');
 
 router.use(verifyToken);
 
-// Static paths first — they would otherwise be captured by /:id.
+// Static paths first - they would otherwise be captured by /:id.
 router.get('/', getListings);
 router.get('/mine', getMyListings);
 router.get('/requests/mine', getMyRequests);

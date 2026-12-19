@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Payment gateway — TEST MODE
+// Payment gateway - TEST MODE
 //
 // There is no live merchant account (Stripe / JazzCash / Easypaisa), so this
 // module simulates one. Controllers only ever call `validatePayment()` and
@@ -99,7 +99,7 @@ const normalizePkMobile = (value) => {
 
 /**
  * Validate payment details without charging. Throws PaymentValidationError.
- * Returns a sanitised object that contains no card number or CVV — only what
+ * Returns a sanitised object that contains no card number or CVV - only what
  * may safely be stored or shown.
  */
 const validatePayment = (method, details = {}, now = new Date()) => {
@@ -178,7 +178,7 @@ const charge = async ({ amount, currency = 'PKR', method, details, reference } =
       ...base,
       success: false,
       code: 'wallet_failed',
-      message: `${METHOD_LABELS[method]} payment failed — the wallet could not be charged.`,
+      message: `${METHOD_LABELS[method]} payment failed. The wallet could not be charged.`,
     };
   }
   return { ...base, success: true };

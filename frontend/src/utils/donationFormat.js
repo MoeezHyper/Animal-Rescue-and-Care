@@ -5,15 +5,41 @@ export const formatRs = (n) => {
   return `Rs ${v.toLocaleString("en-PK", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 };
 
+// Short form for tight spots (stat tiles, chips): Rs 950, Rs 9,999, Rs 12.5K,
+// Rs 1.2M, Rs 3.4B. Amounts under 10,000 stay exact. Pair it with the full
+// formatRs in the accessibility label.
+export const formatRsShort = (n) => {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs < 10000) return formatRs(Math.round(v));
+  const units = [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (const [size, suffix] of units) {
+    if (abs >= size) {
+      const scaled = v / size;
+      // One decimal below 100 (12.5K), none above (250K); drop a trailing .0.
+      const digits = Math.abs(scaled) < 100 ? 1 : 0;
+      const factor = 10 ** digits;
+      // Round down so Rs 999,950 shows 999K, never a misleading 1000K.
+      const rounded = Math.trunc(scaled * factor) / factor;
+      return `Rs ${rounded.toFixed(digits).replace(/\.0$/, "")}${suffix}`;
+    }
+  }
+  return formatRs(v);
+};
+
 export const formatDate = (value) => {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value.length === 10 ? `${value}T00:00:00` : value);
   if (Number.isNaN(d.getTime())) return String(value);
   return d.toLocaleDateString("en-PK", { day: "numeric", month: "short", year: "numeric" });
 };
 
 export const formatDateTime = (value) => {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value);
   return `${formatDate(value)}, ${d.toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" })}`;
@@ -60,7 +86,7 @@ export const AMOUNT_PRESETS = [500, 1000, 2500, 5000];
 /** Client-side mirror of the server's amount rule. Returns an error string or null. */
 export const amountError = (raw) => {
   const s = String(raw ?? "").replace(/,/g, "").trim();
-  if (!s) return "Please enter an amount.";
+  if (!s) return "Choose an amount first.";
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return "Enter a valid amount (up to 2 decimals).";
   const v = Number(s);
   if (v < MIN_DONATION) return `Minimum donation is ${formatRs(MIN_DONATION)}.`;
@@ -68,7 +94,7 @@ export const amountError = (raw) => {
   return null;
 };
 
-// ── Card form helpers (display only — the server validates again) ───────────
+// ── Card form helpers (display only - the server validates again) ───────────
 export const formatCardNumber = (v) =>
   String(v || "").replace(/\D/g, "").slice(0, 19).replace(/(\d{4})(?=\d)/g, "$1 ");
 

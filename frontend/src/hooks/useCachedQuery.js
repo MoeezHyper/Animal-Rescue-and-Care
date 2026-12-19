@@ -63,7 +63,7 @@ export function useCachedQuery(
   const run = useCallback(
     (force) => {
       if (keyStr == null) return Promise.resolve(undefined);
-      // Capture the fetcher that belongs to this key now — the ref may point
+      // Capture the fetcher that belongs to this key now - the ref may point
       // to a newer key's fetcher by the time an awaited hydrate finishes.
       const fn = fetcherRef.current;
       const { ttl: t, persist: p } = optsRef.current;
