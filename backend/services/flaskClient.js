@@ -14,15 +14,23 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * POST a file as multipart `file` to the Flask service and return response.data.
+ * `fields` adds optional text fields ({ date_order: 'mdy' }); older services ignore them.
  * Retries once on connection errors; throws the last axios error otherwise.
  */
-const postFile = async (endpoint, buffer, { mimetype, filename = 'upload', timeout = 60000 } = {}) => {
+const postFile = async (endpoint, buffer, {
+  mimetype, filename = 'upload', timeout = 60000, fields,
+} = {}) => {
   const maxAttempts = 2;
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const form = new FormData();
       form.append('file', buffer, { filename, contentType: mimetype });
+      if (fields && typeof fields === 'object') {
+        for (const [name, value] of Object.entries(fields)) {
+          if (value !== undefined && value !== null) form.append(name, String(value));
+        }
+      }
       const response = await axios.post(`${FLASK_URL}${endpoint}`, form, {
         headers: form.getHeaders(),
         timeout,

@@ -23,7 +23,8 @@ import {
 } from "../../ui";
 import ProgressBar from "./ProgressBar";
 import { CoverArt, CategoryPill } from "./donationUi";
-import { formatRs, formatRsShort, formatDate } from "../../utils/donationFormat";
+import { formatRs, formatRsShort, formatPkr, formatDate } from "../../utils/donationFormat";
+import { useRegion } from "../../hooks/useRegion";
 import { errorMessage } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
@@ -34,6 +35,8 @@ export default function CampaignDetailScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
   const { role } = useAuth();
   const { campaignId } = route.params || {};
+  // Goals are set in PKR; outside PKR the exact goal is shown small under the converted one.
+  const converted = useRegion().currency !== "PKR";
 
   // Cached per campaign (the list's copy renders instantly until it arrives).
   const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
@@ -123,7 +126,10 @@ export default function CampaignDetailScreen({ navigation, route }) {
       {/* Fundraising progress */}
       <Card index={1} style={{ marginTop: space.lg }}>
         <Text style={[type.number, { color: theme.primary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatRs(campaign.raised)}</Text>
-        <Text style={[type.small, { color: theme.textSecondary, marginBottom: space.md }]}>raised of {formatRs(campaign.goal_amount)} goal</Text>
+        <Text style={[type.small, { color: theme.textSecondary, marginBottom: converted ? 0 : space.md }]}>raised of {formatRs(campaign.goal_amount)} goal</Text>
+        {converted ? (
+          <Text style={[type.caption, { color: theme.textMuted, marginBottom: space.md }]}>Goal {formatPkr(campaign.goal_amount)}</Text>
+        ) : null}
         <ProgressBar percent={campaign.percent} height={12} showPaw />
         <View style={[styles.statsRow, { borderTopColor: theme.border }]}>
           <Stat label="of goal" value={`${campaign.percent ?? 0}%`} icon="flag-outline" tone="mint" />

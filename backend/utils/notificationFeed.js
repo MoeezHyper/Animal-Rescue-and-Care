@@ -1,12 +1,17 @@
 // Pure helpers for the in-app notifications feed (GET /api/notifications).
-// No Supabase here: window parsing, clinic-time (PKT) formatting, the
-// row → item mappers for every event type, and the final merge.
+// No Supabase here: window parsing, date and money text, the row → item
+// mappers for every event type, and the final merge.
 //
-// Dates use the fixed UTC+05:00 clinic offset (utils/slots.js), never the
-// server's TZ or ICU time-zone data.
+// Dates and times are written in the viewer's time zone (ctx.tz, from the
+// request; utils/region.js), never the server's TZ. Without one it is
+// Asia/Karachi, which keeps the fixed UTC+05:00 text old app builds get.
+// Amounts are stored in PKR and shown in the viewer's currency (ctx.money);
+// PKR gives exactly the old "Rs 1,500" text.
 const { badRequest } = require('./http');
 const { clampInt } = require('./validation');
-const { clinicToEpoch, epochToClinic, clinicToday, addDays, MIN, DAY } = require('./slots');
+const { addDays, MIN, DAY } = require('./slots');
+const { DEFAULT_TZ, partsIn, todayIn, startOfDayIn } = require('./timeZone');
+const { formatMoneyFor } = require('./region');
 
 const HOUR = 60 * MIN;
 const DEFAULT_WINDOW_DAYS = 30;
@@ -44,7 +49,7 @@ const parseWindow = (query = {}, now = Date.now()) => {
   return { since, until: now, sinceKey: new Date(since).toISOString().slice(0, 16), limit };
 };
 
-// ─── Clinic time + text ──────────────────────────────────────────────────────
+// ─── Viewer's time + text ────────────────────────────────────────────────────
 
 const toMs = (v) => {
   if (v === null || v === undefined || v === '') return NaN;
@@ -55,41 +60,44 @@ const toMs = (v) => {
 
 const iso = (ms) => new Date(ms).toISOString();
 
-/** 'YYYY-MM-DD' of an instant in clinic time. */
-const pktDate = (ms) => epochToClinic(ms).date;
+/** 'YYYY-MM-DD' of an instant in `tz` (default Asia/Karachi). */
+const pktDate = (ms, tz = DEFAULT_TZ) => partsIn(tz, ms).date;
 
-/** Clinic 00:00 of a 'YYYY-MM-DD' date → epoch ms. */
-const pktMidnight = (dateStr) => clinicToEpoch(dateStr, 0);
+/** 00:00 of a 'YYYY-MM-DD' date in `tz` → epoch ms (the first minute that exists on a DST day). */
+const pktMidnight = (dateStr, tz = DEFAULT_TZ) => startOfDayIn(tz, dateStr);
 
 const yearOf = (dateStr) => Number(String(dateStr).slice(0, 4));
 
-/** 'YYYY-MM-DD' → "Tue 22 Dec" (+ " 2027" when not the current clinic year). */
-const formatDay = (dateStr, now = Date.now()) => {
+/** 'YYYY-MM-DD' → "Tue 22 Dec" (+ " 2027" when not the current year in `tz`). */
+const formatDay = (dateStr, now = Date.now(), tz = DEFAULT_TZ) => {
   const [y, m, d] = String(dateStr).split('-').map(Number);
   if (!y || !m || !d) return String(dateStr || '');
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  const year = y !== yearOf(clinicToday(now)) ? ` ${y}` : '';
+  const year = y !== yearOf(todayIn(tz, now)) ? ` ${y}` : '';
   return `${DOW[dow]} ${d} ${MONTHS[m - 1]}${year}`;
 };
 
-/** Instant → "3:30 PM" in clinic time. */
-const formatClock = (ms) => {
-  const { minutes } = epochToClinic(ms);
+/** Instant → "3:30 PM" in `tz`. */
+const formatClock = (ms, tz = DEFAULT_TZ) => {
+  const { minutes } = partsIn(tz, ms);
   const h24 = Math.floor(minutes / 60);
   const h = h24 % 12 || 12;
   return `${h}:${String(minutes % 60).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
 };
 
-/** Instant → "Tue 22 Dec, 3:30 PM" in clinic time. */
-const formatWhen = (v, now = Date.now()) => {
+/** Instant → "Tue 22 Dec, 3:30 PM" in `tz`. */
+const formatWhen = (v, now = Date.now(), tz = DEFAULT_TZ) => {
   const ms = toMs(v);
   if (!Number.isFinite(ms)) return 'the booked time';
-  return `${formatDay(pktDate(ms), now)}, ${formatClock(ms)}`;
+  return `${formatDay(pktDate(ms, tz), now, tz)}, ${formatClock(ms, tz)}`;
 };
 
-/** Same rule as donationController.formatRs. */
+/** Always PKR: same rule as donationController.formatRs. */
 const formatRs = (n) =>
   `Rs ${Number(n || 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+/** An amount stored in PKR, in the viewer's currency (ctx.money); PKR is exactly formatRs. */
+const money = (n, ctx) => (ctx && ctx.money ? formatMoneyFor(n, ctx.money) : formatRs(n));
 
 const cut = (s, max = TEXT_MAX) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -189,7 +197,7 @@ const cancelActor = (a, me) => {
 const cancelledAt = (a) => a.cancelled_at || a.updated_at;
 
 // ─── Mappers (row → item) ────────────────────────────────────────────────────
-// ctx = { me, role, now }; names = lookup maps.
+// ctx = { me, role, now, tz?, money?, country? }; names = lookup maps.
 
 const ACCEPT_RE = /^Case (accepted by|assigned to)\b/i;
 
@@ -248,7 +256,7 @@ const mapAppointmentStatus = (a, names, ctx) => {
   const pet = petName(names, a.pet_id);
   const petPos = pet ? `${pet}'s` : "your pet's";
   const vet = vetLabel(names, a.vet_id);
-  const when = formatWhen(start, ctx.now);
+  const when = formatWhen(start, ctx.now, ctx.tz);
   let id;
   let title;
   let body;
@@ -304,8 +312,8 @@ const mapAppointmentReminders = (a, names, ctx) => {
   const vet = vetLabel(names, a.vet_id);
   const out = [];
   const stages = [
-    { key: '24h', ms: 24 * HOUR, title: 'Vet appointment tomorrow', when: formatWhen(start, ctx.now) },
-    { key: '1h', ms: HOUR, title: 'Vet appointment in 1 hour', when: formatClock(start) },
+    { key: '24h', ms: 24 * HOUR, title: 'Vet appointment tomorrow', when: formatWhen(start, ctx.now, ctx.tz) },
+    { key: '1h', ms: HOUR, title: 'Vet appointment in 1 hour', when: formatClock(start, ctx.tz) },
   ];
   const hasCreated = Number.isFinite(created);
   for (const s of stages) {
@@ -314,7 +322,7 @@ const mapAppointmentReminders = (a, names, ctx) => {
     if (s.key === '24h' && hasCreated && created > start - HOUR) continue;
     const late = hasCreated && created > fire;
     const at = late ? created : fire;
-    const title = s.key === '24h' && pktDate(start) === pktDate(at) ? 'Vet appointment today' : s.title;
+    const title = s.key === '24h' && pktDate(start, ctx.tz) === pktDate(at, ctx.tz) ? 'Vet appointment today' : s.title;
     out.push(makeItem({
       id: `appointment_reminder:${a.id}:${s.key}:${start}`,
       type: 'appointment_reminder',
@@ -347,7 +355,7 @@ const mapVaccineDue = (v, ctx) => {
     stage = 'overdue';
     fromDate = addDays(due, 1);
     title = 'Vaccine overdue';
-    body = `${pet}'s ${vaccine} was due on ${formatDay(due, ctx.now)}. Book a vet visit soon.`;
+    body = `${pet}'s ${vaccine} was due on ${formatDay(due, ctx.now, ctx.tz)}. Book a vet visit soon.`;
   } else if (days === 0) {
     stage = 'due';
     fromDate = due;
@@ -357,14 +365,14 @@ const mapVaccineDue = (v, ctx) => {
     stage = '7d';
     fromDate = addDays(due, -7);
     title = `Vaccine due in ${plural(days, 'day')}`;
-    body = `${pet}'s ${vaccine} is due on ${formatDay(due, ctx.now)}.`;
+    body = `${pet}'s ${vaccine} is due on ${formatDay(due, ctx.now, ctx.tz)}.`;
   }
   return makeItem({
     id: `vaccine_due:${v.pet_id}:${v.vaccine_key}:${stage}:${due}`,
     type: 'vaccine_due',
     title,
     body,
-    at: Math.min(pktMidnight(fromDate), ctx.now),
+    at: Math.min(pktMidnight(fromDate, ctx.tz), ctx.now),
     icon: 'medkit-outline',
     tone: 'butter',
     pushed: ctx.role === 'user',
@@ -446,7 +454,7 @@ const mapDonation = (d, names, ctx) => {
       id: `donation_receipt:${d.id}`,
       type: 'donation_receipt',
       title: 'Donation received',
-      body: `${formatRs(amount)} to ${cause}${receipt}`,
+      body: `${money(amount, ctx)} to ${cause}${receipt}`,
       at: d.completed_at || d.created_at,
       icon: 'receipt-outline',
       tone: 'peach',
@@ -462,7 +470,7 @@ const mapDonation = (d, names, ctx) => {
       id: `donation_failed:${d.id}`,
       type: 'donation_failed',
       title: "Donation didn't go through",
-      body: `${formatRs(amount)} to ${cause}.${reason}`,
+      body: `${money(amount, ctx)} to ${cause}.${reason}`,
       at: d.created_at,
       icon: 'close-circle-outline',
       tone: 'rose',
@@ -489,7 +497,7 @@ const mapVetBooking = (a, names, ctx) => makeItem({
   id: `appointment_booked:${a.id}`,
   type: 'appointment_booked',
   title: 'New booking',
-  body: `${petAndOwner(a, names)} · ${formatWhen(a.appointment_date, ctx.now)}`,
+  body: `${petAndOwner(a, names)} · ${formatWhen(a.appointment_date, ctx.now, ctx.tz)}`,
   at: a.created_at,
   icon: 'calendar-outline',
   tone: 'sky',
@@ -508,7 +516,7 @@ const mapVetChange = (a, names, ctx) => {
   if (a.status === 'cancelled') {
     const actor = cancelActor(a, ctx.me);
     if (actor === 'self') return null; // the vet cancelled it themselves
-    const when = formatWhen(a.appointment_date, ctx.now);
+    const when = formatWhen(a.appointment_date, ctx.now, ctx.tz);
     const by = userName(names, a.cancelled_by);
     let body;
     if (actor === 'owner') {
@@ -536,7 +544,7 @@ const mapVetChange = (a, names, ctx) => {
       id: `appointment_moved:${a.id}:${toMs(a.appointment_date)}`,
       type: 'appointment_moved',
       title: 'Booking updated',
-      body: `${petAndOwner(a, names)} is now on ${formatWhen(a.appointment_date, ctx.now)}.`,
+      body: `${petAndOwner(a, names)} is now on ${formatWhen(a.appointment_date, ctx.now, ctx.tz)}.`,
       icon: 'swap-horizontal-outline',
     }, ctx);
   }
@@ -545,13 +553,13 @@ const mapVetChange = (a, names, ctx) => {
 
 const mapVetToday = (count, ctx) => {
   if (!(count > 0)) return null;
-  const today = clinicToday(ctx.now);
+  const today = todayIn(ctx.tz || DEFAULT_TZ, ctx.now);
   return makeItem({
     id: `vet_today:${today}:${count}`,
     type: 'vet_today',
     title: "Today's schedule",
     body: `You have ${plural(count, 'appointment')} today.`,
-    at: Math.min(pktMidnight(today), ctx.now),
+    at: Math.min(pktMidnight(today, ctx.tz), ctx.now),
     icon: 'today-outline',
     tone: 'sky',
     screen: 'Appointments',
@@ -593,7 +601,7 @@ const mapCampaignDonation = (d, names, ctx) => {
     id: `campaign_donation:${d.id}`,
     type: 'campaign_donation',
     title: 'New donation',
-    body: `${donor} gave ${formatRs(d.amount)} to ${campaign}`,
+    body: `${donor} gave ${money(d.amount, ctx)} to ${campaign}`,
     at: d.completed_at,
     icon: 'gift-outline',
     tone: 'peach',
@@ -610,7 +618,7 @@ const mapCampaignDonation = (d, names, ctx) => {
  */
 const mapCampaignGoal = (c, ctx) => {
   const title = cut(c.title || 'A campaign', 60);
-  const goal = formatRs(c.goal_amount);
+  const goal = money(c.goal_amount, ctx);
   const mine = c.created_by && c.created_by === ctx.me;
   return makeItem({
     id: `campaign_goal:${c.id}`,
@@ -634,7 +642,7 @@ const mapNewCampaign = (c, names, ctx) => {
     id: `campaign_new:${c.id}`,
     type: 'campaign_new',
     title: 'New campaign',
-    body: `${cut(c.title || 'Untitled', 80)}${by ? ` by ${by}` : ''} · goal ${formatRs(c.goal_amount)}`,
+    body: `${cut(c.title || 'Untitled', 80)}${by ? ` by ${by}` : ''} · goal ${money(c.goal_amount, ctx)}`,
     at: c.created_at,
     icon: 'flag-outline',
     tone: 'peach',
@@ -644,26 +652,27 @@ const mapNewCampaign = (c, names, ctx) => {
   }, ctx);
 };
 
-/** Admin: completed donations → one item per clinic day (last 7 days). */
+/** Admin: completed donations → one item per day in the viewer's zone (last 7 days). */
 const mapDonationsDigest = (rows, ctx) => {
+  const tz = ctx.tz || DEFAULT_TZ;
   const days = new Map();
-  const oldest = pktMidnight(addDays(clinicToday(ctx.now), -6));
+  const today = todayIn(tz, ctx.now);
+  const oldest = pktMidnight(addDays(today, -6), tz);
   for (const d of rows) {
     const ms = toMs(d.completed_at);
     if (!Number.isFinite(ms) || ms < oldest || ms < ctx.since) continue;
-    const day = pktDate(ms);
+    const day = pktDate(ms, tz);
     const g = days.get(day) || { count: 0, total: 0, latest: 0 };
     g.count += 1;
     g.total += Number(d.amount) || 0;
     g.latest = Math.max(g.latest, ms);
     days.set(day, g);
   }
-  const today = clinicToday(ctx.now);
   return [...days.entries()].map(([day, g]) => makeItem({
     id: `donations_digest:${day}:${g.count}`,
     type: 'donations_digest',
-    title: day === today ? 'Donations today' : `Donations on ${formatDay(day, ctx.now)}`,
-    body: `${plural(g.count, 'donation')} · ${formatRs(Math.round(g.total * 100) / 100)} total`,
+    title: day === today ? 'Donations today' : `Donations on ${formatDay(day, ctx.now, tz)}`,
+    body: `${plural(g.count, 'donation')} · ${money(Math.round(g.total * 100) / 100, ctx)} total`,
     at: g.latest,
     icon: 'stats-chart-outline',
     tone: 'peach',
@@ -719,6 +728,7 @@ module.exports = {
   formatClock,
   formatWhen,
   formatRs,
+  money,
   cut,
   targetFor,
   cleanMeta,

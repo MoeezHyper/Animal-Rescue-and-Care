@@ -5,18 +5,40 @@ import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { vetApi } from "../../api/index";
 import { Screen, ScreenHeader, Card, Button, Input, Avatar, SectionTitle, EmptyState, FullScreenLoader, FadeInView, useToast } from "../../ui";
-import { formatFee } from "../../utils/appointmentFormat";
+import { useRegion } from "../../hooks/useRegion";
+import { getRegion } from "../../services/region";
+import { formatInCurrency, fromPkr, parseAmount, toPkr } from "../../utils/money";
+import { CURRENCIES } from "../../utils/regionData";
+import { phonePlaceholder } from "../../utils/phone";
+import { deviceTimeZone, isValidTimeZone } from "../../utils/timeZone";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateVetQueries } from "../../utils/queryKeys";
 
 const sameForm = (a, b) => !!a && !!b && Object.keys(EMPTY).every((k) => String(a[k] ?? "").trim() === String(b[k] ?? "").trim());
 const EMPTY = { specialization: "", clinic_name: "", clinic_address: "", phone: "", bio: "", experience_years: "", consultation_fee: "" };
+// Also accepts US formats like (555) 123-4567 and 555.123.4567 (same rule as the server).
+const PHONE_RE = /^[+\d(][\d\s().-]{4,24}$/;
+
+/** A fee stored in PKR as the text to edit in `currency` ("1500", or "4" for GBP). */
+const feeText = (pkr, currency) => {
+  if (pkr === null || pkr === undefined || pkr === "") return "";
+  if (currency === "PKR") return String(pkr);
+  const d = CURRENCIES[currency] ? CURRENCIES[currency].decimals : 2;
+  return String(Number(fromPkr(pkr, currency).toFixed(d)));
+};
 
 export default function VetProfileEditScreen({ navigation }) {
   const { theme, type, space } = useTheme();
   const toast = useToast();
   const { user } = useAuth();
+  const region = useRegion();
   const [form, setForm] = useState(EMPTY);
+  // The fee is typed in the currency the screen opened with; the stored PKR fee
+  // is sent back unchanged unless the text was edited.
+  const [feeCurrency, setFeeCurrency] = useState("PKR");
+  const loadedFee = useRef({ text: "", pkr: null });
+  // The saved time zone (null when none yet): the phone's zone is sent only then.
+  const savedTz = useRef(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
@@ -50,6 +72,11 @@ export default function VetProfileEditScreen({ navigation }) {
       const p = res.data.profile || {};
       if (mounted.current) {
         const next = Object.fromEntries(Object.keys(EMPTY).map((k) => [k, p[k] === null || p[k] === undefined ? "" : String(p[k])]));
+        const cur = getRegion().currency || "PKR";
+        next.consultation_fee = feeText(p.consultation_fee, cur);
+        loadedFee.current = { text: next.consultation_fee, pkr: p.consultation_fee ?? null };
+        savedTz.current = p.time_zone || null;
+        setFeeCurrency(cur);
         setForm(next);
         setSaved(next);
       }
@@ -67,8 +94,8 @@ export default function VetProfileEditScreen({ navigation }) {
   const validate = () => {
     const e = {};
     if (form.experience_years && !/^\d{1,2}$/.test(form.experience_years.trim())) e.experience_years = "Whole number of years (0–80)";
-    if (form.consultation_fee && !/^\d+(\.\d{1,2})?$/.test(form.consultation_fee.trim())) e.consultation_fee = "Enter an amount, e.g. 1500";
-    if (form.phone && !/^[+\d][\d\s()-]{4,19}$/.test(form.phone.trim())) e.phone = "Enter a valid phone number";
+    if (form.consultation_fee.trim() && parseAmount(form.consultation_fee) === null) e.consultation_fee = `Enter an amount, e.g. ${feeExample}`;
+    if (form.phone && !PHONE_RE.test(form.phone.trim())) e.phone = "Enter a valid phone number";
     if (form.bio.length > 3000) e.bio = "Max 3000 characters";
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -80,11 +107,21 @@ export default function VetProfileEditScreen({ navigation }) {
     inFlight.current = true;
     setSaving(true);
     try {
-      await vetApi.updateMyProfile({
+      const feeRaw = form.consultation_fee.trim();
+      const body = {
         ...form,
         experience_years: form.experience_years.trim() === "" ? null : Number(form.experience_years),
-        consultation_fee: form.consultation_fee.trim() === "" ? null : Number(form.consultation_fee),
-      });
+        consultation_fee: feeRaw === ""
+          ? null
+          : feeRaw === loadedFee.current.text.trim() && loadedFee.current.pkr !== null
+            ? Number(loadedFee.current.pkr)
+            : toPkr(parseAmount(feeRaw), feeCurrency),
+      };
+      // First save from this phone: tell the server the clinic's likely zone.
+      const phoneTz = deviceTimeZone();
+      if (!savedTz.current && phoneTz && isValidTimeZone(phoneTz)) body.time_zone = phoneTz;
+      await vetApi.updateMyProfile(body);
+      if (body.time_zone) savedTz.current = body.time_zone;
       invalidateVetQueries();
       if (mounted.current) {
         setSaved(form);
@@ -99,6 +136,9 @@ export default function VetProfileEditScreen({ navigation }) {
       if (mounted.current) setSaving(false);
     }
   };
+
+  const isPkr = feeCurrency === "PKR";
+  const feeExample = isPkr ? "1500" : String(Math.max(1, Math.round(fromPkr(1500, feeCurrency))));
 
   if (loading) return <FullScreenLoader message="Fetching your profile…" />;
 
@@ -118,7 +158,8 @@ export default function VetProfileEditScreen({ navigation }) {
   }
 
   const displayName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.name;
-  const previewFee = /^\d+(\.\d{1,2})?$/.test(form.consultation_fee.trim()) ? formatFee(form.consultation_fee.trim()) : null;
+  const typedFee = form.consultation_fee.trim() ? parseAmount(form.consultation_fee) : null;
+  const previewFee = typedFee !== null ? formatInCurrency(typedFee, feeCurrency) : null;
   const previewExp = /^\d{1,2}$/.test(form.experience_years.trim()) ? `${form.experience_years.trim()} yrs exp.` : null;
 
   const footer = <Button title="Save profile" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />;
@@ -159,7 +200,7 @@ export default function VetProfileEditScreen({ navigation }) {
         <Card index={1}>
           <Input label="Specialization" placeholder="e.g. Small animals, Feline medicine" leftIcon="medkit-outline" value={form.specialization} onChangeText={set("specialization")} autoCapitalize="words" />
           <Input label="Years of experience" placeholder="e.g. 5" leftIcon="ribbon-outline" value={form.experience_years} onChangeText={set("experience_years")} keyboardType="number-pad" error={errors.experience_years} />
-          <Input label="Consultation fee (Rs)" placeholder="e.g. 1500" leftIcon="cash-outline" value={form.consultation_fee} onChangeText={set("consultation_fee")} keyboardType="decimal-pad" error={errors.consultation_fee} />
+          <Input label={`Consultation fee (${isPkr ? "Rs" : feeCurrency})`} placeholder={`e.g. ${feeExample}`} leftIcon="cash-outline" value={form.consultation_fee} onChangeText={set("consultation_fee")} keyboardType="decimal-pad" error={errors.consultation_fee} />
           <Input
             label="About you"
             placeholder="Short bio, qualifications…"
@@ -177,7 +218,7 @@ export default function VetProfileEditScreen({ navigation }) {
         <Card index={2}>
           <Input label="Clinic name" placeholder="e.g. Happy Paws Clinic" leftIcon="business-outline" value={form.clinic_name} onChangeText={set("clinic_name")} autoCapitalize="words" />
           <Input label="Clinic address" placeholder="Street, area, city" leftIcon="location-outline" value={form.clinic_address} onChangeText={set("clinic_address")} multiline numberOfLines={2} autoCapitalize="words" />
-          <Input label="Phone" placeholder="+92 300 1234567" leftIcon="call-outline" value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" error={errors.phone} />
+          <Input label="Phone" placeholder={phonePlaceholder(region.country)} leftIcon="call-outline" value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" error={errors.phone} />
         </Card>
 
         {/* The public page shows the saved profile, so offer it only when nothing is unsaved. */}

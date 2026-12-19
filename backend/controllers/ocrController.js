@@ -8,6 +8,7 @@ const { isUuid, isValidDate, cleanText } = require('../utils/validation');
 const flask = require('../services/flaskClient');
 const device = require('../utils/deviceResults');
 const clientScan = require('../utils/clientScan');
+const { knownCountry, isMonthFirst } = require('../utils/region');
 
 const OCR_TIMEOUT_MS = 120000; // multi-page PDFs can take a while on CPU
 const DOWNLOAD_TIMEOUT_MS = 30000;
@@ -27,12 +28,17 @@ const normalizeId = (raw) => {
 /**
  * Send a document to the Flask OCR service. Returns { ok: true, data } or
  * { ok: false, status, error, code, message }. Never throws.
+ * opts.dateOrder 'mdy' reads 03/04/2026 as 4 March (US); anything else keeps
+ * the default day-first reading and sends no extra field.
  */
-const runOcr = async (buffer, mimetype, filename) => {
+const runOcr = async (buffer, mimetype, filename, { dateOrder } = {}) => {
   let err;
   try {
     const data = await flask.postFile('/ocr/extract', buffer, {
-      mimetype, filename: filename || 'document', timeout: OCR_TIMEOUT_MS,
+      mimetype,
+      filename: filename || 'document',
+      timeout: OCR_TIMEOUT_MS,
+      ...(dateOrder === 'mdy' ? { fields: { date_order: 'mdy' } } : {}),
     });
     return { ok: true, data: data && typeof data === 'object' ? data : {} };
   } catch (e) {
@@ -163,6 +169,9 @@ const ocrInfoFromRecord = (record) => {
 };
 
 /** The user's record uploaded earlier with this client_scan_id, or null. */
+/** Date order for scanned dates: 'mdy' only where the viewer's country writes month first. */
+const ocrDateOrder = (req) => (isMonthFirst(knownCountry(req)) ? 'mdy' : 'dmy');
+
 const findRecordByClientScanId = async (userId, clientScanId) => {
   const { data, error } = await supabase.from('medical_records')
     .select(RECORD_SELECT)
@@ -225,7 +234,7 @@ const saveUploadedRecord = async (req, res, deviceOcr, clientScanId) => {
   }
 
   // OCR first, so an unreadable/corrupt file is rejected without being stored.
-  const ocr = deviceOcr || await runOcr(req.file.buffer, req.file.mimetype, req.file.originalname);
+  const ocr = deviceOcr || await runOcr(req.file.buffer, req.file.mimetype, req.file.originalname, { dateOrder: ocrDateOrder(req) });
   if (!ocr.ok && INVALID_FILE_ERRORS.includes(ocr.error)) {
     return res.status(ocr.status === 413 ? 413 : 400).json({
       success: false, error: ocr.error, code: ocr.code, message: ocr.message,
@@ -418,7 +427,7 @@ const reprocessRecord = async (req, res) => {
     const mimetype = record.file_type || String(fileRes.headers['content-type'] || 'application/octet-stream').split(';')[0];
     const ext = mimetype === 'application/pdf' ? 'pdf' : (mimetype.split('/')[1] || 'bin');
 
-    const ocr = await runOcr(buffer, mimetype, `document.${ext}`);
+    const ocr = await runOcr(buffer, mimetype, `document.${ext}`, { dateOrder: ocrDateOrder(req) });
     const updates = { ...ocrFields(ocr), updated_at: new Date().toISOString() };
     // Keep the upload's client_scan_id (idempotent retries) across a re-scan.
     const keptScanId = record.structured_data?._meta?.client_scan_id;
@@ -464,5 +473,5 @@ module.exports = {
   reprocessRecord,
   deleteRecord,
   // exported for tests
-  _internal: { runOcr, prefill, isValidDate, storagePathFromUrl, isOwnStorageUrl, ocrFields, ocrInfo, ocrInfoFromRecord },
+  _internal: { runOcr, ocrDateOrder, prefill, isValidDate, storagePathFromUrl, isOwnStorageUrl, ocrFields, ocrInfo, ocrInfoFromRecord },
 };

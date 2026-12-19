@@ -32,6 +32,7 @@ import { formatRs, formatRsShort, formatDate, formatDateTime, methodLabel, isIso
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
+import { useRegion } from "../../hooks/useRegion";
 
 const TABS = [
   { key: "overview", label: "Overview", icon: "stats-chart-outline" },
@@ -78,6 +79,7 @@ const fetchAllCampaigns = () =>
 // Admin / NGO: stats, campaigns (create, edit), donations with filters, donor list.
 export default function DonationManageScreen({ navigation }) {
   const { theme, space } = useTheme();
+  useRegion(); // re-render when the currency changes (Settings > Region)
   const { role } = useAuth();
   const [tab, setTab] = useState("overview");
   // Campaign filter the Donations tab opens with (set by an Overview row).
@@ -120,6 +122,7 @@ export default function DonationManageScreen({ navigation }) {
 // ── Overview ────────────────────────────────────────────────────────────────
 function Overview({ navigation, onShowDonations }) {
   const { theme, type } = useTheme();
+  useRegion(); // re-render when the currency changes (Settings > Region)
   const { role } = useAuth();
   // Same cache entry as the admin dashboard's donation total: instant on
   // return, refetched on focus when stale and after any donation / campaign
@@ -255,6 +258,7 @@ function PersonRow({ name, anonymous, subtitle, extra, right, medal }) {
 // ── Campaigns ───────────────────────────────────────────────────────────────
 function Campaigns({ navigation }) {
   const { theme, type } = useTheme();
+  useRegion(); // re-render when the currency changes (Settings > Region)
   const { role } = useAuth();
   // Same cache entry as the public Donations screen; refetched on focus when
   // stale and after creating / editing a campaign.
@@ -308,6 +312,7 @@ function Campaigns({ navigation }) {
 // ── Donations (filters + pagination) ────────────────────────────────────────
 function Donations({ navigation, initialCampaignId = "" }) {
   const { theme, type } = useTheme();
+  useRegion(); // re-render when the currency changes (Settings > Region)
   const [filters, setFilters] = useState({ status: "", campaign_id: initialCampaignId, from: "", to: "", search: "" });
   const [refreshing, setRefreshing] = useState(false);
   const campaignsQ = useCachedQuery(qk.campaigns("all"), fetchAllCampaigns, { ttl: TTL.campaigns });
@@ -470,6 +475,7 @@ function Donations({ navigation, initialCampaignId = "" }) {
 // ── Donors ──────────────────────────────────────────────────────────────────
 function Donors() {
   const { theme, type } = useTheme();
+  useRegion(); // re-render when the currency changes (Settings > Region)
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("total");
   const [donors, setDonors] = useState([]);

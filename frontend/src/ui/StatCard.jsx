@@ -1,11 +1,11 @@
 // Number + label tile for dashboards.
 //   <StatCard value={pets.length} label="My Pets" icon="paw" tone="mint" />
 //   <StatCard value={12} label="Pending" emoji="⏳" tone="butter" countUp onPress={…} />
-//   <StatCard value="PKR 4,500" label="Raised" icon="cash-outline" tone="peach" />
+//   <StatCard value={formatRsShort(4500)} label="Raised" icon="cash-outline" tone="peach" />
 //   <StatCard wide … />   full-width row: icon left, label above a bigger number
 //                         (for a headline figure or long values like amounts)
 // The number never wraps or overflows: it shrinks to fit the tile. For money in
-// a narrow tile pass formatRsShort(x) (Rs 12.5K) and the full amount in
+// a narrow tile pass formatRsShort(x) (Rs 12.5K, or ≈ £33 in GBP) and the full amount in
 // accessibilityLabel.
 // Lay out several in a row: wrap them in <View style={{ flexDirection: 'row', gap: 12 }}>.
 // `countUp` animates numeric values: from 0 on the screen's first load (not on

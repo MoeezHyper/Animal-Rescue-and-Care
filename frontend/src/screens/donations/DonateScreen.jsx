@@ -21,16 +21,21 @@ import {
   timingConfig,
 } from "../../ui";
 import {
-  AMOUNT_PRESETS,
   METHOD_META,
+  MIN_DONATION,
   amountError,
+  amountPresets,
+  donationAmountPkr,
   formatRs,
+  formatPkr,
   formatCardNumber,
   formatExpiry,
   luhnValid,
   isPkMobile,
   newIdempotencyKey,
 } from "../../utils/donationFormat";
+import { formatInCurrency, parseAmount } from "../../utils/money";
+import { useRegion } from "../../hooks/useRegion";
 import { notifyDonationReceived } from "../../utils/donationNotifications";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateDonationQueries } from "../../utils/queryKeys";
@@ -46,11 +51,18 @@ export default function DonateScreen({ navigation, route }) {
   // Test card numbers are for admins demoing the gateway; donors never see them.
   const showTestHelp = role === "admin";
   const campaign = route.params?.campaign || null;
+  // Amounts are typed in the user's currency (Settings > Region) and sent in PKR.
+  const region = useRegion();
+  const currency = region.currency;
+  const converted = currency !== "PKR";
+  // JazzCash and Easypaisa only work in Pakistan; elsewhere it is card only.
+  const walletsAvailable = region.isPakistan;
   // Nothing chosen at start: the donor picks the amount.
   const [amount, setAmount] = useState("");
   const [message, setMessage] = useState("");
   const [anonymous, setAnonymous] = useState(false);
-  const [method, setMethod] = useState("card");
+  const [chosenMethod, setMethod] = useState("card");
+  const method = walletsAvailable ? chosenMethod : "card";
   const [card, setCard] = useState({ number: "", expiry: "", cvv: "", name: user?.name || user?.user_metadata?.name || "" });
   const [mobile, setMobile] = useState("");
   const [errors, setErrors] = useState({});
@@ -92,11 +104,14 @@ export default function DonateScreen({ navigation, route }) {
     navigation.setParams({ campaign: null });
   };
 
-  const cleanAmount = String(amount).replace(/,/g, "").trim();
+  // '150,50' is 150.50 and '1,500' is 1500 (utils/money parseAmount).
+  const typedAmount = String(amount).trim();
+  const typedValue = parseAmount(typedAmount);
+  const amountPkr = donationAmountPkr(typedAmount);
 
   const validate = () => {
     const e = {};
-    const aErr = amountError(cleanAmount);
+    const aErr = amountError(typedAmount);
     if (aErr) e.amount = aErr;
     if (method === "card") {
       if (!luhnValid(card.number)) e.number = "Card number is invalid.";
@@ -128,7 +143,7 @@ export default function DonateScreen({ navigation, route }) {
           ? { card_number: card.number.replace(/\s/g, ""), expiry: card.expiry, cvv: card.cvv, card_name: card.name.trim() }
           : { mobile: mobile.trim() };
       const res = await donationApi.create({
-        amount: cleanAmount,
+        amount: String(amountPkr),
         campaign_id: campaign?.id || null,
         message: message.trim() || undefined,
         is_anonymous: anonymous,
@@ -187,7 +202,7 @@ export default function DonateScreen({ navigation, route }) {
   };
 
   const setCardField = (k, v) => setCard((c) => ({ ...c, [k]: v }));
-  const validAmount = !amountError(cleanAmount);
+  const validAmount = !amountError(typedAmount);
   const butter = theme.pastel.butter;
 
   const footer = (
@@ -199,7 +214,7 @@ export default function DonateScreen({ navigation, route }) {
         </Animated.View>
       ) : null}
       <Button
-        title={submitting ? "Processing…" : `Donate ${validAmount ? formatRs(cleanAmount) : ""}`.trim()}
+        title={submitting ? "Processing…" : `Donate ${validAmount ? formatRs(amountPkr) : ""}`.trim()}
         icon="heart"
         onPress={submit}
         loading={submitting}
@@ -207,6 +222,11 @@ export default function DonateScreen({ navigation, route }) {
         size="lg"
         fullWidth
       />
+      {converted && validAmount ? (
+        <Text style={[type.caption, styles.chargedNote, { color: theme.textSecondary }]}>
+          Charged as {formatPkr(amountPkr)} (Pakistani rupees)
+        </Text>
+      ) : null}
     </View>
   );
 
@@ -254,13 +274,13 @@ export default function DonateScreen({ navigation, route }) {
         <FadeInView delay={80}>
           <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Choose amount</Text>
           <View style={styles.presetRow}>
-            {AMOUNT_PRESETS.map((p) => (
-              <AmountTile key={p} value={p} active={cleanAmount === String(p)} onPress={() => setAmount(String(p))} />
+            {amountPresets().map((p) => (
+              <AmountTile key={p} value={p} currency={currency} active={typedValue === p} onPress={() => setAmount(String(p))} />
             ))}
           </View>
           <Input
-            label="Or enter a custom amount (Rs)"
-            placeholder="Minimum Rs 100"
+            label={`Or enter a custom amount (${converted ? currency : "Rs"})`}
+            placeholder={`Minimum ${formatRs(MIN_DONATION)}`}
             leftIcon="cash-outline"
             keyboardType="decimal-pad"
             value={amount}
@@ -285,11 +305,13 @@ export default function DonateScreen({ navigation, route }) {
         {/* Payment method */}
         <FadeInView delay={120}>
           <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary, marginTop: space.lg }]}>Payment method</Text>
-          <SegmentedTabs
-            options={Object.entries(METHOD_META).map(([key, m]) => ({ key, label: `${m.emoji} ${m.label}` }))}
-            value={method}
-            onChange={(key) => { setMethod(key); setErrors({}); }}
-          />
+          {walletsAvailable ? (
+            <SegmentedTabs
+              options={Object.entries(METHOD_META).map(([key, m]) => ({ key, label: `${m.emoji} ${m.label}` }))}
+              value={method}
+              onChange={(key) => { setMethod(key); setErrors({}); }}
+            />
+          ) : null}
 
           <Card>
             {method === "card" ? (
@@ -335,7 +357,7 @@ export default function DonateScreen({ navigation, route }) {
 }
 
 // Preset amount tile: fill/border cross-fade when selected, subtle press.
-function AmountTile({ value, active, onPress }) {
+function AmountTile({ value, currency, active, onPress }) {
   const { theme, type, radius, motion } = useTheme();
   const { animatedStyle, handlers } = usePressScale(0.96);
   const on = useSharedValue(active ? 1 : 0);
@@ -350,18 +372,20 @@ function AmountTile({ value, active, onPress }) {
     backgroundColor: interpolateColor(on.value, [0, 1], [offBg, onBg]),
     borderColor: interpolateColor(on.value, [0, 1], [offBorder, onBorder]),
   }));
+  // PKR: 'Rs 500' exactly as before; other currencies: '$5', '£10'.
+  const label = formatInCurrency(value, currency);
   return (
     <AnimatedPressable
       onPress={onPress}
       {...handlers}
       accessibilityRole="button"
-      accessibilityLabel={`Rs ${value.toLocaleString("en-PK")}`}
+      accessibilityLabel={label}
       accessibilityState={{ selected: active }}
       style={[styles.preset, { borderRadius: radius.md }, fill, animatedStyle]}
     >
       {active ? <Ionicons name="heart" size={12} color={theme.primary} style={styles.presetHeart} /> : null}
       <Text style={[type.button, { color: active ? theme.primary : theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
-        Rs {value.toLocaleString("en-PK")}{' '}
+        {label}{' '}
       </Text>
     </AnimatedPressable>
   );
@@ -448,6 +472,7 @@ const styles = StyleSheet.create({
   checkbox: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   twoCol: { flexDirection: "row", gap: 10 },
   hintRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  chargedNote: { textAlign: "center", marginTop: 6 },
   errorBanner: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10, marginBottom: 10 },
   cardPreview: { padding: 16, marginBottom: 16, overflow: "hidden", minHeight: 150, justifyContent: "space-between" },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

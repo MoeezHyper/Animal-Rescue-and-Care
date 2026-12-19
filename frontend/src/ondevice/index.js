@@ -4,9 +4,10 @@
 //   detectEmotion(species, audioUri)         -> Promise<Result>   (/predict/emotion/<species>)
 //   detectEyeDisease(species, imageUri)      -> Promise<Result>   (/predict/eye-disease/<species>)
 //   detectBreed(species | undefined, uri)    -> Promise<Result>   (/predict/breed[/<species>])
-//   extractDocument(uri, mimeType)           -> Promise<Result>   (/ocr/extract)
+//   extractDocument(uri, mimeType, opts?)    -> Promise<Result>   (/ocr/extract)
+//       opts.dateOrder 'mdy' reads 03/04/2026 as 4 March (default 'dmy')
 //   holdModels()                             -> release()  keep models while a picker is open
-//   prewarm({feature, species, uri, mimeType}) -> cancel()  screen focus / picked file:
+//   prewarm({feature, species, uri, mimeType, dateOrder}) -> cancel()  screen focus / picked file:
 //       loads the feature's models / OCR engines ahead of time and, once a file
 //       is picked, computes its result in the background so the scan button
 //       gets it at once (same computation, so the same result; see below)
@@ -258,8 +259,16 @@ const eyeRun = (species, imageUri) => (token) =>
   run('image', eyeFeature(species), (deps) => runEyeDisease(deps, species, imageUri), token);
 const emotionRun = (species, audioUri) => (token) =>
   run('audio', 'emotion', (deps) => runEmotion(deps, species, audioUri), token);
-const documentRun = (uri, mimeType) => (token) =>
-  run('document', 'document', (deps) => runDocument(deps, uri, mimeType), token);
+// Scanned date order: 'mdy' (month first) or the default 'dmy'. The caller
+// passes it in (this module does not read the region setting).
+const docDateOrder = (opts) => (opts && opts.dateOrder === 'mdy' ? 'mdy' : 'dmy');
+// Prefetch key extra for a document: the mime type as before, plus the date
+// order when it is not the default, so a day-first result is never reused
+// for a month-first scan (or the other way round).
+const docExtra = (mimeType, dateOrder) =>
+  (dateOrder === 'mdy' ? (mimeType == null ? '' : String(mimeType)) + '|mdy' : mimeType);
+const documentRun = (uri, mimeType, dateOrder) => (token) =>
+  run('document', 'document', (deps) => runDocument(deps, uri, mimeType, { dateOrder }), token);
 
 export const detectEmotion = (species, audioUri) =>
   runOrTake('emotion', species, audioUri, null, emotionRun(species, audioUri));
@@ -270,8 +279,10 @@ export const detectEyeDisease = (species, imageUri) =>
 export const detectBreed = (species, imageUri) =>
   runOrTake('breed', species, imageUri, null, breedRun(species, imageUri));
 
-export const extractDocument = (uri, mimeType) =>
-  runOrTake('document', null, uri, mimeType, documentRun(uri, mimeType));
+export const extractDocument = (uri, mimeType, opts) => {
+  const dateOrder = docDateOrder(opts);
+  return runOrTake('document', null, uri, docExtra(mimeType, dateOrder), documentRun(uri, mimeType, dateOrder));
+};
 
 /** Species gates on their own (used by the dev self-test). */
 export const detectImageSpecies = (imageUri) =>
@@ -345,12 +356,13 @@ const FEATURE_KINDS = { breed: 'image', eye: 'image', emotion: 'audio', document
  *   species   the screen's pet type (same value its scan passes)
  *   uri       the picked file (optional): its result is computed now
  *   mimeType  document only (same value its scan passes)
+ *   dateOrder document only: 'mdy' or 'dmy' (same value its scan passes)
  * Loading happens inside the run queue (never alongside an inference) and
  * follows the memory policy: other features' models are unloaded as a run of
  * this feature would, and the app going to the background still unloads all.
  * Never throws; a no-op when on-device AI is unavailable or switched off.
  */
-export function prewarm({ feature, species, uri, mimeType } = {}) {
+export function prewarm({ feature, species, uri, mimeType, dateOrder } = {}) {
   const noop = () => {};
   try {
     const native = isOnDeviceAvailable() ? getNative() : null;
@@ -366,10 +378,10 @@ export function prewarm({ feature, species, uri, mimeType } = {}) {
         breed: () => breedRun(species, uri),
         eye: () => eyeRun(species, uri),
         emotion: () => emotionRun(species, uri),
-        document: () => documentRun(uri, mimeType),
+        document: () => documentRun(uri, mimeType, docDateOrder({ dateOrder })),
       };
       entry = startPrefetch(native, prefetchKey(feature, feature === 'document' ? null : species, uri,
-        feature === 'document' ? mimeType : null), uri, runs[feature]());
+        feature === 'document' ? docExtra(mimeType, docDateOrder({ dateOrder })) : null), uri, runs[feature]());
     }
     return () => {
       token.cancel();

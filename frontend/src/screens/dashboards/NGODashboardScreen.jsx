@@ -7,6 +7,8 @@ import { reportApi } from '../../api/index';
 import ReportActionModal from '../../components/ReportActionModal';
 import AssignRescuerSheet from '../../components/AssignRescuerSheet';
 import { getErrorMessage } from '../../api/axiosClient';
+import { useRegion } from '../../hooks/useRegion';
+import { countryName } from '../../utils/regionData';
 import {
   URGENCY_OPTIONS, getDeviceLocation, hideStartFor, openInMaps, reportSubject, timeAgo, formatDistance,
 } from '../../utils/streetReports';
@@ -55,6 +57,18 @@ const ASSIGN_FILTERS = [
   { value: 'unassigned', label: 'Unassigned' },
 ];
 const DEFAULT_STATUS = 'open';
+// Where cases come from. "My country" also keeps reports with no country
+// (older reports), so nothing an NGO saw before disappears.
+const SCOPE_FILTERS = [
+  { value: 'mine', label: 'My country' },
+  { value: 'all', label: 'Everywhere' },
+];
+
+// Case counts, optionally for my country only (country=mine, ignored by older servers).
+const fetchStats = (scope) =>
+  reportApi
+    .getStats(scope === 'mine' ? { country: 'mine' } : undefined)
+    .then((res) => res?.data?.counts || null);
 
 // Empty list. The NGO home already shows a mascot in its hero, so there the
 // empty state is a quiet card (one mascot per screen).
@@ -90,6 +104,9 @@ export default function NGODashboardScreen({ navigation, route }) {
   const [status, setStatus] = useState(paramStatus ?? DEFAULT_STATUS);
   const [urgency, setUrgency] = useState('');
   const [assigned, setAssigned] = useState('');
+  // NGOs start with their own country; admins look after the whole network.
+  const [scope, setScope] = useState(isAdmin ? 'all' : 'mine');
+  const { units } = useRegion();
   const [locState, setLocState] = useState('locating'); // locating | ok | off
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -143,28 +160,32 @@ export default function NGODashboardScreen({ navigation, route }) {
   // is not part of the key; each fetch waits for the current location attempt
   // so the list comes back nearest-first, and remembers whether it did.
   const casesQ = useCachedQuery(
-    qk.reportCases({ status, urgency, assigned, role }),
+    qk.reportCases({ status, urgency, assigned, role, scope }),
     async () => {
       const origin = await (originRef.current || null);
       const params = { limit: 50 };
+      if (scope === 'mine') params.country = 'mine';
       if (status) params.status = status;
       if (urgency) params.urgency = urgency;
       if (assigned) params.assigned = assigned;
       if (origin) { params.lat = origin.lat; params.lng = origin.lng; }
       const res = await reportApi.getAll(params);
-      return { reports: res?.data?.reports || [], near: !!origin };
+      return { reports: res?.data?.reports || [], near: !!origin, countryFilter: res?.data?.country_filter || null };
     },
     // A new filter keeps the previous list on screen until its cases arrive.
     { ttl: TTL.reports, keepPreviousData: true },
   );
   const statsQ = useCachedQuery(
-    qk.reportStats(role),
-    () => reportApi.getStats().then((res) => res?.data?.counts || null),
+    [...qk.reportStats(role), scope],
+    () => fetchStats(scope),
     { ttl: TTL.reports },
   );
 
   const reports = casesQ.data?.reports || EMPTY_LIST;
   const counts = statsQ.data || null;
+  // The country chips only show when the server can filter by country and knows mine.
+  const countryFilter = casesQ.data?.countryFilter;
+  const myCountry = countryFilter?.supported && countryFilter?.country ? countryFilter.country : null;
   const loading = casesQ.loading;
   const loadError = casesQ.error || statsQ.error;
   const error = loadError ? getErrorMessage(loadError, "Couldn't load rescue cases.") : null;
@@ -288,6 +309,23 @@ export default function NGODashboardScreen({ navigation, route }) {
               accessibilityLabel={`Status: ${f.label}`}
             />
           ))}
+          {myCountry ? (
+            <>
+              <View style={[styles.filterDivider, styles.dividerCenter, { backgroundColor: theme.border }]} />
+              {SCOPE_FILTERS.map((f) => (
+                <Chip
+                  key={f.value}
+                  size="sm"
+                  label={f.label}
+                  selected={scope === f.value}
+                  onPress={() => setScope(f.value)}
+                  accessibilityLabel={f.value === 'mine'
+                    ? `Cases in ${countryName(myCountry)}, plus reports with no country`
+                    : 'Cases from every country'}
+                />
+              ))}
+            </>
+          ) : null}
         </ScrollView>
         {/* Row 2: optional urgency and rescuer filters; tap again to clear. */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={bleed} contentContainerStyle={[bleedPad, styles.filterRow2]}>
@@ -380,7 +418,7 @@ export default function NGODashboardScreen({ navigation, route }) {
                       {r.distance_km != null && (
                         <View style={[styles.distance, { backgroundColor: theme.primaryLight, borderRadius: radius.pill }]}>
                           <Ionicons name="navigate-outline" size={11} color={theme.primary} />
-                          <Text style={[type.caption, { color: theme.primary }]}>{formatDistance(r.distance_km)}{' '}</Text>
+                          <Text style={[type.caption, { color: theme.primary }]}>{formatDistance(r.distance_km, units)}{' '}</Text>
                         </View>
                       )}
                     </View>
@@ -462,6 +500,7 @@ const styles = StyleSheet.create({
   locLine: { marginBottom: 6, marginTop: 2 },
   filterRow2: { alignItems: 'center' },
   filterDivider: { width: StyleSheet.hairlineWidth * 2, height: 18, marginHorizontal: 2 },
+  dividerCenter: { alignSelf: 'center' },
   locRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   locOff: { alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: 5, paddingHorizontal: 10 },
   shrink: { flexShrink: 1 },

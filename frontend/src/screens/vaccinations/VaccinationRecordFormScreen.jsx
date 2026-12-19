@@ -16,6 +16,8 @@ import { refreshVaccineReminders } from '../../utils/vaccineReminders';
 import { todayYmd, isIsoDate, shiftYmd, formatYmd } from '../../utils/vaccineFormat';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../../utils/screenHelpers';
 import { possessive } from '../ai/checks';
+import { useRegion } from '../../hooks/useRegion';
+import { clinicPlaceholder } from '../../utils/phone';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -86,6 +88,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
   const { theme, type, radius, shadow } = useTheme();
   const { user } = useAuth();
   const toast = useToast();
+  const { country } = useRegion();
   const { petId, petName, vaccineName, record } = route?.params || {};
   const editing = Boolean(record?.id);
   const petLabel = petName || 'your pet';
@@ -402,7 +405,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
         <Card index={2}>
           <FormSection icon="clipboard" tone="mint" title="Details" hint="Optional, but handy for your vet" />
           <Input label="Batch / lot number" placeholder="From the vaccine sticker" leftIcon="barcode-outline" value={form.batch_number} onChangeText={set('batch_number')} autoCapitalize="characters" />
-          <Input label="Clinic / hospital" placeholder="e.g. PetCare Clinic, Lahore" leftIcon="business-outline" value={form.clinic_name} onChangeText={set('clinic_name')} autoCapitalize="words" />
+          <Input label="Clinic / hospital" placeholder={clinicPlaceholder(country)} leftIcon="business-outline" value={form.clinic_name} onChangeText={set('clinic_name')} autoCapitalize="words" />
           <Input
             label="Vet name & notes"
             placeholder="e.g. Dr. Ahmed, mild swelling, resolved"

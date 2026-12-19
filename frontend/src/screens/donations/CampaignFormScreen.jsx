@@ -16,9 +16,21 @@ import {
   useToast,
 } from "../../ui";
 import { toneForCategory } from "./donationUi";
-import { CATEGORIES, CATEGORY_META, isIsoDate, todayIso } from "../../utils/donationFormat";
+import { CATEGORIES, CATEGORY_META, formatRs, isIsoDate, todayIso } from "../../utils/donationFormat";
+import { fromPkr, parseAmount, toPkr } from "../../utils/money";
+import { useRegion } from "../../hooks/useRegion";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateDonationQueries } from "../../utils/queryKeys";
+
+const MIN_GOAL = 1000; // PKR, same rule as the server
+
+// A PKR goal as text in the user's currency: PKR unchanged, others rounded
+// to whole units from 100 up, else to 2 decimals.
+const goalText = (pkr, currency) => {
+  if (currency === "PKR") return String(pkr);
+  const v = fromPkr(pkr, currency);
+  return String(Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 100) / 100);
+};
 
 const STATUSES = [
   { key: "active", label: "🟢 Active", tone: "mint" },
@@ -31,11 +43,16 @@ export default function CampaignFormScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const toast = useToast();
   const editing = route.params?.campaign || null;
+  // The goal is typed in the user's currency (Settings > Region) and saved in PKR.
+  const { currency } = useRegion();
+  const converted = currency !== "PKR";
+  // Goal text shown when editing started; unchanged text keeps the exact PKR goal.
+  const startGoal = useRef(editing ? goalText(editing.goal_amount, currency) : null);
   const [form, setForm] = useState(() => ({
     title: editing?.title || "",
     description: editing?.description || "",
     category: editing?.category || "general",
-    goal_amount: editing ? String(editing.goal_amount) : "",
+    goal_amount: startGoal.current ?? "",
     ends_at: editing?.ends_at || "",
     status: editing?.status || "active",
   }));
@@ -84,9 +101,13 @@ export default function CampaignFormScreen({ navigation, route }) {
 
   const save = async () => {
     if (inFlight.current) return undefined; // double-tap guard
-    const goal = String(form.goal_amount).replace(/,/g, "").trim();
+    // Untouched while editing: send the original PKR goal, not a converted round trip.
+    const keepGoal = !!editing && startGoal.current !== null && form.goal_amount === startGoal.current;
+    const typed = parseAmount(form.goal_amount);
+    const goalPkr = keepGoal ? Number(editing.goal_amount) : typed === null ? null : toPkr(typed, currency);
+    const goal = keepGoal ? String(editing.goal_amount).replace(/,/g, "").trim() : String(goalPkr);
     if (form.title.trim().length < 3) return Alert.alert("Title needed", "Give the campaign a title (3+ characters).");
-    if (!/^\d+(\.\d{1,2})?$/.test(goal) || Number(goal) < 1000) return Alert.alert("Invalid goal", "Goal must be at least Rs 1,000.");
+    if (goalPkr === null || !Number.isFinite(goalPkr) || goalPkr < MIN_GOAL) return Alert.alert("Invalid goal", `Goal must be at least ${formatRs(MIN_GOAL)}.`);
     const endsChanged = form.ends_at !== (editing?.ends_at || "");
     if (endsChanged && form.ends_at && !isIsoDate(form.ends_at)) return Alert.alert("Invalid date", "End date must be a real date in YYYY-MM-DD format.");
     if (endsChanged && form.ends_at && form.ends_at < todayIso()) return Alert.alert("Invalid date", "End date cannot be in the past.");
@@ -172,7 +193,15 @@ export default function CampaignFormScreen({ navigation, route }) {
             ))}
           </View>
 
-          <Input label="Goal amount (Rs)" placeholder="e.g. 150000" leftIcon="flag-outline" keyboardType="numeric" value={form.goal_amount} onChangeText={(v) => set("goal_amount", v)} hint="Minimum Rs 1,000" />
+          <Input
+            label={`Goal amount (${converted ? currency : "Rs"})`}
+            placeholder={converted ? `e.g. ${Number(fromPkr(150000, currency).toPrecision(2))}` : "e.g. 150000"}
+            leftIcon="flag-outline"
+            keyboardType="numeric"
+            value={form.goal_amount}
+            onChangeText={(v) => set("goal_amount", v)}
+            hint={`Minimum ${formatRs(MIN_GOAL)}`}
+          />
           <Input label="End date (YYYY-MM-DD, optional)" placeholder="Leave blank for no end date" leftIcon="calendar-outline" value={form.ends_at} onChangeText={(v) => set("ends_at", v)} />
 
           {editing && (

@@ -787,11 +787,16 @@ async function hookChecks(s) {
   await sleep(5);
   s.check('focus only, no uri: prewarm', calls.length === 2 && calls[1].opts.uri === undefined);
   if (typeof cleanup === 'function') cleanup();
-  s.check('hook deps cover every input', canon(effects[effects.length - 1].deps) === canon([true, true, 'emotion', 'Cat', undefined, undefined]));
+  s.check('hook deps cover every input', canon(effects[effects.length - 1].deps) === canon([true, true, 'emotion', 'Cat', undefined, undefined, undefined]));
+  cleanup = render({ feature: 'document', uri: 'file:///m.jpg', mimeType: 'image/jpeg', dateOrder: 'mdy' });
+  await sleep(5);
+  s.check('dateOrder is a dep and reaches prewarm', calls.length === 3 && calls[2].opts.dateOrder === 'mdy'
+    && canon(effects[effects.length - 1].deps) === canon([true, true, 'document', undefined, 'file:///m.jpg', 'image/jpeg', 'mdy']), JSON.stringify(calls[2] && calls[2].opts));
+  if (typeof cleanup === 'function') cleanup();
   ondevice.isOnDeviceAvailable = () => false;
   cleanup = render({ feature: 'breed', species: 'dog', uri: 'file:///b.jpg' });
   await sleep(5);
-  s.check('unsupported build/device: nothing', calls.length === 2);
+  s.check('unsupported build/device: nothing', calls.length === 3);
   if (typeof cleanup === 'function') cleanup();
   ondevice.isOnDeviceAvailable = () => true;
   s.check('no user setting exported', ['getOnDeviceAiEnabled', 'setOnDeviceAiEnabled', 'useOnDeviceAiSetting', 'default']

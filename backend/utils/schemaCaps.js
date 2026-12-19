@@ -1,6 +1,6 @@
-// Optional schema features (db/migrations/005_notifications.sql).
+// Optional schema features (db/migrations/005_notifications.sql, 006_region.sql).
 //
-// The backend must run both before and after the user applies migration 005.
+// The backend must run both before and after the user applies migrations 005 and 006.
 // Each feature is probed once with a tiny SELECT; the answer is cached:
 //   migrated      → for FOUND_TTL_MS (re-checked rarely; it never goes away)
 //   not migrated  → for MISSING_TTL_MS (so running the migration is picked up
@@ -25,6 +25,9 @@ const FEATURES = {
   cancelAudit: ['appointments', 'cancelled_by,cancelled_at'],
   goalReached: ['fundraising_campaigns', 'goal_reached_at'],
   readState: ['notification_reads', 'user_id,last_seen_at,read_ids,updated_at'],
+  // 006: the vet's own time zone, and the country a street report came from.
+  vetTimeZone: ['vet_profiles', 'time_zone'],
+  reportCountry: ['street_reports', 'country_code'],
 };
 
 // PG: 42703 undefined_column, 42P01 undefined_table.

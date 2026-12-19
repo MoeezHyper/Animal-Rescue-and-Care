@@ -11,8 +11,10 @@ import {
   Mascot, PawIcon, PawLoader, SkeletonList, SuccessBurst, enter, fadeIn, popCute,
 } from '../ui';
 import {
-  SPECIES_OPTIONS, URGENCY_OPTIONS, getDeviceLocation, reportSubject, reverseGeocode, showPermissionAlert, timeAgo,
+  SPECIES_OPTIONS, URGENCY_OPTIONS, formatAccuracy, getDeviceLocation, reportSubject, reverseGeocodeDetails,
+  showPermissionAlert, timeAgo,
 } from '../utils/streetReports';
+import { useRegion } from '../hooks/useRegion';
 import { speciesChipA11y, speciesChipLabel } from '../utils/adoption';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
@@ -77,7 +79,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [image, setImage] = useState(null); // { uri, mimeType, fileName }
-  const [loc, setLoc] = useState(null); // { latitude, longitude, accuracy, approximate }
+  const [loc, setLoc] = useState(null); // { latitude, longitude, accuracy, approximate, countryCode? }
   const [locStatus, setLocStatus] = useState('idle'); // idle | locating | ok | error
   const [locError, setLocError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -87,6 +89,8 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
   const autoAddress = useRef(''); // address filled in from GPS (not typed by the reporter)
   const submitting$ = useRef(false);
   const mounted = useMountedRef();
+
+  const { units } = useRegion();
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -127,7 +131,11 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
       const next = { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, approximate };
       setLoc(next);
       setLocStatus('ok');
-      const address = await reverseGeocode(coords.latitude, coords.longitude);
+      const { address, countryCode } = await reverseGeocodeDetails(coords.latitude, coords.longitude);
+      // The country of the animal's location, so rescuers in that country get the alert.
+      if (mounted.current && reqId === locRequest.current && countryCode) {
+        setLoc((l) => (l === next ? { ...next, countryCode } : l));
+      }
       // Don't overwrite an address the user has already typed.
       if (mounted.current && reqId === locRequest.current && address) {
         setForm((f) => {
@@ -204,6 +212,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
         address: form.address.trim(),
         latitude: loc?.latitude,
         longitude: loc?.longitude,
+        country_code: loc?.countryCode,
       };
       Object.entries(fields).forEach(([k, v]) => {
         if (v !== undefined && v !== null && v !== '') fd.append(k, String(v));
@@ -480,7 +489,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
                   </View>
                   <View style={styles.flex}>
                     <Text style={[type.bodyStrong, { color: theme.text }]}>
-                      {loc.accuracy != null ? `Location found, within about ${Math.round(loc.accuracy)} m` : 'Location found'}
+                      {loc.accuracy != null ? `Location found, within about ${formatAccuracy(loc.accuracy, units)}` : 'Location found'}
                     </Text>
                     {loc.approximate ? (
                       <Text style={[type.caption, { color: theme.textSecondary }]}>Your last known position. Check the address below.</Text>

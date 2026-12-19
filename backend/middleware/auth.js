@@ -3,6 +3,7 @@ const supabase = require("../config/supabase");
 const cache = require("../utils/cache");
 const { TTL, keys } = require("../utils/cacheKeys");
 const { isUuid } = require("../utils/validation");
+const { sanitizeRegion } = require("../utils/region");
 const { createExpiringSet, envBool, envInt, ipKey: ipKeyOf } = require("../utils/rateLimit");
 const { authFailLimiter, applyUserLimits } = require("./rateLimits");
 
@@ -138,6 +139,10 @@ const verifyWithSupabase = async (token, claims, cacheKey) => {
         user = created;
       }
     }
+
+    // The user's Region setting (country, currency, time zone) saved by the app
+    // in user_metadata. Display and rules data only, never used for access.
+    user = { ...user, region: sanitizeRegion(authUser.user_metadata?.region) };
 
     if (cacheKey && cacheable && claims.sub === user.id) {
       const ttl = Math.min(TTL.AUTH, Math.floor(claims.exp - Date.now() / 1000));

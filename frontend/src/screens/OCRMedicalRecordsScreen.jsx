@@ -26,6 +26,7 @@ import { useCachedQuery } from '../hooks/useCachedQuery';
 import { possessive } from './ai/checks';
 import { backgroundSaver, scanSync, toPendingRecord, usePendingScans } from '../services/scanSync';
 import { useOnDevicePrewarm } from '../hooks/useOnDeviceAi';
+import { getRegion } from '../services/region';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -202,7 +203,10 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   // ── Upload state ──
   const [file, setFile] = useState(null);
   // While the Upload tab is open: warm up the text recogniser, and read a picked file ahead of the tap.
-  useOnDevicePrewarm({ feature: 'document', uri: file?.uri, mimeType: file?.type, enabled: tab === 'upload' });
+  // dateOrder: 'mdy' where dates are written month first (US), else 'dmy'.
+  useOnDevicePrewarm({
+    feature: 'document', uri: file?.uri, mimeType: file?.type, dateOrder: getRegion().dateOrder, enabled: tab === 'upload',
+  });
   // pet_id null = not chosen yet ('' = No pet). record_type '' = not chosen yet.
   // Both are the user's choice: nothing is picked for them.
   const [meta, setMeta] = useState({ pet_id: lockedPetId || null, record_type: '', vet_name: '', visit_date: '' });
@@ -387,7 +391,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         setFilterPet(lockedPetId || '');
       };
       const { response: res, save } = await runDeviceFirst({
-        runOnDevice: (ondevice) => ondevice.extractDocument(file.uri, file.type),
+        runOnDevice: (ondevice) => ondevice.extractDocument(file.uri, file.type, { dateOrder: getRegion().dateOrder }),
         buildForm: () => {
           const formData = new FormData();
           formData.append('document', { uri: file.uri, type: file.type, name: file.name });

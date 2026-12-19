@@ -1774,8 +1774,12 @@ def _fix_ocr_digits(text):
     return re.sub(r'(?<=\d)[OolI|S]|[OolI|S](?=\d)', lambda m: table[m.group(0)], text)
 
 
-def parse_date(text):
-    """Return the earliest date in text as YYYY-MM-DD, or None."""
+def parse_date(text, month_first=False):
+    """Return the earliest date in text as YYYY-MM-DD, or None.
+
+    month_first reads 03/04/2026 as 4 March (US style). The default reads it
+    day first (3 April). Either way an impossible order is swapped.
+    """
     if not text:
         return None
     text = _fix_ocr_digits(text)
@@ -1787,8 +1791,12 @@ def parse_date(text):
                     y, m, d = int(match.group(1)), int(match.group(2)), int(match.group(3))
                 elif kind == 'dmy':
                     a, b, y = int(match.group(1)), int(match.group(2)), int(match.group(3))
-                    # Day-first (local convention) unless that is impossible.
-                    d, m = (b, a) if b > 12 and a <= 12 else (a, b)
+                    if month_first:
+                        # Month-first (US) unless that is impossible.
+                        d, m = (a, b) if a > 12 and b <= 12 else (b, a)
+                    else:
+                        # Day-first (local convention) unless that is impossible.
+                        d, m = (b, a) if b > 12 and a <= 12 else (a, b)
                 elif kind == 'd_mon_y':
                     d, m, y = int(match.group(1)), _MONTHS[match.group(2)[:3].lower()], int(match.group(3))
                 else:
@@ -2104,7 +2112,7 @@ def _split_labelled(line):
     return result, prefix
 
 
-def extract_structured(lines):
+def extract_structured(lines, month_first=False):
     """Rule-based extraction of vet-report fields from ordered OCR lines."""
     data = {}
     medications, vaccinations, lab_results = [], [], {}
@@ -2189,7 +2197,7 @@ def extract_structured(lines):
         elif field == 'clinic_name':
             set_once('clinic_name', _clean_value(re.split(r'\s{3,}|\|', value)[0])[:80])
         elif field in ('visit_date', 'follow_up_date'):
-            iso = parse_date(value)
+            iso = parse_date(value, month_first)
             if iso:
                 set_once(field, iso)
             elif field == 'follow_up_date':
@@ -2287,7 +2295,7 @@ def extract_structured(lines):
         for line in lines:
             if re.search(r'follow|next|recheck|due|revisit|birth|dob', line, re.I):
                 continue
-            iso = parse_date(line)
+            iso = parse_date(line, month_first)
             if iso and iso != follow:
                 data['visit_date'] = iso
                 break
@@ -2384,12 +2392,17 @@ def ocr_extract():
     mimetype = (file.mimetype or '').lower()
     is_pdf = file_bytes[:1024].lstrip().startswith(b'%PDF') or mimetype == 'application/pdf' \
         or file.filename.lower().endswith('.pdf')
+    # Optional date order hint from the backend: 'mdy' (US) reads 03/04/2026 as
+    # 4 March. Anything else keeps day first, with the same cache key as before.
+    date_order = str(request.form.get('date_order') or request.args.get('date_order') or '').strip().lower()
+    month_first = date_order == 'mdy'
+    scope = f'ocr:{"pdf" if is_pdf else "image"}' + (':mdy' if month_first else '')
     return cached_prediction(
-        f'ocr:{"pdf" if is_pdf else "image"}', file_bytes, lambda: _compute_ocr(file_bytes, is_pdf),
+        scope, file_bytes, lambda: _compute_ocr(file_bytes, is_pdf, month_first),
     )
 
 
-def _compute_ocr(file_bytes, is_pdf):
+def _compute_ocr(file_bytes, is_pdf, month_first=False):
     """Success payload dict, or an error response (never cached)."""
     load_error = ensure_ocr_engine()
     if load_error or ocr_engine is None:
@@ -2432,7 +2445,7 @@ def _compute_ocr(file_bytes, is_pdf):
     confs = [p['confidence'] for p in pages if p['lines']]
     confidence = round(sum(c * w for c, w in zip(confs, weights)) / sum(weights), 4)
     try:
-        structured = extract_structured(all_lines)
+        structured = extract_structured(all_lines, month_first)
         summary = build_summary(structured, len(all_lines))
     except Exception:
         return internal_error_response('OCR', 'Failed to parse the extracted text.')

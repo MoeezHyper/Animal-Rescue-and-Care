@@ -118,7 +118,8 @@ const validatePayment = (method, details = {}, now = new Date()) => {
     if (!expiry) throw new PaymentValidationError('Expiry must be in MM/YY format.');
     if (isExpired(expiry, now)) throw new PaymentValidationError('This card has expired.');
     if (!/^\d{3,4}$/.test(cvv)) throw new PaymentValidationError('CVV must be 3 or 4 digits.');
-    if (name.length < 2 || name.length > 100 || !/[a-zA-Z]/.test(name)) {
+    // Any script counts as a name (Arabic, Urdu, Devanagari, Latin...), not just A-Z.
+    if (name.length < 2 || name.length > 100 || !/\p{L}/u.test(name)) {
       throw new PaymentValidationError('Please enter the name on the card.');
     }
     return { method, last4: number.slice(-4), brand: cardBrand(number), holder: name };

@@ -11,11 +11,17 @@
 // Migration 005 also adds who cancelled a booking and when a campaign reached
 // its goal. utils/schemaCaps.js probes for them; until they exist the feed is
 // exactly what it was before (neutral cancel wording, no goal items).
+//
+// Text is written for the viewer's region (utils/region.js: time zone, country,
+// currency from the app's headers, else the account, else Pakistan). Migration
+// 006 adds street_reports.country_code: NGOs then only get new reports from
+// their own country (reports with no country still reach everyone).
 const supabase = require('../config/supabase');
 const cache = require('../utils/cache');
 const { TTL, keys } = require('../utils/cacheKeys');
 const { handleError, logError } = require('../utils/http');
-const { clinicDayRange, clinicToday } = require('../utils/slots');
+const { todayIn, dayRangeIn, DEFAULT_TZ } = require('../utils/timeZone');
+const { resolveRegion, knownCountry, regionVariant } = require('../utils/region');
 const { loadUpcomingVaccinations } = require('./vaccinationController');
 const F = require('../utils/notificationFeed');
 const { createFreshThrottle } = require('../utils/freshThrottle');
@@ -153,7 +159,7 @@ const appointmentReminders = async (ctx) => {
 
 /** Vaccines of my pets that are overdue, due today or due within 7 days. */
 const vaccines = async (ctx) => {
-  const { vaccinations } = await loadUpcomingVaccinations(ctx.me);
+  const { vaccinations } = await loadUpcomingVaccinations(ctx.me, { today: todayIn(ctx.tz, ctx.now), country: ctx.country });
   return (vaccinations || []).map((v) => () => F.mapVaccineDue(v, ctx));
 };
 
@@ -288,12 +294,13 @@ const vetChanges = async (ctx) => {
 };
 
 /**
- * How many appointments I have today (clinic day). Completed ones count too, so
- * finishing a visit does not change the count (the id carries it) and re-raise
- * the summary as a new unread item after every visit.
+ * How many appointments I have today (the viewer's day, like the vet dashboard,
+ * which counts the phone's day). Completed ones count too, so finishing a visit
+ * does not change the count (the id carries it) and re-raise the summary as a
+ * new unread item after every visit.
  */
 const vetToday = async (ctx) => {
-  const { start, end } = clinicDayRange(clinicToday(ctx.now));
+  const { start, end } = dayRangeIn(ctx.tz, todayIn(ctx.tz, ctx.now));
   const list = await rows(supabase.from('appointments')
     .select('id')
     .eq('vet_id', ctx.me)
@@ -307,13 +314,29 @@ const vetToday = async (ctx) => {
 
 // ── ngo / admin ──
 
-/** Street reports filed by someone else in the window. */
+/**
+ * Street reports filed by someone else in the window. An NGO whose country is
+ * known only gets reports from that country, plus reports with no country (old
+ * rows and old app builds), once migration 006 is applied. Admins see all.
+ */
 const newReports = async (ctx) => {
-  const list = await rows(supabase.from('street_reports')
-    .select('id,report_number,species,urgency,status,assigned_to,reporter_id,address,created_at')
-    .gte('created_at', ctx.sinceIso)
-    .order('created_at', DESC)
-    .limit(30));
+  const load = (country) => {
+    let query = supabase.from('street_reports')
+      .select('id,report_number,species,urgency,status,assigned_to,reporter_id,address,created_at')
+      .gte('created_at', ctx.sinceIso);
+    if (country) query = query.or(`country_code.is.null,country_code.eq.${country}`);
+    return rows(query.order('created_at', DESC).limit(30));
+  };
+  let list = null;
+  if (ctx.role === 'ngo' && ctx.country && (await caps.has('reportCountry')) !== false) {
+    try {
+      list = await load(ctx.country);
+    } catch (err) {
+      if (!caps.isMissingSchema(err)) throw err;
+      caps.markMissing('reportCountry');
+    }
+  }
+  if (!list) list = await load(null);
   return list.filter((r) => r.reporter_id !== ctx.me).map((r) => () => F.mapNewReport(r, ctx));
 };
 
@@ -418,11 +441,20 @@ const lookupNames = async (ctx, warnings) => {
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
-const buildFeed = async (user, win) => {
+/** The viewer's region for the feed text: { tz, money, country }. Defaults = Pakistan (today's text). */
+const regionOf = (req) => {
+  const r = resolveRegion(req);
+  return { tz: r.timeZone, money: { currency: r.currency, rate: r.rate }, country: knownCountry(req) };
+};
+
+const buildFeed = async (user, win, region = {}) => {
   const now = win.until;
   const ctx = {
     me: user.id,
     role: user.role,
+    tz: region.tz || DEFAULT_TZ,
+    money: region.money || null,
+    country: region.country || null,
     now,
     since: win.since,
     sinceIso: new Date(win.since).toISOString(),
@@ -479,13 +511,13 @@ const freshThrottle = createFreshThrottle({ intervalMs: FRESH_MIN_INTERVAL_MS })
 const building = new Map(); // key -> { promise }
 let buildSeq = 0;
 
-const loadFeed = (key, user, win, { fresh }) => {
+const loadFeed = (key, user, win, { fresh, region }) => {
   const running = building.get(key);
   if (running && !fresh) return running.promise;
 
   const seq = ++buildSeq;
   const entry = {};
-  entry.promise = buildFeed(user, win)
+  entry.promise = buildFeed(user, win, region)
     .then(({ items, warnings }) => {
       const result = {
         items,
@@ -510,7 +542,10 @@ const getNotifications = async (req, res) => {
   try {
     const now = Date.now();
     const win = F.parseWindow(req.query, now);
-    const key = keys.notifications(req.user.id, req.user.role, win.sinceKey, win.limit);
+    const region = regionOf(req);
+    // The text depends on the region; a known country also filters NGO reports.
+    const variant = `${regionVariant(resolveRegion(req))}|${region.country || '-'}`;
+    const key = keys.notifications(req.user.id, req.user.role, win.sinceKey, win.limit, variant);
     const send = ({ items, window }, warnings = []) => res.json({
       success: true,
       items: structuredClone(items),
@@ -527,7 +562,7 @@ const getNotifications = async (req, res) => {
       if (hit) return send(hit);
     }
 
-    const { result, warnings } = await loadFeed(key, req.user, win, { fresh });
+    const { result, warnings } = await loadFeed(key, req.user, win, { fresh, region });
     return send(result, warnings);
   } catch (err) {
     return handleError(res, err, 'getNotifications');
@@ -542,5 +577,5 @@ const resetFeedState = () => {
 
 module.exports = {
   getNotifications,
-  _internal: { sourcesFor, buildFeed, resetFeedState, FRESH_MIN_INTERVAL_MS },
+  _internal: { sourcesFor, buildFeed, regionOf, resetFeedState, FRESH_MIN_INTERVAL_MS },
 };

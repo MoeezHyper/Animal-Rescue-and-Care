@@ -141,9 +141,10 @@ async function pdfPages(native, uri, timer) {
  * @param deps      { native }
  * @param uri       file:// (or content://) URI of the picked document
  * @param mimeType  e.g. 'image/jpeg' or 'application/pdf'
+ * @param opts      { dateOrder: 'dmy' | 'mdy' } or { monthFirst } (default: day first)
  * @returns Result whose `result` is the /ocr/extract payload
  */
-export async function runDocument(deps, uri, mimeType) {
+export async function runDocument(deps, uri, mimeType, opts = {}) {
   const timer = createTimer();
   try {
     const { native } = deps;
@@ -154,7 +155,7 @@ export async function runDocument(deps, uri, mimeType) {
     } else {
       pages = [await timer.time('ocrMs', () => ocrPage(native, uri))];
     }
-    const payload = assembleResult(pages, truncated);
+    const payload = assembleResult(pages, truncated, opts);
     if (payload.error) {
       throw pipelineStop(userErrorResult(422, payload.error, payload.message, payload.code));
     }

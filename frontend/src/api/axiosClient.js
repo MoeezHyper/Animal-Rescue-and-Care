@@ -8,6 +8,7 @@ import {
   subscribeServerAddress,
   whenServerAddressLoaded,
 } from "../services/serverAddress";
+import { isRegionLoaded, regionHeaders, whenRegionLoaded } from "../services/region";
 import {
   cooldowns,
   getRetryAfterMs,
@@ -19,7 +20,7 @@ import {
   retryAfterMsFrom,
 } from "../utils/rateLimit";
 
-export { getRetryAfterMs, isRateLimited };
+export { getRetryAfterMs, isRateLimited, regionHeaders };
 
 // The backend base URL: the address set in Profile → Server address, else the
 // build-time EXPO_PUBLIC_API_URL, else the emulator/simulator alias.
@@ -74,6 +75,15 @@ axiosClient.interceptors.request.use(async (config) => {
   // for it briefly, so they never go to the build default by mistake.
   if (!isServerAddressLoaded()) await whenServerAddressLoaded();
   config.baseURL = getApiBaseUrl();
+  // The user's region (Settings > Region) and the phone's time zone: the server
+  // uses them for "today", money text and country rules. Old servers ignore them.
+  if (!isRegionLoaded()) await whenRegionLoaded();
+  const region = regionHeaders();
+  if (config.headers && typeof config.headers.set === "function") {
+    Object.entries(region).forEach(([name, value]) => config.headers.set(name, value));
+  } else {
+    config.headers = { ...(config.headers || {}), ...region };
+  }
   // For FormData, React Native needs Content-Type "multipart/form-data" (it adds
   // the boundary itself). Without it axios falls back to x-www-form-urlencoded and
   // Android rejects the upload ("multipart != application/x-www-form-urlencoded").

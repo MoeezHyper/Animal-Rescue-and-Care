@@ -6,6 +6,7 @@ import { useTheme } from "../../context/ThemeContext";
 import { vetApi } from "../../api/index";
 import { Screen, useScreenPadding, ScreenHeader, Card, Input, Badge, Avatar, EmptyState, ErrorState, SkeletonList, PawIcon } from "../../ui";
 import { formatFee } from "../../utils/appointmentFormat";
+import { useRegion } from "../../hooks/useRegion";
 import { errorMessage } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
@@ -21,7 +22,9 @@ function Meta({ icon, label }) {
 }
 
 // Memoised: typing in the search box re-renders the screen, not every row.
-const VetRow = memo(function VetRow({ vet: v, index, onOpen }) {
+// `region` is only there so a currency change re-renders the fee.
+// eslint-disable-next-line no-unused-vars
+const VetRow = memo(function VetRow({ vet: v, index, onOpen, region }) {
   const { theme, type } = useTheme();
   const fee = formatFee(v.consultation_fee);
   const hasExp = v.experience_years !== null && v.experience_years !== undefined;
@@ -67,6 +70,8 @@ const keyExtractor = (v, i) => String(v.id ?? i);
 export default function VetListScreen({ navigation, route }) {
   const { theme, type } = useTheme();
   const pad = useScreenPadding();
+  // Fees are shown in the user's currency: re-render when it changes.
+  const region = useRegion();
   const [query, setQuery] = useState("");
   // Debounced search term: one request per pause in typing, not per keystroke.
   const [term, setTerm] = useState("");
@@ -103,8 +108,8 @@ export default function VetListScreen({ navigation, route }) {
   );
 
   const renderVet = useCallback(
-    ({ item, index }) => <VetRow vet={item} index={index} onOpen={openVet} />,
-    [openVet],
+    ({ item, index }) => <VetRow vet={item} index={index} onOpen={openVet} region={region} />,
+    [openVet, region],
   );
 
 const showCount = !loading && !error && vets.length > 0;
@@ -115,6 +120,7 @@ const showCount = !loading && !error && vets.length > 0;
         data={vets}
         keyExtractor={keyExtractor}
         renderItem={renderVet}
+        extraData={region}
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         windowSize={9}

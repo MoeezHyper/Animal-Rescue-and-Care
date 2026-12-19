@@ -1,35 +1,18 @@
-// Formatting helpers for the Donation & Fundraising module (PKR).
+// Formatting helpers for the Donation & Fundraising module.
+// Amounts are stored and sent in PKR; they are shown in the user's currency
+// (Settings > Region, utils/money.js). For PKR the text is exactly as before.
+import { formatMoney, formatPkr as formatPkrExact, parseAmount, presetsFor, toPkr } from "./money";
 
-export const formatRs = (n) => {
-  const v = Number(n) || 0;
-  return `Rs ${v.toLocaleString("en-PK", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
-};
+// 'Rs 1,500' in Pakistan; '≈ £4.00' when the user's currency is GBP.
+export const formatRs = (n) => formatMoney(n);
 
 // Short form for tight spots (stat tiles, chips): Rs 950, Rs 9,999, Rs 12.5K,
-// Rs 1.2M, Rs 3.4B. Amounts under 10,000 stay exact. Pair it with the full
-// formatRs in the accessibility label.
-export const formatRsShort = (n) => {
-  const v = Number(n) || 0;
-  const abs = Math.abs(v);
-  if (abs < 10000) return formatRs(Math.round(v));
-  const units = [
-    [1e9, "B"],
-    [1e6, "M"],
-    [1e3, "K"],
-  ];
-  for (const [size, suffix] of units) {
-    if (abs >= size) {
-      const scaled = v / size;
-      // One decimal below 100 (12.5K), none above (250K); drop a trailing .0.
-      const digits = Math.abs(scaled) < 100 ? 1 : 0;
-      const factor = 10 ** digits;
-      // Round down so Rs 999,950 shows 999K, never a misleading 1000K.
-      const rounded = Math.trunc(scaled * factor) / factor;
-      return `Rs ${rounded.toFixed(digits).replace(/\.0$/, "")}${suffix}`;
-    }
-  }
-  return formatRs(v);
-};
+// Rs 1.2M, Rs 3.4B (or ≈ £12.5K). Amounts under 10,000 stay exact. Pair it with
+// the full formatRs in the accessibility label.
+export const formatRsShort = (n) => formatMoney(n, { short: true });
+
+// Always PKR ('Rs 1,500'), for "Charged as Rs 1,400" lines.
+export const formatPkr = (n) => formatPkrExact(n);
 
 export const formatDate = (value) => {
   if (!value) return "-";
@@ -81,16 +64,32 @@ export const methodLabel = (method, last4) => {
 
 export const MIN_DONATION = 100;
 export const MAX_DONATION = 1000000;
+// PKR presets (unchanged). amountPresets() gives them in the user's currency.
 export const AMOUNT_PRESETS = [500, 1000, 2500, 5000];
 
-/** Client-side mirror of the server's amount rule. Returns an error string or null. */
+/** Preset amounts in the user's currency (PKR: 500, 1,000, 2,500, 5,000). */
+export const amountPresets = () => presetsFor();
+
+/**
+ * What the user typed (in their currency) -> the amount in PKR, or null.
+ * '150,50' is 150.50, '1,500' is 1500.
+ */
+export const donationAmountPkr = (raw) => {
+  const v = parseAmount(raw);
+  return v === null ? null : toPkr(v);
+};
+
+/**
+ * Client-side mirror of the server's amount rule. `raw` is the user's text in
+ * their currency; the limits are in PKR. Returns an error string or null.
+ */
 export const amountError = (raw) => {
-  const s = String(raw ?? "").replace(/,/g, "").trim();
+  const s = String(raw ?? "").trim();
   if (!s) return "Choose an amount first.";
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return "Enter a valid amount (up to 2 decimals).";
-  const v = Number(s);
-  if (v < MIN_DONATION) return `Minimum donation is ${formatRs(MIN_DONATION)}.`;
-  if (v > MAX_DONATION) return `Maximum donation is ${formatRs(MAX_DONATION)}.`;
+  const pkr = donationAmountPkr(s);
+  if (pkr === null) return "Enter a valid amount (up to 2 decimals).";
+  if (pkr < MIN_DONATION) return `Minimum donation is ${formatRs(MIN_DONATION)}.`;
+  if (pkr > MAX_DONATION) return `Maximum donation is ${formatRs(MAX_DONATION)}.`;
   return null;
 };
 
@@ -127,6 +126,7 @@ export const luhnValid = (number) => {
 export const isPkMobile = (v) => {
   let s = String(v || "").replace(/[\s()-]/g, "");
   if (s.startsWith("+")) s = s.slice(1);
+  else if (s.startsWith("00")) s = s.slice(2); // 0092 3xx..., like the server
   if (/^923\d{9}$/.test(s)) s = `0${s.slice(2)}`;
   return /^03\d{9}$/.test(s);
 };

@@ -8,15 +8,20 @@ import {
   Screen, ScreenHeader, Card, Button, Badge, Avatar, StatCard, ListRow, Divider, EmptyState, ErrorState,
   FullScreenLoader, FadeInView, PawIcon,
 } from "../../ui";
-import { DAY_NAMES, formatClockTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
+import { DAY_NAMES, formatClockTime, formatFee, deviceDiffersFrom } from "../../utils/appointmentFormat";
+import { gmtLabel, weekdayIn, zoneLabel } from "../../utils/timeZone";
+import { telUri } from "../../utils/phone";
+import { useRegion } from "../../hooks/useRegion";
 import { errorMessage } from "../../utils/screenHelpers";
 import { formatRsShort } from "../../utils/donationFormat";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
 
 const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
-// Day of week at the clinic (Pakistan time, UTC+05:00).
-const clinicToday = () => new Date(Date.now() + 5 * 3600 * 1000).getUTCDay();
+const KARACHI = "Asia/Karachi";
+
+/** "Hours are Pakistan time (PKT)." or "Hours are London time (GMT+0)." */
+const hoursNote = (tz) => (tz === KARACHI ? "Hours are Pakistan time (PKT)." : `Hours are ${zoneLabel(tz)} (${gmtLabel(tz)}).`);
 
 function CardHeading({ icon, title }) {
   const { theme, type } = useTheme();
@@ -33,6 +38,8 @@ function CardHeading({ icon, title }) {
 export default function VetProfileScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const { role, user } = useAuth();
+  // Re-render when the user changes currency (the fee).
+  useRegion();
   const vetId = route.params?.vetId;
   const petId = route.params?.petId;
   const petName = route.params?.petName;
@@ -64,7 +71,11 @@ export default function VetProfileScreen({ navigation, route }) {
     }
   };
 
-  const callPhone = () => Linking.openURL(`tel:${String(vet.phone).replace(/[^\d+]/g, "")}`).catch(() => Alert.alert("Phone", String(vet.phone)));
+  const callPhone = () => {
+    const uri = telUri(vet.phone);
+    if (!uri) return Alert.alert("Phone", String(vet.phone));
+    return Linking.openURL(uri).catch(() => Alert.alert("Phone", String(vet.phone)));
+  };
 
   if (loading) return <FullScreenLoader message="Fetching the vet's profile…" />;
 
@@ -89,7 +100,9 @@ export default function VetProfileScreen({ navigation, route }) {
   }));
   const isSelf = vet.id === user?.id;
   const canBook = vet.has_availability && !isSelf && role !== "vet";
-  const today = clinicToday();
+  // Hours are in the vet's own zone (Pakistan time for vets who never set one).
+  const vetTz = vet.time_zone || KARACHI;
+  const today = weekdayIn(vetTz);
   const fee = formatFee(vet.consultation_fee);
   const hasClinicRows = !!vet.clinic_address || !!vet.phone || !!vet.email;
 
@@ -103,6 +116,7 @@ export default function VetProfileScreen({ navigation, route }) {
         vetId: vet.id,
         vetName: vet.name,
         fee: vet.consultation_fee,
+        timeZone: vetTz,
         // A pet chosen earlier travels on to the booking.
         ...(petId ? { petId, petName } : null),
       })}
@@ -226,7 +240,7 @@ export default function VetProfileScreen({ navigation, route }) {
         <View style={[styles.note, { backgroundColor: theme.surfaceAlt, borderRadius: radius.sm }]}>
           <Ionicons name="information-circle-outline" size={15} color={theme.textSecondary} />
           <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
-            Hours are Pakistan time (PKT).{deviceDiffersFromClinic() ? " Booking slots are shown in your device's time zone." : ""}
+            {hoursNote(vetTz)}{deviceDiffersFrom(vetTz) ? " Booking slots are shown in your time zone." : ""}
           </Text>
         </View>
       </Card>

@@ -17,9 +17,11 @@
  *  • Adult course (first dose at an older age, or the pet's age is unknown):
  *      `adultDoses` doses `adultIntervalWeeks` apart, then the same boosters.
  *
- * All dates are calendar dates (YYYY-MM-DD) in Pakistan time (Asia/Karachi,
- * UTC+5, no daylight saving).
+ * All dates are calendar dates (YYYY-MM-DD). The caller passes `today` in the
+ * user's own time zone (Asia/Karachi when unknown) and the user's `country`,
+ * which picks the rabies rules (see rulesFor below).
  */
+const { RABIES_NOT_ROUTINE } = require('./region');
 
 // ── Schedule table ───────────────────────────────────────────────────────────
 // series:             age windows (weeks) for the puppy/kitten doses
@@ -43,7 +45,10 @@ const VACCINE_SCHEDULES = {
       firstBoosterMonths: 12,
       boosterMonths: 36,
       description: '3 puppy doses at 6–8, 10–12 and 14–16 weeks, booster after 1 year, then every 3 years.',
-      match: [/dhpp/, /dapp/, /da2pp/, /dhlpp/, /distemper/, /parvo/, /[5-8]in1/],
+      // dhp also covers Nobivac DHP / DHPPi; C3 / C5 are the Australian names
+      // (not a brand ending in "vac" plus a number, like Rabvac 3).
+      match: [/dhpp/, /dapp/, /da2pp/, /dhlpp/, /distemper/, /parvo/, /[5-8]in1/,
+        /dhp/, /(?<!va)c[35]$/, /vanguard/, /canigen/, /eurican/, /duramune/],
     },
     {
       key: 'rabies',
@@ -71,7 +76,7 @@ const VACCINE_SCHEDULES = {
       firstBoosterMonths: 12,
       boosterMonths: 12,
       description: 'Optional (recommended near water/livestock): 2 doses from 8 weeks, 2–4 weeks apart, then yearly.',
-      match: [/lepto/, /dhlpp/, /dhppil/, /dhppl/, /dappl/, /[78]in1/],
+      match: [/lepto/, /dhlpp/, /dhppil/, /dhppl/, /dappl/, /[78]in1/, /l[24]$/, /nobivacl/],
     },
     {
       key: 'bordetella',
@@ -85,7 +90,8 @@ const VACCINE_SCHEDULES = {
       firstBoosterMonths: 12,
       boosterMonths: 12,
       description: 'Optional (boarding, grooming, dog parks): from 8 weeks, then yearly.',
-      match: [/bordet/, /kennelcough/],
+      // C5 = C3 + parainfluenza + Bordetella; Nobivac KC; Bronchi-Shield.
+      match: [/bordet/, /kennelcough/, /(?<!va)c5$/, /kc$/, /bronchi/],
     },
   ],
   cat: [
@@ -101,7 +107,8 @@ const VACCINE_SCHEDULES = {
       firstBoosterMonths: 12,
       boosterMonths: 36,
       description: '3 kitten doses at 6–8, 10–12 and 14–16 weeks, booster after 1 year, then every 3 years.',
-      match: [/fvrcp/, /fvrc/, /rcp/, /rhinotrach/, /calici/, /panleuk/, /tricat/, /[34]in1/],
+      match: [/fvrcp/, /fvrc/, /rcp/, /rhinotrach/, /calici/, /panleuk/, /tricat/, /[34]in1/,
+        /f3$/, /feligen/, /crp/, /felocell/, /purevaxrcp/],
     },
     {
       key: 'rabies',
@@ -133,6 +140,36 @@ const VACCINE_SCHEDULES = {
     },
   ],
 };
+
+// Rabies wording outside Pakistan. Pakistan (and an unknown country) keeps the
+// table above exactly.
+const RABIES_OPTIONAL_DESCRIPTION = 'Not routinely needed where you live. Your pet needs it to travel abroad.';
+const RABIES_ELSEWHERE_DESCRIPTION = 'First dose at 12 to 16 weeks, then every 1 to 3 years depending on the vaccine and local rules. Follow your vet.';
+
+const countryCode = (country) => {
+  const c = typeof country === 'string' ? country.trim().toUpperCase() : '';
+  return /^[A-Z]{2}$/.test(c) ? c : null;
+};
+
+/**
+ * The schedule entry as it applies in `country` (same object when nothing changes).
+ * - No country or PK: unchanged.
+ * - Rabies where it is not routine for this species: optional (core: false).
+ * - Rabies anywhere else: still core, with wording that allows 1 to 3 year
+ *   boosters (the yearly interval stays; a record's own next_due_date wins).
+ */
+const rulesFor = (entry, species, country) => {
+  const c = countryCode(country);
+  if (!c || c === 'PK' || entry.key !== 'rabies') return entry;
+  if (RABIES_NOT_ROUTINE[species] && RABIES_NOT_ROUTINE[species].has(c)) {
+    return { ...entry, core: false, description: RABIES_OPTIONAL_DESCRIPTION };
+  }
+  return { ...entry, description: RABIES_ELSEWHERE_DESCRIPTION };
+};
+
+/** The species' schedule for a country (see rulesFor). */
+const schedulesFor = (species, country) =>
+  (VACCINE_SCHEDULES[species] || []).map((entry) => rulesFor(entry, species, country));
 
 const DUE_SOON_DAYS = 14; // ≤ 14 days → "due_soon"
 const UPCOMING_DAYS = 30; // ≤ 30 days → "upcoming", beyond → "up_to_date"
@@ -274,7 +311,8 @@ const pickRecord = (r) => (r ? {
  * Compute the full schedule for a pet.
  * @param {object} pet      pets row ({ species, age_years, created_at, ... })
  * @param {Array}  records  vaccinations rows for that pet (any order)
- * @param {object} [opts]   { today: 'YYYY-MM-DD' } (defaults to today in Karachi)
+ * @param {object} [opts]   { today: 'YYYY-MM-DD' (defaults to today in Karachi),
+ *                            country: 'GB' (optional; picks the rabies rules) }
  */
 const computeSchedule = (pet, records = [], opts = {}) => {
   const today = opts.today || todayInKarachi();
@@ -282,7 +320,7 @@ const computeSchedule = (pet, records = [], opts = {}) => {
   const birth = estimateBirthDate(pet, today);
   const ageWeeks = ageInWeeks(birth, today);
   const sorted = sortRecordsAsc(records || []);
-  const entries = species ? VACCINE_SCHEDULES[species] : [];
+  const entries = species ? schedulesFor(species, opts.country) : [];
   const used = new Set();
   const items = [];
 
@@ -427,7 +465,7 @@ const suggestNextDue = (pet, existing, vaccineName, administeredDate, opts = {})
   const today = opts.today || todayInKarachi();
   const birth = estimateBirthDate(pet, today);
   // For a combination shot use its first match (e.g. DHLPP → DHPP).
-  const entry = VACCINE_SCHEDULES[species].find((v) => v.key === keys[0]);
+  const entry = schedulesFor(species, opts.country).find((v) => v.key === keys[0]);
   const excludeId = opts.excludeId;
   const prior = sortRecordsAsc((existing || []).filter((r) => r.id !== excludeId
     && matchVaccineKeys(r.vaccine_name, species).includes(entry.key)
@@ -444,6 +482,9 @@ const suggestNextDue = (pet, existing, vaccineName, administeredDate, opts = {})
 
 module.exports = {
   VACCINE_SCHEDULES,
+  RABIES_OPTIONAL_DESCRIPTION,
+  RABIES_ELSEWHERE_DESCRIPTION,
+  schedulesFor,
   DUE_SOON_DAYS,
   UPCOMING_DAYS,
   computeSchedule,

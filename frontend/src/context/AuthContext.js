@@ -10,6 +10,7 @@ import { clearVaccineReminders } from "../utils/vaccineReminders";
 import { clearQueryCache, setQueryCacheScope } from "../utils/queryCache";
 import { scanSync } from "../services/scanSync";
 import { subscribeServerAddress } from "../services/serverAddress";
+import { syncRegionWithAccount } from "../services/region";
 import { clearRateLimitCooldowns, getRetryAfterMs } from "../utils/rateLimit";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -313,6 +314,9 @@ export const AuthProvider = ({ children }) => {
       // A token refresh doesn't change who the user is - only the header -
       // unless the last role lookup failed and is still worth retrying.
       if (event !== "TOKEN_REFRESHED") {
+        // Settings > Region: line this phone up with the account's copy. Not for
+        // USER_UPDATED, which the sync's own write fires (no loop).
+        if (event !== "USER_UPDATED" && userObj?.id) syncRegionWithAccount(userObj).catch(() => {});
         // This account's role from its last sign-in on this phone: open Home
         // with it straight away and confirm it with the server in the
         // background (loadProfileRole switches the UI if it changed). Only a

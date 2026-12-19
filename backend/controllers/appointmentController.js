@@ -1,7 +1,7 @@
 const supabase = require('../config/supabase');
 const { pick, canAccessPet } = require('../utils/access');
 const { ACTIVE_STATUSES, MIN, clinicDayRange, epochToClinic, clinicToday, findFreeSlot, isValidDate } = require('../utils/slots');
-const { fetchAvailability, fetchActiveAppointments } = require('./vetController');
+const { fetchAvailability, fetchActiveAppointments, fetchVetTimeZone } = require('./vetController');
 const { fail, handleError } = require('../utils/http');
 const { isUuid } = require('../utils/validation');
 const cache = require('../utils/cache');
@@ -28,7 +28,8 @@ const isUniqueViolation = (err) => err?.code === '23505';
 const SLOT_TAKEN = 'Sorry, that slot just got booked. Please pick another time.';
 
 /**
- * Check that `when` is a real free slot of the vet.
+ * Check that `when` is a real free slot of the vet. The vet's weekly hours are
+ * in the vet's own time zone (Asia/Karachi unless the vet saved another one).
  * Returns { ok, slot } or { ok: false, status, message }.
  */
 const validateSlot = async (vetId, when, excludeId) => {
@@ -39,13 +40,14 @@ const validateSlot = async (vetId, when, excludeId) => {
   if (ms > now + MAX_BOOKING_DAYS_AHEAD * 24 * 60 * MIN) {
     return { ok: false, status: 400, message: `Appointments can be booked up to ${MAX_BOOKING_DAYS_AHEAD} days ahead` };
   }
-  const { date } = epochToClinic(ms);
-  const range = clinicDayRange(date);
+  const tz = await fetchVetTimeZone(vetId);
+  const { date } = epochToClinic(ms, tz);
+  const range = clinicDayRange(date, tz);
   const [availability, appointments] = await Promise.all([
     fetchAvailability(vetId),
     fetchActiveAppointments(vetId, range.start, range.end),
   ]);
-  const result = findFreeSlot(ms, availability, appointments, { now, excludeId });
+  const result = findFreeSlot(ms, availability, appointments, { now, excludeId, timeZone: tz });
   if (!result.ok) return { ok: false, status: 409, message: `${result.reason}. Please pick another slot.` };
   return { ok: true, slot: result.slot };
 };
@@ -174,6 +176,8 @@ const updateAppointment = async (req, res) => {
     const isStaff = !actsAsOwner && (isVet || req.user.role === 'admin');
     const now = Date.now();
     const startMs = new Date(appt.appointment_date).getTime();
+    // The visit's date is the vet's local date (the vet's own time zone).
+    const visitDate = async () => epochToClinic(startMs, await fetchVetTimeZone(appt.vet_id)).date;
     let updates;
 
     if (isStaff) {
@@ -186,7 +190,7 @@ const updateAppointment = async (req, res) => {
         if (!(TRANSITIONS[appt.status] || []).includes(updates.status)) {
           return fail(res, 400, `This visit can't be marked ${updates.status} now.`);
         }
-        if (updates.status === 'completed' && epochToClinic(startMs).date > clinicToday(now)) {
+        if (updates.status === 'completed' && (await visitDate()) > clinicToday(now, await fetchVetTimeZone(appt.vet_id))) {
           return fail(res, 400, 'An appointment can only be completed on or after its date');
         }
       } else {
@@ -208,7 +212,7 @@ const updateAppointment = async (req, res) => {
       if (updates.follow_up_date !== undefined) {
         if (updates.follow_up_date === null || updates.follow_up_date === '') updates.follow_up_date = null;
         else if (!isValidDate(updates.follow_up_date)) return fail(res, 400, 'follow_up_date must be YYYY-MM-DD');
-        else if (updates.follow_up_date < epochToClinic(startMs).date) return fail(res, 400, "The follow-up date can't be before the visit.");
+        else if (updates.follow_up_date < (await visitDate())) return fail(res, 400, "The follow-up date can't be before the visit.");
       }
     } else {
       // Owner

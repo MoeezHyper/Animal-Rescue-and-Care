@@ -8,6 +8,8 @@ import { getErrorMessage } from "../api/axiosClient";
 import { PendingSyncBanner } from "../components/PendingSyncBanner";
 import { useAppUpdate } from "../hooks/useAppUpdate";
 import { useServerAddress } from "../hooks/useServerAddress";
+import { useRegion } from "../hooks/useRegion";
+import { regionSummary } from "../services/region";
 import { displayAddress } from "../services/serverAddress";
 import ServerAddressSheet from "../components/ServerAddressSheet";
 import { clearQueryCache } from "../utils/queryCache";
@@ -55,6 +57,8 @@ export default function ProfileScreen({ navigation }) {
   // Runtime backend address: a developer tool, shown only in debug/test builds.
   const server = useServerAddress();
   const [serverOpen, setServerOpen] = useState(false);
+  // Settings > Region (country and currency) for the Preferences row.
+  const region = useRegion();
 
   const signOut = async () => {
     if (signingOut) return;
@@ -243,6 +247,16 @@ export default function ProfileScreen({ navigation }) {
                   ios_backgroundColor={theme.borderStrong}
                 />
               }
+            />
+            <Divider inset />
+            <ListRow
+              icon="globe-outline"
+              tone="sky"
+              title="Region"
+              subtitle={regionSummary(region)}
+              chevron
+              accessibilityLabel={`Region. ${regionSummary(region)}`}
+              onPress={() => navigation.navigate("Region")}
             />
           </Card>
         </FadeInView>

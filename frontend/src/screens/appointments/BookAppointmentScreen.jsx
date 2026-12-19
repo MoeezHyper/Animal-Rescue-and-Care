@@ -12,7 +12,8 @@ import {
   FadeInView, AnimatedPressable, usePressScale, enter, fadeIn, popCute,
 } from "../../ui";
 import { PetPicker } from "../../components/PetPicker";
-import { DAY_SHORT, describeDate, formatTime, formatDateTime, formatFee, deviceDiffersFromClinic } from "../../utils/appointmentFormat";
+import { DAY_SHORT, describeDate, formatTime, formatDateTime, formatFee, deviceDiffersFrom, groupSlotsByDeviceDay } from "../../utils/appointmentFormat";
+import { useRegion } from "../../hooks/useRegion";
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateAppointmentQueries, qk, TTL } from "../../utils/queryKeys";
@@ -100,7 +101,11 @@ function DateChip({ day, selected, onPress }) {
 export default function BookAppointmentScreen({ navigation, route }) {
   const { theme, type, space, radius } = useTheme();
   const { user } = useAuth();
+  // Re-render when the user changes currency (the fee pill).
+  useRegion();
   const { vetId, vetName, fee, rescheduleId, petName } = route.params || {};
+  // The vet's time zone (from the slots response); Pakistan time unless it says otherwise.
+  const [vetTz, setVetTz] = useState(route.params?.timeZone || null);
   const [days, setDays] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
@@ -135,9 +140,11 @@ export default function BookAppointmentScreen({ navigation, route }) {
     setError(null);
     try {
       if (!vetId) throw new Error("No vet selected. Go back and choose a vet.");
-      const res = await vetApi.getSlots(vetId, { days: DAYS_AHEAD });
+      // One extra vet day, so the last phone day is complete when the zones differ.
+      const res = await vetApi.getSlots(vetId, { days: DAYS_AHEAD + 1 });
       if (!mounted.current || id !== slotsReq.current) return;
-      const list = (res.data.days || []).map((d) => ({ ...d, slots: Array.isArray(d.slots) ? d.slots : [] }));
+      setVetTz(res.data.timezone || "Asia/Karachi");
+      const list = groupSlotsByDeviceDay(res.data.days, DAYS_AHEAD);
       setDays(list);
       setSelectedDate((prev) => {
         const wanted = keepDate || prev;
@@ -451,7 +458,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
               </View>
             )
           )}
-          {deviceDiffersFromClinic() && (
+          {!!vetTz && deviceDiffersFrom(vetTz) && (
             <View style={styles.tzNote}>
               <Ionicons name="globe-outline" size={13} color={theme.textMuted} />
               <Text style={[type.caption, styles.flex, { color: theme.textMuted }]}>Times are shown in your device's time zone.</Text>

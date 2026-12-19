@@ -3,7 +3,7 @@
 /*
  * On-device AI parity tests (plain Node, no extra dependencies).
  *
- *   node test-ondevice/run.js [ocr|vision|audio|selftest|runner|hermes|bundle ...] [--verbose]
+ *   node test-ondevice/run.js [ocr|vision|audio|selftest|runner|hermes|bundle|region ...] [--verbose]
  *
  * Suites:
  *   ocr     OCR parser vs the golden corpus from app.py + document pipeline
@@ -29,6 +29,9 @@
  *           message, no retry, cooldown for background requests), query cache retryAt
  *   cacheKeys  query cache keys: each screen key is invalidated by the mutation
  *           helpers that change its data (and only those); staff keys per role
+ *   region  Settings > Region (src/services/region.js): detection, money in the
+ *           chosen currency (PKR unchanged), amount parsing, exchange rates,
+ *           account sync, request headers, phone and time zone helpers
  *
  * Fixtures are produced by test-ondevice/tools/gen_fixtures.py (Python, uses
  * app.py itself). Exit code 1 when any check fails.
@@ -59,6 +62,7 @@ const SUITES = {
   serverAddress: require('./suites/serverAddress'),
   rateLimit: require('./suites/rateLimit'),
   cacheKeys: require('./suites/cacheKeys'),
+  region: require('./suites/region'),
 };
 
 async function main() {

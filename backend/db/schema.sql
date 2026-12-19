@@ -168,9 +168,12 @@ CREATE TABLE IF NOT EXISTS public.street_reports (
   urgency VARCHAR(20) NOT NULL DEFAULT 'medium'
     CHECK (urgency IN ('low', 'medium', 'high', 'critical')),
   animal_condition TEXT,
+  -- ISO country of the report (migration 006). NULL = unknown, visible to every NGO.
+  country_code CHAR(2),
   CONSTRAINT street_reports_latitude_range CHECK (latitude BETWEEN -90 AND 90),
   CONSTRAINT street_reports_longitude_range CHECK (longitude BETWEEN -180 AND 180),
-  CONSTRAINT street_reports_coords_pair CHECK ((latitude IS NULL) = (longitude IS NULL))
+  CONSTRAINT street_reports_coords_pair CHECK ((latitude IS NULL) = (longitude IS NULL)),
+  CONSTRAINT street_reports_country_code_format CHECK (country_code IS NULL OR country_code ~ '^[A-Z]{2}$')
 );
 
 -- Status history / rescue coordination log (one row per status change or note)
@@ -196,11 +199,15 @@ CREATE TABLE IF NOT EXISTS public.vet_profiles (
   bio TEXT,
   experience_years INT CHECK (experience_years >= 0),
   consultation_fee DECIMAL(10,2) CHECK (consultation_fee >= 0),
+  -- IANA zone of the weekly hours (migration 006). NULL = Asia/Karachi.
+  time_zone VARCHAR(64),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT vet_profiles_time_zone_format CHECK (time_zone IS NULL OR time_zone ~ '^[A-Za-z][A-Za-z0-9_+/-]{1,63}$')
 );
 
--- Weekly availability: day_of_week 0 = Sunday … 6 = Saturday, times in clinic local time
+-- Weekly availability: day_of_week 0 = Sunday … 6 = Saturday, times in the vet's
+-- time zone (vet_profiles.time_zone, Asia/Karachi when NULL)
 CREATE TABLE IF NOT EXISTS public.vet_availability (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   vet_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
@@ -441,6 +448,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_status ON public.street_reports(status);
 CREATE INDEX IF NOT EXISTS idx_reports_reporter ON public.street_reports(reporter_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_assigned ON public.street_reports(assigned_to);
 CREATE INDEX IF NOT EXISTS idx_reports_created ON public.street_reports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_street_reports_country_created ON public.street_reports (country_code, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_report_updates_report ON public.report_updates(report_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_report_updates_user ON public.report_updates(user_id);
 

@@ -1,6 +1,7 @@
 // Shared helpers for Module 8 - Street Animal Reporting
 import { Alert, Linking } from 'react-native';
 import * as Location from 'expo-location';
+import { getRegion } from '../services/region';
 
 export const STATUS_STEPS = ['pending', 'in_progress', 'resolved', 'closed'];
 export const STATUS_LABELS = {
@@ -90,9 +91,33 @@ export const timeAgo = (iso) => {
   return `${Math.floor(s / 86400)} d ago`;
 };
 
-export const formatDistance = (km) => {
+const KM_PER_MILE = 1.609344;
+const FEET_PER_MILE = 5280;
+
+const currentUnits = () => {
+  try {
+    return getRegion()?.units === 'mi' ? 'mi' : 'km';
+  } catch {
+    return 'km';
+  }
+};
+
+/** "350 m away" / "2.4 km away", or in miles countries "500 ft away" / "2.1 mi away". */
+export const formatDistance = (km, units = currentUnits()) => {
   if (km == null) return null;
+  if (units === 'mi') {
+    const mi = km / KM_PER_MILE;
+    if (mi < 0.1) return `${Math.round((mi * FEET_PER_MILE) / 10) * 10} ft away`;
+    return `${mi.toFixed(mi < 10 ? 1 : 0)} mi away`;
+  }
   return km < 1 ? `${Math.round(km * 1000)} m away` : `${km.toFixed(km < 10 ? 1 : 0)} km away`;
+};
+
+/** GPS accuracy in metres as "50 m", or "160 ft" in miles countries. */
+export const formatAccuracy = (metres, units = currentUnits()) => {
+  const m = Math.max(0, Number(metres) || 0);
+  if (units === 'mi') return `${Math.round((m * 3.28084) / 10) * 10} ft`;
+  return `${Math.round(m)} m`;
 };
 
 const withTimeout = (promise, ms) =>
@@ -137,20 +162,32 @@ export const getDeviceLocation = async ({ timeoutMs = 12000 } = {}) => {
   }
 };
 
-// Reverse-geocodes coordinates into a single readable line ('' on failure).
-export const reverseGeocode = async (latitude, longitude) => {
+const addressLine = (a) => {
+  if (!a) return '';
+  if (a.formattedAddress) return a.formattedAddress;
+  const street = [a.streetNumber, a.street].filter(Boolean).join(' ') || a.name;
+  const parts = [street, a.district, a.city || a.subregion, a.region, a.country].filter(Boolean);
+  return [...new Set(parts)].join(', ');
+};
+
+/**
+ * Reverse-geocodes coordinates: { address, countryCode }. address is one readable
+ * line ('' on failure); countryCode is the two-letter country ('GB') or null.
+ */
+export const reverseGeocodeDetails = async (latitude, longitude) => {
   try {
     const results = await Location.reverseGeocodeAsync({ latitude, longitude });
     const a = results?.[0];
-    if (!a) return '';
-    if (a.formattedAddress) return a.formattedAddress;
-    const street = [a.streetNumber, a.street].filter(Boolean).join(' ') || a.name;
-    const parts = [street, a.district, a.city || a.subregion, a.region, a.country].filter(Boolean);
-    return [...new Set(parts)].join(', ');
+    const code = String(a?.isoCountryCode || '').trim().toUpperCase();
+    return { address: addressLine(a), countryCode: /^[A-Z]{2}$/.test(code) ? code : null };
   } catch {
-    return '';
+    return { address: '', countryCode: null };
   }
 };
+
+// Reverse-geocodes coordinates into a single readable line ('' on failure).
+export const reverseGeocode = async (latitude, longitude) =>
+  (await reverseGeocodeDetails(latitude, longitude)).address;
 
 export const showPermissionAlert = (title, message) =>
   Alert.alert(title, message, [

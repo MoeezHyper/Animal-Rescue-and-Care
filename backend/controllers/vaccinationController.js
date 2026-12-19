@@ -8,10 +8,17 @@ const { isUuid } = require('../utils/validation');
 const {
   computeSchedule, suggestNextDue, todayInKarachi, isValidDate, addDays, UPCOMING_DAYS,
 } = require('../utils/vaccineSchedule');
+const { resolveRegion, knownCountry } = require('../utils/region');
+const { todayIn } = require('../utils/timeZone');
 
 const VACC_TTL = 180; // 3 minutes
 
+// Every key of one user's upcoming list starts with this prefix: the base key
+// holds a small marker and each (today, country) variant has its own entry.
+// Dropping the base key (petController does that) or the whole prefix makes
+// every variant stale.
 const upcomingKey = (userId) => `vaccinations_upcoming_${userId}`;
+const upcomingVariantKey = (userId, today, country) => `${upcomingKey(userId)}:${today}:${country || ''}`;
 const perPetKey = (petId) => `vaccinations_pet_${petId}`;
 
 const PET_SELECT = 'id, owner_id, name, species, breed, age_years, created_at';
@@ -41,9 +48,15 @@ const loadPetRecords = async (petId) => {
 const invalidateFor = (pet, callerId) => {
   if (!pet) return;
   cache.invalidate(perPetKey(pet.id));
-  if (pet.owner_id) cache.invalidate(upcomingKey(pet.owner_id));
-  if (callerId && callerId !== pet.owner_id) cache.invalidate(upcomingKey(callerId));
+  if (pet.owner_id) cache.invalidatePattern(upcomingKey(pet.owner_id));
+  if (callerId && callerId !== pet.owner_id) cache.invalidatePattern(upcomingKey(callerId));
 };
+
+/** The caller's calendar date and country: { today, country } (country null when unknown). */
+const regionToday = (req) => ({
+  today: todayIn(resolveRegion(req).timeZone),
+  country: knownCountry(req),
+});
 
 // Never throws: a failed file cleanup must not fail the request. Await it where
 // the response should only go out once the old file is gone.
@@ -61,7 +74,7 @@ const removeCertificate = async (url) => {
  * Whitelist + clean body fields (multipart sends strings; "" → null) and
  * validate them against the merged record. Throws ValidationError.
  */
-const cleanFields = (body, existing = null) => {
+const cleanFields = (body, existing = null, today = todayInKarachi()) => {
   const fields = pick(body || {}, RECORD_FIELDS);
   for (const [k, v] of Object.entries(fields)) {
     if (v === null) continue;
@@ -85,7 +98,7 @@ const cleanFields = (body, existing = null) => {
   const merged = { ...(existing || {}), ...fields };
   if (!merged.vaccine_name) throw new ValidationError('Vaccine name is required');
   if (!merged.administered_date) throw new ValidationError('Administered date is required');
-  if (merged.administered_date > todayInKarachi()) throw new ValidationError('Administered date cannot be in the future');
+  if (merged.administered_date > today) throw new ValidationError('Administered date cannot be in the future');
   if (merged.next_due_date) {
     if (merged.next_due_date <= merged.administered_date) throw new ValidationError('Next due date must be after the administered date');
     if (merged.next_due_date > addDays(merged.administered_date, 366 * 10)) throw new ValidationError('Next due date is too far in the future');
@@ -130,13 +143,16 @@ const addVaccination = async (req, res) => {
     if (!petId) return fail(res, 400, 'pet_id is required');
     if (!(await requirePetAccess(petId, req.user, res))) return;
 
-    const fields = cleanFields(req.body);
+    const { today, country } = regionToday(req);
+    const fields = cleanFields(req.body, null, today);
     checkCertificate(req.file);
     // Fill next due date / dose number from the standard schedule when not given.
     const [pet, existing] = await Promise.all([loadPet(petId), loadPetRecords(petId)]);
     if (!pet) return fail(res, 404, 'Pet not found');
 
-    const suggestion = suggestNextDue(pet, existing, fields.vaccine_name, fields.administered_date, { dose_number: fields.dose_number });
+    const suggestion = suggestNextDue(pet, existing, fields.vaccine_name, fields.administered_date, {
+      dose_number: fields.dose_number, today, country,
+    });
     let nextDueSource = fields.next_due_date ? 'manual' : null;
     if (!fields.next_due_date && suggestion.next_due_date) {
       fields.next_due_date = suggestion.next_due_date;
@@ -181,7 +197,7 @@ const updateVaccination = async (req, res) => {
     if (!loaded) return;
     const { record, pet } = loaded;
 
-    const fields = cleanFields(req.body, record);
+    const fields = cleanFields(req.body, record, regionToday(req).today);
     checkCertificate(req.file);
     const removeCert = ['true', '1', true].includes(req.body?.remove_certificate);
     if (!Object.keys(fields).length && !req.file && !removeCert) return fail(res, 400, 'Nothing to update');
@@ -269,7 +285,7 @@ const getSchedule = async (req, res) => {
     if (!(await requirePetAccess(pet_id, req.user, res))) return;
     const [pet, records] = await Promise.all([loadPet(pet_id), loadPetRecords(pet_id)]);
     if (!pet) return fail(res, 404, 'Pet not found');
-    const schedule = computeSchedule(pet, records);
+    const schedule = computeSchedule(pet, records, regionToday(req));
     res.json({
       success: true,
       pet: { id: pet.id, name: pet.name, species: pet.species, age_years: pet.age_years },
@@ -291,7 +307,13 @@ const getSuggestion = async (req, res) => {
     }
     const [pet, records] = await Promise.all([loadPet(pet_id), loadPetRecords(pet_id)]);
     if (!pet) return fail(res, 404, 'Pet not found');
-    res.json({ success: true, ...suggestNextDue(pet, records, vaccine_name, administered_date, { excludeId: typeof exclude_id === 'string' ? exclude_id : undefined }) });
+    res.json({
+      success: true,
+      ...suggestNextDue(pet, records, vaccine_name, administered_date, {
+        ...regionToday(req),
+        excludeId: typeof exclude_id === 'string' ? exclude_id : undefined,
+      }),
+    });
   } catch (err) {
     handleError(res, err);
   }
@@ -304,18 +326,30 @@ const getSuggestion = async (req, res) => {
  * Returns { vaccinations, summary, today, cached } (no `today` for a user
  * without pets, as before; `cached` is true on a cache hit). Shared with the
  * notifications feed; treat the arrays as read-only (they are cached).
+ * opts: { today: 'YYYY-MM-DD' in the user's zone (default: today in Karachi),
+ *         country: 'GB' (default: none, which keeps the Pakistan rules) }.
  */
-const loadUpcomingVaccinations = async (userId) => {
-  const cacheKey = upcomingKey(userId);
-  const cached = cache.get(cacheKey);
-  if (cached) return { ...cached, cached: true };
+const loadUpcomingVaccinations = async (userId, { today: todayOpt, country: countryOpt } = {}) => {
+  const today = isValidDate(todayOpt) ? todayOpt : todayInKarachi();
+  const country = typeof countryOpt === 'string' && /^[A-Z]{2}$/.test(countryOpt) ? countryOpt : null;
+  const markerKey = upcomingKey(userId);
+  const cacheKey = upcomingVariantKey(userId, today, country);
+  const marker = cache.get(markerKey);
+  const hit = marker ? cache.get(cacheKey) : null;
+  if (hit && hit.marker === marker) return { ...hit.payload, cached: true };
+  const storeMarker = marker || { at: Date.now() };
+  const store = (payload) => {
+    // The marker lives as long as the newest variant, so a variant never outlives it.
+    cache.set(markerKey, storeMarker, VACC_TTL);
+    cache.set(cacheKey, { marker: storeMarker, payload }, VACC_TTL);
+  };
 
   const { data: pets, error: petsError } = await supabase.from('pets').select(PET_SELECT).eq('owner_id', userId);
   if (petsError) throw petsError;
   const empty = { vaccinations: [], summary: { overdue: 0, due_soon: 0, upcoming: 0, not_started: 0 } };
   if (!pets?.length) {
     // Cached too (createPet invalidates it), so pet-less users don't query on every visit.
-    cache.set(cacheKey, empty, VACC_TTL);
+    store(empty);
     return { ...empty, cached: false };
   }
 
@@ -323,13 +357,12 @@ const loadUpcomingVaccinations = async (userId) => {
     .select('*').in('pet_id', pets.map((p) => p.id));
   if (error) throw error;
 
-  const today = todayInKarachi();
   const byPet = new Map(pets.map((p) => [p.id, []]));
   (records || []).forEach((r) => byPet.get(r.pet_id)?.push(r));
 
   const list = [];
   for (const pet of pets) {
-    const sched = computeSchedule(pet, byPet.get(pet.id), { today });
+    const sched = computeSchedule(pet, byPet.get(pet.id), { today, country });
     for (const item of sched.items) {
       const dated = item.next_due_date && item.days_until <= UPCOMING_DAYS;
       const startNow = item.status === 'not_started' && item.core && sched.age_known;
@@ -361,13 +394,13 @@ const loadUpcomingVaccinations = async (userId) => {
   list.forEach((i) => { summary[i.status] = (summary[i.status] || 0) + 1; });
 
   const payload = { vaccinations: list, summary, today };
-  cache.set(cacheKey, payload, VACC_TTL);
+  store(payload);
   return { ...payload, cached: false };
 };
 
 const getUpcomingVaccinations = async (req, res) => {
   try {
-    const { cached, ...payload } = await loadUpcomingVaccinations(req.user.id);
+    const { cached, ...payload } = await loadUpcomingVaccinations(req.user.id, regionToday(req));
     if (cached) return res.json({ success: true, ...payload, cached: true });
     res.json({ success: true, ...payload });
   } catch (err) {

@@ -4,6 +4,7 @@ import axiosClient, {
   TIMEOUT_ERROR_MESSAGE,
   notifyNetworkSuccess,
   refreshAccessToken,
+  regionHeaders,
 } from "./axiosClient";
 import { loadOnDevice, shouldRunOnDevice } from "../hooks/useOnDeviceAi";
 import {
@@ -15,6 +16,15 @@ import {
 } from "../utils/rateLimit";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The region headers axiosClient adds to every request (fetch uploads add them here).
+const regionHeadersSafe = () => {
+  try {
+    return typeof regionHeaders === "function" ? regionHeaders() : {};
+  } catch {
+    return {};
+  }
+};
 
 // AI inference can be slow (cold-starting model servers), but a request must
 // never hang forever behind a spinner.
@@ -77,7 +87,7 @@ const aiUpload = async (path, formData, opts) => {
     const timer = controller ? setTimeout(() => controller.abort(), AI_TIMEOUT_MS) : null;
     try {
       const authHeader = axiosClient.defaults.headers.common?.Authorization;
-      const headers = authHeader ? { Authorization: authHeader } : {};
+      const headers = { ...regionHeadersSafe(), ...(authHeader ? { Authorization: authHeader } : {}) };
 
       const response = await fetch(`${getApiBaseUrl()}${path}`, {
         method: "POST",
@@ -174,7 +184,7 @@ export const petApi = {
 export const reportApi = {
   // params: { status, urgency, mine, assigned, lat, lng, sort, limit, offset }
   getAll: (params) => axiosClient.get("/reports", { params }),
-  getStats: () => axiosClient.get("/reports/stats"),
+  getStats: (params) => axiosClient.get("/reports/stats", params ? { params } : undefined),
   getOne: (id) => axiosClient.get(`/reports/${id}`),
   track: (reportNumber) =>
     axiosClient.get(`/reports/track/${encodeURIComponent(String(reportNumber).trim().toUpperCase())}`),
@@ -210,7 +220,9 @@ export const vetApi = {
   updateMyProfile: (data) => axiosClient.put("/vets/me/profile", data),
   getMyAvailability: () => axiosClient.get("/vets/me/availability"),
   // availability: [{ day_of_week, start_time 'HH:MM', end_time, slot_minutes }]
-  updateMyAvailability: (availability) => axiosClient.put("/vets/me/availability", { availability }),
+  // extra: optional fields such as { time_zone } (the zone the hours are in).
+  updateMyAvailability: (availability, extra = {}) =>
+    axiosClient.put("/vets/me/availability", { availability, ...extra }),
 };
 
 export const vaccinationApi = {

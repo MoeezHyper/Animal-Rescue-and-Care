@@ -18,7 +18,8 @@ import {
   SuccessBurst,
   FadeInView,
 } from "../../ui";
-import { formatRs, formatDateTime, methodLabel } from "../../utils/donationFormat";
+import { formatRs, formatPkr, formatDateTime, methodLabel } from "../../utils/donationFormat";
+import { useRegion } from "../../hooks/useRegion";
 import { errorMessage, useMountedRef } from "../../utils/screenHelpers";
 
 // Why there is no receipt, by donation status (failed / pending / refunded).
@@ -34,6 +35,8 @@ export default function DonationReceiptScreen({ navigation, route }) {
   const { theme, type, radius, space } = useTheme();
   const { user, role } = useAuth();
   const isAdmin = role === "admin"; // test-mode notes are for admins only
+  // Amounts are stored in PKR; outside PKR the receipt also shows what was charged.
+  const converted = useRegion().currency !== "PKR";
   const { donationId, justPaid, notified } = route.params || {};
   const [receipt, setReceipt] = useState(route.params?.receipt || null);
   const [donation, setDonation] = useState(null);
@@ -81,6 +84,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
       message:
         `Donation receipt ${receipt.receipt_number}\n` +
         `Amount: ${formatRs(receipt.amount)}\n` +
+        (converted ? `Charged as ${formatPkr(receipt.amount)}\n` : "") +
         `For: ${receipt.campaign_title || "General fund"}\n` +
         `Date: ${formatDateTime(receipt.paid_at)}\n` +
         `Paid with: ${receipt.method_label}\n` +
@@ -119,6 +123,9 @@ export default function DonationReceiptScreen({ navigation, route }) {
               <View style={styles.flex}>
                 <Badge status={donation.status} />
                 <Text style={[type.h2, { color: theme.text, marginTop: space.xs }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatRs(donation.amount)}</Text>
+                {converted ? (
+                  <Text style={[type.caption, { color: theme.textSecondary }]}>{formatPkr(donation.amount)}</Text>
+                ) : null}
               </View>
             </View>
             <View style={[styles.divider, { borderColor: theme.border }]} />
@@ -194,6 +201,9 @@ export default function DonationReceiptScreen({ navigation, route }) {
           </View>
           <Text style={[type.h3, { color: theme.text, marginTop: space.sm }]} selectable>{receipt.receipt_number}</Text>
           <Text style={[type.display, { color: theme.primary, marginTop: space.xs }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatRs(receipt.amount)}</Text>
+          {converted ? (
+            <Text style={[type.small, { color: theme.textSecondary }]} selectable>Charged as {formatPkr(receipt.amount)}</Text>
+          ) : null}
 
           {/* Perforated edge */}
           <View style={styles.perforation}>

@@ -1,7 +1,8 @@
 'use strict';
 // (1) OCR parser parity: src/ondevice/ocr/parse.js against the golden corpus
 // produced by app.py's own functions (365 cases), plus the document pipeline
-// (ocr/document.js) end to end with a mocked native module.
+// (ocr/document.js) end to end with a mocked native module, and the
+// month-first date order (US) next to the default day-first one.
 const path = require('path');
 const { Suite, canon, importSrc, readJson } = require('../lib/util');
 
@@ -72,6 +73,62 @@ module.exports = async function ocrSuite() {
   }
   s.notes = Object.entries(byKind).map(([k, v]) => `${k} ${v.pass}/${v.total}`).join(', ');
 
+  // ── date order: an explicit 'dmy' (or empty opts) is the golden default ──
+  {
+    let same = 0;
+    let total = 0;
+    for (const c of corpus) {
+      let got;
+      if (c.kind === 'parse_date') got = [P.parseDate(c.input, {}), P.parseDate(c.input, { dateOrder: 'dmy' })];
+      else if (c.kind === 'doc') {
+        got = [{}, { dateOrder: 'dmy' }].map((o) => {
+          const st = P.extractStructured(c.input, o);
+          return { structured: st, summary: P.buildSummary(st, c.input.length) };
+        });
+      } else continue;
+      total++;
+      if (got.every((g) => canon(g) === canon(c.expected))) same++;
+    }
+    s.check('dmy option keeps every golden parse_date/doc result', same === total && total > 0, `${same}/${total}`);
+  }
+
+  // ── month first (US): mirrors app.py parse_date(text, month_first=True) ──
+  const mdyCases = [
+    ['03/04/2026', '2026-03-04', '2026-04-03'],
+    ['03-04-26', '2026-03-04', '2026-04-03'],
+    ['12.01.2026', '2026-12-01', '2026-01-12'],
+    ['25/04/2026', '2026-04-25', '2026-04-25'], // month first impossible: swapped
+    ['04/25/2026', '2026-04-25', '2026-04-25'], // day first impossible: swapped
+    ['13/13/2026', null, null],
+    ['12 Mar 2026', '2026-03-12', '2026-03-12'],
+    ['March 4, 2026', '2026-03-04', '2026-03-04'],
+    ['2026-03-04', '2026-03-04', '2026-03-04'],
+    ['Visit 02/03/2026, next 05/06/2026', '2026-02-03', '2026-03-02'],
+  ];
+  for (const [text, mdy, dmy] of mdyCases) {
+    const a = P.parseDate(text, { monthFirst: true });
+    const b = P.parseDate(text, { dateOrder: 'mdy' });
+    const d = P.parseDate(text);
+    s.check(`parseDate mdy "${text}"`, a === mdy && b === mdy && d === dmy, JSON.stringify({ a, b, d }));
+  }
+  {
+    const lines = ['Pet Name: Bruno', 'Date of visit: 03/04/2026', 'Follow-up: 03/18/2026'];
+    const us = P.extractStructured(lines, { dateOrder: 'mdy' });
+    const pk = P.extractStructured(lines);
+    s.check('extractStructured mdy reads labelled dates month first',
+      us.visit_date === '2026-03-04' && us.follow_up_date === '2026-03-18', canon(us));
+    s.check('extractStructured default reads them day first',
+      pk.visit_date === '2026-04-03' && pk.follow_up_date === '2026-03-18', canon(pk));
+    const free = ['Bruno checkup', 'Seen on 06/07/2026'];
+    s.check('extractStructured mdy: unlabelled visit date too',
+      P.extractStructured(free, { monthFirst: true }).visit_date === '2026-06-07'
+      && P.extractStructured(free).visit_date === '2026-07-06');
+    const pages = [{ lines, confidence: 1.0, source: 'text_layer' }];
+    s.check('assembleResult passes the date order on',
+      P.assembleResult(pages, false, { dateOrder: 'mdy' }).structured.visit_date === '2026-03-04'
+      && P.assembleResult(pages, false).structured.visit_date === '2026-04-03');
+  }
+
   // ── document pipeline with a mocked module (same inputs as doc_full) ──
   for (const c of corpus.filter((x) => x.kind === 'doc_full')) {
     const inp = c.input;
@@ -137,6 +194,22 @@ module.exports = async function ocrSuite() {
     const tall = mlkit[0][0];
     s.check('mlkit boxes are scaled to RapidOCR height', Math.abs((tall[3][1] - tall[0][1]) - 6.25) < 1e-9
       && Math.abs((tall[0][1] + tall[3][1]) / 2 - 2.5) < 1e-9 && tall[1][0] === 10 && vision[0][0][3][1] === 5);
+  }
+  {
+    // runDocument forwards the date order (opts) to the parser.
+    const box = (y) => [[0, y], [300, y], [300, y + 20], [0, y + 20]];
+    const native = {
+      recognizeText: async () => ({
+        lines: [
+          { text: 'Pet Name: Bruno', confidence: 0.9, corners: box(0) },
+          { text: 'Date of visit: 03/04/2026', confidence: 0.9, corners: box(40) },
+        ],
+      }),
+    };
+    const us = await runDocument({ native }, 'file:///a.jpg', 'image/jpeg', { dateOrder: 'mdy' });
+    const pk = await runDocument({ native }, 'file:///a.jpg', 'image/jpeg');
+    s.check('runDocument mdy -> 4 March', us.ok && us.result.structured.visit_date === '2026-03-04', canon(us).slice(0, 200));
+    s.check('runDocument default -> 3 April', pk.ok && pk.result.structured.visit_date === '2026-04-03', canon(pk).slice(0, 200));
   }
   s.check('isPdfInput', isPdfInput('content://x', 'application/pdf') && isPdfInput('file:///a/b.PDF', '')
     && !isPdfInput('file:///a.jpg', 'image/jpeg'));

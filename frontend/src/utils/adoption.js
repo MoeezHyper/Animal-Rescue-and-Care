@@ -2,6 +2,7 @@
 import React from 'react';
 import { Text, TouchableOpacity, StyleSheet, Alert, Linking } from 'react-native';
 import { PetFace } from '../ui/PetFace';
+import { telUri } from './phone';
 
 export const MAX_ADOPTION_IMAGES = 5;
 
@@ -125,9 +126,10 @@ export const formatDate = (iso) => {
 };
 
 export const callPhone = (phone) => {
-  const tel = String(phone || '').replace(/[^0-9+]/g, '');
-  if (!tel) return;
-  Linking.openURL(`tel:${tel}`).catch(() => Alert.alert('Phone', phone));
+  // telUri drops the "(0)" in '+44 (0)20 ...', which can't be dialled from abroad.
+  const uri = telUri(phone);
+  if (!uri) return;
+  Linking.openURL(uri).catch(() => Alert.alert('Phone', phone));
 };
 
 export function Chip({ label, active, onPress, theme, style }) {

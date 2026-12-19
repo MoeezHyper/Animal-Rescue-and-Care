@@ -60,6 +60,7 @@ import DonationManageScreen from "../screens/donations/DonationManageScreen";
 import CampaignFormScreen from "../screens/donations/CampaignFormScreen";
 import ProfileScreen from "../screens/ProfileScreen";
 import AppInfoScreen from "../screens/settings/AppInfoScreen";
+import RegionScreen from "../screens/settings/RegionScreen";
 import NotificationsScreen from "../screens/NotificationsScreen";
 
 const Tab = createBottomTabNavigator();
@@ -141,13 +142,14 @@ function AdoptionStack() {
   );
 }
 
-// Profile tab: profile + "About & updates".
+// Profile tab: profile + "About & updates" + "Region".
 function ProfileStack() {
   const t = useTransitions();
   return (
     <Stack.Navigator screenOptions={t.stack}>
       <Stack.Screen name="ProfileHome" component={ProfileScreen} />
       <Stack.Screen name="AppInfo" component={AppInfoScreen} />
+      <Stack.Screen name="Region" component={RegionScreen} />
     </Stack.Navigator>
   );
 }

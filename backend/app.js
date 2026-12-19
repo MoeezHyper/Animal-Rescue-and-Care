@@ -54,7 +54,8 @@ app.use(helmet());
 app.use(cors({
   origin: corsOrigins.length === 0 || corsOrigins.includes('*') ? '*' : corsOrigins,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  // X-Timezone / X-Region-Country / X-Currency / X-Currency-Rate: the app's Region (utils/region.js).
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Timezone', 'X-Region-Country', 'X-Currency', 'X-Currency-Rate'],
   // Lets Expo web read the rate-limit headers (native apps can anyway).
   exposedHeaders: ['Retry-After', 'RateLimit', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'RateLimit-Policy'],
 }));

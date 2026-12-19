@@ -28,12 +28,15 @@ import { formatRs } from "../utils/donationFormat";
 import { errorMessage } from "../utils/screenHelpers";
 import { useCachedQuery } from "../hooks/useCachedQuery";
 import { qk, TTL } from "../utils/queryKeys";
+import { useRegion } from "../hooks/useRegion";
 
 const EMPTY_LIST = [];
 
 // Module 12 - campaign list (entry point of the Donate tab / Donate tile).
 export default function DonationScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
+  // Re-renders on a currency change; outside Pakistan "rupee" reads oddly.
+  const { isPakistan } = useRegion();
   const { role } = useAuth();
   const isStaff = role === "ngo" || role === "admin";
   const [showPast, setShowPast] = useState(false);
@@ -114,7 +117,7 @@ export default function DonationScreen({ navigation }) {
         title="Donate"
         emoji="💝"
         tone="peach"
-        subtitle="Every rupee helps an animal in need"
+        subtitle={isPakistan ? "Every rupee helps an animal in need" : "Every bit helps an animal in need"}
       />
 
       <FadeInView delay={40} style={styles.topActions}>

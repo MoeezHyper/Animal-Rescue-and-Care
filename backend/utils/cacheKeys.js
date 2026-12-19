@@ -23,13 +23,16 @@ const keys = {
   vetUser: (id) => `vets:user:${id}`,
   vetDetail: (id) => `vets:detail:${id}`,
   vetAvailability: (id) => `vets:avail:${id}`,
+  vetTimeZone: (id) => `vets:tz:${id}`,
   campaignList: (status, today) => `donations:campaigns:${status}:${today}`,
   campaignDetail: (id) => `donations:campaign:${id}`,
   donationStaff: (what, role) => `donations:staff:${what}:${role}`,
   adoptionList: (params) => `adoptions:list:${JSON.stringify(params)}`,
   adminOverview: () => 'admin:health_overview',
   rescuers: () => 'reports:rescuers',
-  notifications: (userId, role, sinceKey, limit) => `notif:${userId}:${role}:${sinceKey || 'default'}:${limit}`,
+  // variant: the viewer's region (utils/region.regionVariant); without it the old key.
+  notifications: (userId, role, sinceKey, limit, variant) =>
+    `notif:${userId}:${role}:${sinceKey || 'default'}:${limit}${variant ? `:${variant}` : ''}`,
 };
 
 /** A user's cached auth profile (role changes must take effect at once). */
@@ -43,6 +46,7 @@ const invalidateVets = (vetId) => {
     cache.invalidate(keys.vetUser(vetId));
     cache.invalidate(keys.vetDetail(vetId));
     cache.invalidate(keys.vetAvailability(vetId));
+    cache.invalidate(keys.vetTimeZone(vetId));
   }
 };
 

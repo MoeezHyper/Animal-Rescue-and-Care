@@ -21,6 +21,7 @@ import { formatRs, formatRsShort, formatDate, methodLabel } from "../../utils/do
 import { errorMessage } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
+import { useRegion } from "../../hooks/useRegion";
 
 // Icon bubble per donation status.
 const STATUS_ICON = {
@@ -33,6 +34,7 @@ const STATUS_ICON = {
 // One history row; memoised so pull-to-refresh doesn't re-render every card.
 const DonationRow = memo(function DonationRow({ donation: d, index, onOpen }) {
   const { theme, type } = useTheme();
+  useRegion(); // re-render when the currency changes (Settings > Region)
   const s = STATUS_ICON[d.status] || { icon: "ellipse-outline", tone: "sky" };
   const p = theme.pastel[s.tone];
   const forWhat = d.campaign?.title || d.purpose || "General fund";
@@ -77,6 +79,8 @@ const EMPTY_LIST = [];
 
 export default function MyDonationsScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
+  // Re-renders on a currency change; outside Pakistan "rupee" reads oddly.
+  const { isPakistan } = useRegion();
   const pad = useScreenPadding();
   // Cached; refetched when stale on focus and right after a new donation.
   const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
@@ -157,7 +161,7 @@ export default function MyDonationsScreen({ navigation }) {
             mascot="heart"
             tone="peach"
             title="No donations yet"
-            message="You haven't donated yet. Every rupee helps an animal in need."
+            message={`You haven't donated yet. ${isPakistan ? "Every rupee helps" : "Every bit helps"} an animal in need.`}
             action={{ label: "Donate now", icon: "heart", onPress: () => navigation.navigate("Donation") }}
           />
         )}

@@ -56,9 +56,9 @@ const startHarness = async () => {
   // A user may carry its own `token` (e.g. jwtFor(user)); default "tok-<id>".
   const auth = (user) => ({ Authorization: `Bearer ${user.token || `tok-${user.id}`}` });
 
-  /** POST multipart/JSON as `user` (a users row). Returns { status, body }. */
-  const post = async (url, body, user) => {
-    const headers = auth(user);
+  /** POST multipart/JSON as `user` (a users row), plus optional extra headers. Returns { status, body }. */
+  const post = async (url, body, user, extra = {}) => {
+    const headers = { ...auth(user), ...extra };
     const init = { method: 'POST', headers };
     if (body instanceof FormData) init.body = body;
     else if (body !== undefined) {
@@ -69,16 +69,16 @@ const startHarness = async () => {
     return { status: res.status, body: await res.json().catch(() => null) };
   };
 
-  /** GET as `user` (a users row; omit for no token). Returns { status, body }. */
-  const get = async (url, user) => {
-    const headers = user ? auth(user) : {};
+  /** GET as `user` (a users row; omit for no token), plus optional extra headers. Returns { status, body }. */
+  const get = async (url, user, extra = {}) => {
+    const headers = { ...(user ? auth(user) : {}), ...extra };
     const res = await fetch(base + url, { headers });
     return { status: res.status, body: await res.json().catch(() => null) };
   };
 
-  /** Any method with an optional JSON body as `user` (omit for no token). Returns { status, body }. */
-  const send = async (method, url, body, user) => {
-    const headers = user ? auth(user) : {};
+  /** Any method with an optional JSON body as `user` (omit for no token), plus optional extra headers. Returns { status, body }. */
+  const send = async (method, url, body, user, extra = {}) => {
+    const headers = { ...(user ? auth(user) : {}), ...extra };
     const init = { method, headers };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
@@ -87,8 +87,8 @@ const startHarness = async () => {
     const res = await fetch(base + url, init);
     return { status: res.status, body: await res.json().catch(() => null) };
   };
-  const patch = (url, body, user) => send('PATCH', url, body, user);
-  const put = (url, body, user) => send('PUT', url, body, user);
+  const patch = (url, body, user, extra) => send('PATCH', url, body, user, extra);
+  const put = (url, body, user, extra) => send('PUT', url, body, user, extra);
 
   const close = async () => {
     await new Promise((r) => server.close(r));

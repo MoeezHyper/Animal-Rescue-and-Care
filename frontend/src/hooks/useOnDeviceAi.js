@@ -57,11 +57,11 @@ export const keepModelsWhile = async (task) => {
  *
  *   useOnDevicePrewarm({ feature: "breed", species: petType, uri: imageUri });
  *
- * feature: "breed" | "eye" | "emotion" | "document". species / mimeType: the
- * exact values the screen's scan passes. enabled: false pauses it (e.g. while
+ * feature: "breed" | "eye" | "emotion" | "document". species / mimeType /
+ * dateOrder (document: "mdy" or "dmy"): the exact values the screen's scan passes. enabled: false pauses it (e.g. while
  * another tab of the screen is shown).
  */
-export function useOnDevicePrewarm({ feature, species, uri, mimeType, enabled = true } = {}) {
+export function useOnDevicePrewarm({ feature, species, uri, mimeType, dateOrder, enabled = true } = {}) {
   const focused = useIsFocused();
   useEffect(() => {
     if (!focused || !enabled || !feature) return undefined;
@@ -70,7 +70,7 @@ export function useOnDevicePrewarm({ feature, species, uri, mimeType, enabled = 
     shouldRunOnDevice()
       .then((ok) => {
         if (!ok || stopped) return;
-        const result = loadOnDevice()?.prewarm?.({ feature, species, uri: uri || undefined, mimeType });
+        const result = loadOnDevice()?.prewarm?.({ feature, species, uri: uri || undefined, mimeType, dateOrder });
         cancel = typeof result === "function" ? result : null;
       })
       .catch(() => {});
@@ -84,7 +84,7 @@ export function useOnDevicePrewarm({ feature, species, uri, mimeType, enabled = 
         }
       }
     };
-  }, [focused, enabled, feature, species, uri, mimeType]);
+  }, [focused, enabled, feature, species, uri, mimeType, dateOrder]);
 }
 
 /** True when this build can run the AI models on the phone. */

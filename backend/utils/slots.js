@@ -1,13 +1,16 @@
 // Slot generation for vet appointments.
 //
 // Vet availability is stored as clinic-local wall-clock times (TIME columns).
-// The clinic time zone is Asia/Karachi, which is a fixed UTC+05:00 with no DST,
-// so a constant offset is exact and avoids depending on the server's TZ/ICU data.
+// The clinic time zone is the vet's own IANA zone (vet_profiles.time_zone, see
+// vetController.fetchVetTimeZone); Asia/Karachi is the default for every vet
+// without one. Every function below takes that zone as an optional last
+// argument. For Asia/Karachi (fixed UTC+05:00, no DST) the results are exactly
+// the old fixed-offset ones; other zones use utils/timeZone.js (Intl, DST aware).
 // Appointment instants are stored as TIMESTAMPTZ and compared in epoch ms.
+const tzUtil = require('./timeZone');
 
 const CLINIC_TZ = 'Asia/Karachi';
 const CLINIC_OFFSET_MINUTES = 5 * 60; // UTC+05:00
-const OFFSET_LABEL = '+05:00';
 const MIN = 60 * 1000;
 const DAY = 24 * 60 * MIN;
 
@@ -46,31 +49,23 @@ const dayOfWeek = (dateStr) => {
   return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
 };
 
-/** Clinic-local date + minutes → epoch ms. */
-const clinicToEpoch = (dateStr, minutes) => {
-  const p = parseDate(dateStr);
-  return Date.UTC(p.y, p.m - 1, p.d, 0, minutes) - CLINIC_OFFSET_MINUTES * MIN;
+/**
+ * Clinic-local date + minutes → epoch ms. null only when that wall time does not
+ * exist in `tz` (skipped by a DST change); never null for Asia/Karachi.
+ */
+const clinicToEpoch = (dateStr, minutes, tz = CLINIC_TZ) => tzUtil.zonedToEpoch(tz, dateStr, minutes);
+
+/** Epoch ms → { date: 'YYYY-MM-DD', minutes, seconds, ms } in clinic-local time. */
+const epochToClinic = (ms, tz = CLINIC_TZ) => {
+  const { date, minutes, seconds, ms: millis } = tzUtil.partsIn(tz, ms);
+  return { date, minutes, seconds, ms: millis };
 };
 
-/** Epoch ms → { date: 'YYYY-MM-DD', minutes } in clinic-local time. */
-const epochToClinic = (ms) => {
-  const local = new Date(ms + CLINIC_OFFSET_MINUTES * MIN);
-  return {
-    date: `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}`,
-    minutes: local.getUTCHours() * 60 + local.getUTCMinutes(),
-    seconds: local.getUTCSeconds(),
-    ms: local.getUTCMilliseconds(),
-  };
-};
-
-/** Epoch ms → ISO string in clinic time with explicit offset, e.g. 2026-10-26T09:00:00+05:00 */
-const toClinicIso = (ms) => {
-  const local = new Date(ms + CLINIC_OFFSET_MINUTES * MIN);
-  return local.toISOString().slice(0, 19) + OFFSET_LABEL;
-};
+/** Epoch ms → ISO string in clinic time with the zone's offset, e.g. 2026-10-26T09:00:00+05:00 */
+const toClinicIso = (ms, tz = CLINIC_TZ) => tzUtil.toZonedIso(tz, ms);
 
 /** Today's date in the clinic time zone. */
-const clinicToday = (now = Date.now()) => epochToClinic(now).date;
+const clinicToday = (now = Date.now(), tz = CLINIC_TZ) => tzUtil.todayIn(tz, now);
 
 /** dateStr + n days → 'YYYY-MM-DD' */
 const addDays = (dateStr, n) => {
@@ -79,11 +74,8 @@ const addDays = (dateStr, n) => {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 };
 
-/** UTC range [start, end) covering one clinic-local day. */
-const clinicDayRange = (dateStr) => {
-  const start = clinicToEpoch(dateStr, 0);
-  return { start, end: start + DAY };
-};
+/** UTC range [start, end) covering one clinic-local day (23 or 25 hours on DST change days). */
+const clinicDayRange = (dateStr, tz = CLINIC_TZ) => tzUtil.dayRangeIn(tz, dateStr);
 
 const toMs = (value) => (value instanceof Date ? value.getTime() : new Date(value).getTime());
 
@@ -92,12 +84,15 @@ const toMs = (value) => (value instanceof Date ? value.getTime() : new Date(valu
  * @param {string} dateStr               'YYYY-MM-DD' (clinic-local)
  * @param {Array}  availability          rows { day_of_week, start_time, end_time, slot_minutes }
  * @param {Array}  appointments          active rows { id, appointment_date, duration_minutes }
- * @param {object} opts                  { now: epoch ms, excludeId: appointment id to ignore }
- * @returns {Array} [{ start, end, time, slot_minutes }]  start/end are ISO strings with +05:00
+ * @param {object} opts                  { now: epoch ms, excludeId: appointment id to ignore,
+ *                                         timeZone: the vet's IANA zone (default Asia/Karachi) }
+ * @returns {Array} [{ start, end, time, slot_minutes }]  start/end are ISO strings with the
+ *                                       zone's offset at that instant (+05:00 for Karachi)
  */
 const generateSlots = (dateStr, availability = [], appointments = [], opts = {}) => {
   if (!isValidDate(dateStr)) return [];
   const now = opts.now ?? Date.now();
+  const tz = opts.timeZone || CLINIC_TZ;
   const dow = dayOfWeek(dateStr);
 
   const busy = appointments
@@ -118,13 +113,20 @@ const generateSlots = (dateStr, availability = [], appointments = [], opts = {})
     if (from === null || to === null || to <= from || step <= 0) continue;
 
     for (let t = from; t + step <= to; t += step) {
-      const start = clinicToEpoch(dateStr, t);
+      const start = clinicToEpoch(dateStr, t, tz);
+      // A wall time skipped by a DST change is not a slot (start, or end inside the gap).
+      if (start === null) continue;
       const end = start + step * MIN;
+      if (
+        t + step < 24 * 60
+        && tzUtil.offsetMinutesAt(tz, start) !== tzUtil.offsetMinutesAt(tz, end)
+        && clinicToEpoch(dateStr, t + step, tz) === null
+      ) continue;
       if (start <= now) continue; // already started / in the past
-      if (seen.has(start)) continue;
+      if (seen.has(start)) continue; // the repeated hour when clocks go back
       if (busy.some((b) => b.start < end && start < b.end)) continue; // overlaps a booking
       seen.add(start);
-      slots.push({ start: toClinicIso(start), end: toClinicIso(end), time: formatTime(t), slot_minutes: step, _ms: start });
+      slots.push({ start: toClinicIso(start, tz), end: toClinicIso(end, tz), time: formatTime(t), slot_minutes: step, _ms: start });
     }
   }
   slots.sort((a, b) => a._ms - b._ms);
@@ -140,7 +142,7 @@ const findFreeSlot = (requested, availability, appointments, opts = {}) => {
   if (!Number.isFinite(ms)) return { ok: false, reason: 'Invalid appointment date' };
   const now = opts.now ?? Date.now();
   if (ms <= now) return { ok: false, reason: 'That time is in the past' };
-  const { date } = epochToClinic(ms);
+  const { date } = epochToClinic(ms, opts.timeZone || CLINIC_TZ);
   const slot = generateSlots(date, availability, appointments, opts).find((s) => toMs(s.start) === ms);
   if (!slot) return { ok: false, reason: 'That time is not an available slot for this vet' };
   return { ok: true, slot, date };

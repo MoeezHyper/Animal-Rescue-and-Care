@@ -4,6 +4,8 @@ const { fail, handleError } = require('../utils/http');
 const { isUuid, cleanText, clampInt } = require('../utils/validation');
 const cache = require('../utils/cache');
 const { TTL, keys } = require('../utils/cacheKeys');
+const caps = require('../utils/schemaCaps');
+const { knownCountry, isCountryCode } = require('../utils/region');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module 8 - Street Animal Reporting & Rescue Coordination
@@ -41,6 +43,47 @@ const MAX_OFFSET = 10000;
 
 const isStaff = (role) => role === 'ngo' || role === 'admin';
 const clean = (v, max = MAX_TEXT) => cleanText(v, max);
+
+// ── Report country (migration 006: street_reports.country_code) ──────────────
+// NULL = unknown (old rows, old app builds): such reports are visible to every
+// NGO. Until the migration is run nothing is stored or filtered.
+
+/** Where the animal is: the device's reverse geocode, else the reporter's region, else null. */
+const reportCountryOf = (req) => {
+  const fromBody = String(req.body?.country_code ?? '').trim().toUpperCase();
+  if (isCountryCode(fromBody)) return fromBody;
+  return knownCountry(req);
+};
+
+/**
+ * Staff asked for ?country=mine: { supported, country, apply } where apply adds
+ * "my country or no country" to a query. supported = migration 006 is (or may
+ * be) applied; apply is null when nothing should be filtered.
+ */
+const countryScope = async (req) => {
+  const country = knownCountry(req);
+  const supported = (await caps.has('reportCountry')) !== false;
+  const wanted = isStaff(req.user.role) && req.query?.country === 'mine';
+  const apply = supported && wanted && country
+    ? (query) => query.or(`country_code.is.null,country_code.eq.${country}`)
+    : null;
+  return { supported, country, apply };
+};
+
+/** Run `build(apply)` with the country filter; on a missing column (migration rolled back) run it unfiltered. */
+const withCountryFilter = async (scope, build) => {
+  if (scope.apply) {
+    try {
+      return await build(scope.apply);
+    } catch (err) {
+      if (!caps.isMissingSchema(err)) throw err;
+      caps.markMissing('reportCountry');
+      scope.supported = false;
+      scope.apply = null;
+    }
+  }
+  return build(null);
+};
 
 // Parse a coordinate; returns undefined when absent, NaN when invalid.
 const parseCoord = (v, min, max) => {
@@ -137,21 +180,30 @@ const createReport = async (req, res) => {
       image_url = result.secure_url;
     }
 
-    const { data, error } = await supabase
-      .from('street_reports')
-      .insert({
-        reporter_id: req.user.id,
-        species,
-        description,
-        animal_condition,
-        urgency,
-        latitude: latitude ?? null,
-        longitude: longitude ?? null,
-        address,
-        image_url,
-      })
-      .select(REPORT_SELECT)
-      .single();
+    const row = {
+      reporter_id: req.user.id,
+      species,
+      description,
+      animal_condition,
+      urgency,
+      latitude: latitude ?? null,
+      longitude: longitude ?? null,
+      address,
+      image_url,
+    };
+    const insert = (values) => supabase.from('street_reports').insert(values).select(REPORT_SELECT).single();
+    // The country is only sent when known and the column exists (migration 006).
+    const country_code = reportCountryOf(req);
+    let result = null;
+    if (country_code && (await caps.has('reportCountry')) !== false) {
+      result = await insert({ ...row, country_code });
+      if (result.error && caps.isMissingSchema(result.error)) {
+        caps.markMissing('reportCountry');
+        result = null;
+      }
+    }
+    if (!result) result = await insert(row);
+    const { data, error } = result;
     if (error) {
       removeStoredFile(image_url, { prefix: 'reports/', label: 'Report image' });
       throw error;
@@ -206,23 +258,32 @@ const getReports = async (req, res) => {
     if (sort === 'distance' && !origin) sort = staff && !mine ? 'urgency' : 'newest';
     const jsSort = sort !== 'newest';
 
-    let query = supabase
-      .from('street_reports')
-      .select(REPORT_SELECT, { count: 'exact' })
-      .order('created_at', { ascending: false });
+    const scope = await countryScope(req);
+    const run = async (applyCountry) => {
+      let query = supabase
+        .from('street_reports')
+        .select(REPORT_SELECT, { count: 'exact' })
+        .order('created_at', { ascending: false });
 
-    if (mine) query = query.eq('reporter_id', req.user.id);
-    if (statusList.length) query = query.in('status', statusList);
-    if (urgencyList.length) query = query.in('urgency', urgencyList);
-    if (staff && q.assigned === 'me') query = query.eq('assigned_to', req.user.id);
-    if (staff && q.assigned === 'unassigned') query = query.is('assigned_to', null);
+      if (mine) query = query.eq('reporter_id', req.user.id);
+      if (statusList.length) query = query.in('status', statusList);
+      if (urgencyList.length) query = query.in('urgency', urgencyList);
+      if (staff && q.assigned === 'me') query = query.eq('assigned_to', req.user.id);
+      if (staff && q.assigned === 'unassigned') query = query.is('assigned_to', null);
+      if (applyCountry) query = applyCountry(query);
 
-    query = jsSort ? query.range(0, SORT_WINDOW - 1) : query.range(offset, offset + limit - 1);
+      query = jsSort ? query.range(0, SORT_WINDOW - 1) : query.range(offset, offset + limit - 1);
 
-    const { data, error, count } = await query;
+      const out = await query;
+      if (out.error && out.error.code !== 'PGRST103') throw out.error;
+      return out;
+    };
+    const { data, error, count } = await withCountryFilter(scope, run);
+    const country_filter = { supported: scope.supported, country: scope.country };
     // Offset past the last row: an empty page, not an error.
-    if (error?.code === 'PGRST103') return res.json({ success: true, reports: [], total: count ?? 0, limit, offset, sort });
-    if (error) throw error;
+    if (error?.code === 'PGRST103') {
+      return res.json({ success: true, reports: [], total: count ?? 0, limit, offset, sort, country_filter });
+    }
 
     let reports = data || [];
     if (origin) {
@@ -248,30 +309,40 @@ const getReports = async (req, res) => {
       reports = [...reports].sort(sort === 'distance' ? byDistance : byUrgency).slice(offset, offset + limit);
     }
 
-    res.json({ success: true, reports, total: count ?? reports.length, limit, offset, sort });
+    res.json({ success: true, reports, total: count ?? reports.length, limit, offset, sort, country_filter });
   } catch (err) {
     handleError(res, err, 'getReports');
   }
 };
 
 // ── GET /api/reports/stats ───────────────────────────────────────────────────
+// Query: country=mine (staff) counts only reports from the caller's country
+// plus reports with no country, like GET /api/reports.
 const getReportStats = async (req, res) => {
   try {
     // Exact counts (not a row fetch) so totals stay right past PostgREST's row cap.
     const scoped = !isStaff(req.user.role) && req.user.role !== 'vet';
-    const countWhere = (apply) => {
-      let query = supabase.from('street_reports').select('id', { count: 'exact', head: true });
-      if (scoped) query = query.eq('reporter_id', req.user.id);
-      return apply(query).then(({ count, error }) => {
-        if (error) throw error;
-        return count || 0;
-      });
+    // Only staff asking for it pay for the capability check.
+    const scope = isStaff(req.user.role) && req.query?.country === 'mine'
+      ? await countryScope(req)
+      : { apply: null };
+    const countAll = (applyCountry) => {
+      const countWhere = (apply) => {
+        let query = supabase.from('street_reports').select('id', { count: 'exact', head: true });
+        if (scoped) query = query.eq('reporter_id', req.user.id);
+        if (applyCountry) query = applyCountry(query);
+        return apply(query).then(({ count, error }) => {
+          if (error) throw error;
+          return count || 0;
+        });
+      };
+      return Promise.all([
+        countWhere((q) => q),
+        countWhere((q) => q.eq('assigned_to', req.user.id).in('status', ['pending', 'in_progress'])),
+        ...STATUSES.map((status) => countWhere((q) => q.eq('status', status))),
+      ]);
     };
-    const [total, assignedToMe, ...byStatus] = await Promise.all([
-      countWhere((q) => q),
-      countWhere((q) => q.eq('assigned_to', req.user.id).in('status', ['pending', 'in_progress'])),
-      ...STATUSES.map((status) => countWhere((q) => q.eq('status', status))),
-    ]);
+    const [total, assignedToMe, ...byStatus] = await withCountryFilter(scope, countAll);
     const counts = { pending: 0, in_progress: 0, resolved: 0, closed: 0, total, assigned_to_me: assignedToMe };
     STATUSES.forEach((status, i) => { counts[status] = byStatus[i]; });
     res.json({ success: true, counts });

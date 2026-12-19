@@ -7,6 +7,8 @@ const { fail, handleError } = require('../utils/http');
 const { isUuid } = require('../utils/validation');
 const cache = require('../utils/cache');
 const { TTL, keys, invalidateVets } = require('../utils/cacheKeys');
+const caps = require('../utils/schemaCaps');
+const { DEFAULT_TZ, isValidTimeZone } = require('../utils/timeZone');
 
 const PROFILE_FIELDS = ['specialization', 'clinic_name', 'clinic_address', 'phone', 'bio', 'experience_years', 'consultation_fee'];
 const MAX_DAYS = 31;
@@ -48,6 +50,42 @@ const loadAvailability = async (vetId) => {
 const fetchAvailability = (vetId, { fresh = false } = {}) =>
   fresh ? loadAvailability(vetId) : cache.getOrLoad(keys.vetAvailability(vetId), TTL.VETS, () => loadAvailability(vetId));
 
+// ─── The vet's own time zone (vet_profiles.time_zone, migration 006) ─────────
+// NULL, not migrated yet, or not a valid zone → Asia/Karachi, as before 006.
+
+/**
+ * The time zone stored for a vet: { supported, zone }. supported is false while
+ * migration 006 has not been run (zone is then always null). Throws on other errors.
+ */
+const readStoredTimeZone = async (vetId) => {
+  if ((await caps.has('vetTimeZone')) === false) return { supported: false, zone: null };
+  const { data, error } = await supabase.from('vet_profiles')
+    .select('time_zone').eq('user_id', vetId).maybeSingle();
+  if (error) {
+    if (caps.isMissingSchema(error)) {
+      caps.markMissing('vetTimeZone');
+      return { supported: false, zone: null };
+    }
+    throw error;
+  }
+  return { supported: true, zone: isValidTimeZone(data?.time_zone) ? data.time_zone : null };
+};
+
+/** A vet's IANA time zone for slots and bookings (cached; Asia/Karachi when none is saved). */
+const fetchVetTimeZone = async (vetId) => {
+  if (!isUuid(vetId)) return DEFAULT_TZ;
+  if ((await caps.has('vetTimeZone')) === false) return DEFAULT_TZ;
+  return cache.getOrLoad(keys.vetTimeZone(vetId), TTL.VETS, async () => (await readStoredTimeZone(vetId)).zone || DEFAULT_TZ);
+};
+
+/** Optional body.time_zone → { zone } (null when absent) or { error }. */
+const timeZoneFromBody = (body) => {
+  const v = body?.time_zone;
+  if (v === undefined || v === null || v === '') return { zone: null };
+  if (typeof v !== 'string' || !isValidTimeZone(v.trim())) return { error: 'Choose a valid time zone.' };
+  return { zone: v.trim() };
+};
+
 const fetchVetUser = async (id) => {
   if (!isUuid(id)) return null;
   return cache.getOrLoad(keys.vetUser(id), TTL.VETS, async () => {
@@ -66,6 +104,8 @@ const shapeVet = (u, profile, hasAvailability) => ({
   ...Object.fromEntries(PROFILE_FIELDS.map((k) => [k, profile?.[k] ?? null])),
   has_profile: Boolean(profile),
   has_availability: Boolean(hasAvailability),
+  // The zone the vet's weekly hours are in (Asia/Karachi until the vet saves one).
+  time_zone: isValidTimeZone(profile?.time_zone) ? profile.time_zone : DEFAULT_TZ,
 });
 
 /** The whole vet directory, shaped and sorted (bookable vets first, then by name). */
@@ -121,7 +161,7 @@ const getVet = async (req, res) => {
       return { ...shapeVet(user, profile, availability.length > 0), availability };
     });
     if (!vet) return fail(res, 404, 'Vet not found');
-    res.json({ success: true, vet, timezone: CLINIC_TZ });
+    res.json({ success: true, vet, timezone: vet.time_zone || CLINIC_TZ });
   } catch (err) {
     handleError(res, err, 'getVet');
   }
@@ -131,14 +171,16 @@ const getVet = async (req, res) => {
 const getSlots = async (req, res) => {
   try {
     // The schedule read doesn't depend on the role check: run both at once.
-    const [user, availability] = await Promise.all([
+    // Dates and times are in the vet's own zone (date keys are vet-local dates).
+    const [user, availability, tz] = await Promise.all([
       fetchVetUser(req.params.id),
       isUuid(req.params.id) ? fetchAvailability(req.params.id) : [],
+      fetchVetTimeZone(req.params.id),
     ]);
     if (!user) return fail(res, 404, 'Vet not found');
 
     const now = Date.now();
-    const today = clinicToday(now);
+    const today = clinicToday(now, tz);
     const single = req.query.date !== undefined;
     const startDate = single ? req.query.date : (req.query.from || today);
     if (!isValidDate(startDate)) return fail(res, 400, 'date must be YYYY-MM-DD');
@@ -153,17 +195,17 @@ const getSlots = async (req, res) => {
     // Nothing to compute for past dates or vets without a schedule.
     const relevant = dates.filter((d) => d >= today);
     const appointments = availability.length && relevant.length
-      ? await fetchActiveAppointments(user.id, clinicDayRange(relevant[0]).start, clinicDayRange(relevant[relevant.length - 1]).end)
+      ? await fetchActiveAppointments(user.id, clinicDayRange(relevant[0], tz).start, clinicDayRange(relevant[relevant.length - 1], tz).end)
       : [];
 
     const result = dates.map((date) => ({
       date,
       day_of_week: dayOfWeek(date),
-      slots: date < today ? [] : generateSlots(date, availability, appointments, { now }),
+      slots: date < today ? [] : generateSlots(date, availability, appointments, { now, timeZone: tz }),
     }));
 
-    if (single) return res.json({ success: true, timezone: CLINIC_TZ, date: startDate, slots: result[0].slots });
-    res.json({ success: true, timezone: CLINIC_TZ, days: result });
+    if (single) return res.json({ success: true, timezone: tz, date: startDate, slots: result[0].slots });
+    res.json({ success: true, timezone: tz, days: result });
   } catch (err) {
     handleError(res, err, 'getSlots');
   }
@@ -183,7 +225,8 @@ const validateProfile = (body = {}) => {
     if (v.length > max) return { error: `${field} is too long (max ${max} characters)` };
     updates[field] = v || null;
   }
-  if (updates.phone && !/^[+\d][\d\s()-]{4,19}$/.test(updates.phone)) return { error: 'phone looks invalid' };
+  // Also accepts US formats like (555) 123-4567 and 555.123.4567.
+  if (updates.phone && !/^[+\d(][\d\s().-]{4,24}$/.test(updates.phone)) return { error: 'phone looks invalid' };
 
   if (body.experience_years !== undefined) {
     if (body.experience_years === null || body.experience_years === '') updates.experience_years = null;
@@ -209,7 +252,9 @@ const getMyProfile = async (req, res) => {
   try {
     const { data, error } = await supabase.from('vet_profiles').select('*').eq('user_id', req.user.id).maybeSingle();
     if (error) throw error;
-    res.json({ success: true, profile: data || { user_id: req.user.id, ...Object.fromEntries(PROFILE_FIELDS.map((k) => [k, null])) } });
+    // time_zone: null when none is saved yet or migration 006 has not been run.
+    const profile = data || { user_id: req.user.id, ...Object.fromEntries(PROFILE_FIELDS.map((k) => [k, null])) };
+    res.json({ success: true, profile: { ...profile, time_zone: isValidTimeZone(profile.time_zone) ? profile.time_zone : null } });
   } catch (err) {
     handleError(res, err, 'getMyProfile');
   }
@@ -220,9 +265,28 @@ const updateMyProfile = async (req, res) => {
   try {
     const { updates, error: vErr } = validateProfile(req.body);
     if (vErr) return fail(res, 400, vErr);
-    const { data, error } = await supabase.from('vet_profiles')
-      .upsert({ ...updates, user_id: req.user.id, updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
-      .select('*').single();
+    // The app sends the phone's zone on its own, so a zone this server can't
+    // read is ignored rather than blocking the profile save.
+    const { zone } = timeZoneFromBody(req.body);
+
+    const row = { ...updates, user_id: req.user.id, updated_at: new Date().toISOString() };
+    // The phone's zone is only a first guess: stored when the vet has no zone
+    // and no weekly hours yet. Hours set before then are in Pakistan time, and
+    // moving them is only done on the hours screen, where the zone is shown.
+    if (zone) {
+      const stored = await readStoredTimeZone(req.user.id);
+      if (stored.supported && !stored.zone) {
+        const hours = zone === DEFAULT_TZ ? [] : await fetchAvailability(req.user.id, { fresh: true });
+        if (!hours.length) row.time_zone = zone;
+      }
+    }
+    const save = () => supabase.from('vet_profiles').upsert(row, { onConflict: 'user_id' }).select('*').single();
+    let { data, error } = await save();
+    if (error && row.time_zone && caps.isMissingSchema(error)) {
+      caps.markMissing('vetTimeZone');
+      delete row.time_zone;
+      ({ data, error } = await save());
+    }
     if (error) throw error;
     invalidateVets(req.user.id);
     res.json({ success: true, profile: data });
@@ -231,22 +295,58 @@ const updateMyProfile = async (req, res) => {
   }
 };
 
+/** { timezone, time_zone_saved, time_zone_supported } for the vet's own hours screen. */
+const ownTimeZoneFields = ({ supported, zone }) => ({
+  timezone: zone || DEFAULT_TZ,
+  time_zone_saved: Boolean(zone),
+  time_zone_supported: Boolean(supported),
+});
+
 // GET /api/vets/me/availability
 const getMyAvailability = async (req, res) => {
   try {
-    res.json({ success: true, timezone: CLINIC_TZ, availability: await fetchAvailability(req.user.id) });
+    const [stored, availability] = await Promise.all([
+      readStoredTimeZone(req.user.id),
+      fetchAvailability(req.user.id),
+    ]);
+    res.json({ success: true, ...ownTimeZoneFields(stored), availability });
   } catch (err) {
     handleError(res, err, 'getMyAvailability');
   }
 };
 
-// PUT /api/vets/me/availability   body: { availability: [{ day_of_week, start_time, end_time, slot_minutes }] }
+/**
+ * Save the vet's time zone (creates the profile row if missing). Ignored while
+ * migration 006 has not been run. → { supported, zone }
+ */
+const saveVetTimeZone = async (vetId, zone) => {
+  if ((await caps.has('vetTimeZone')) === false) return { supported: false, zone: null };
+  const { error } = await supabase.from('vet_profiles')
+    .upsert({ user_id: vetId, time_zone: zone, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+  if (error) {
+    if (caps.isMissingSchema(error)) {
+      caps.markMissing('vetTimeZone');
+      return { supported: false, zone: null };
+    }
+    throw error;
+  }
+  return { supported: true, zone };
+};
+
+// PUT /api/vets/me/availability
+//   body: { availability: [{ day_of_week, start_time, end_time, slot_minutes }], time_zone? }
 // Replaces the whole weekly schedule. Existing appointments are not touched.
+// time_zone (optional, IANA name): the zone the hours are in.
 const updateMyAvailability = async (req, res) => {
   try {
     const input = Array.isArray(req.body) ? req.body : req.body?.availability;
     const { rows, error: vErr } = validateSchedule(input);
     if (vErr) return fail(res, 400, vErr);
+    const { zone, error: tzErr } = timeZoneFromBody(Array.isArray(req.body) ? {} : req.body);
+    if (tzErr) return fail(res, 400, tzErr);
+
+    // The zone first: if it can't be saved, the schedule is left as it was.
+    const savedZone = zone ? await saveVetTimeZone(req.user.id, zone) : null;
 
     const previous = await fetchAvailability(req.user.id, { fresh: true });
     const { error: delErr } = await supabase.from('vet_availability').delete().eq('vet_id', req.user.id);
@@ -266,7 +366,11 @@ const updateMyAvailability = async (req, res) => {
       }
     }
     invalidateVets(req.user.id);
-    res.json({ success: true, timezone: CLINIC_TZ, availability: await fetchAvailability(req.user.id, { fresh: true }) });
+    const [stored, availability] = await Promise.all([
+      savedZone && savedZone.supported ? savedZone : readStoredTimeZone(req.user.id),
+      fetchAvailability(req.user.id, { fresh: true }),
+    ]);
+    res.json({ success: true, ...ownTimeZoneFields(stored), availability });
   } catch (err) {
     // The delete may have gone through even if the insert failed.
     invalidateVets(req.user.id);
@@ -277,6 +381,6 @@ const updateMyAvailability = async (req, res) => {
 module.exports = {
   listVets, getVet, getSlots,
   getMyProfile, updateMyProfile, getMyAvailability, updateMyAvailability,
-  // shared with appointmentController
-  fetchAvailability, fetchActiveAppointments, validateProfile,
+  // shared with appointmentController / notificationController
+  fetchAvailability, fetchActiveAppointments, validateProfile, fetchVetTimeZone,
 };

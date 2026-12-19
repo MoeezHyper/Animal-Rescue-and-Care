@@ -18,6 +18,7 @@ import {
 import { DashboardHero, QuickActionTile, greetingFor } from "./DashboardKit";
 import { NotificationBell } from "../../components/NotificationBell";
 import { formatRs } from "../../utils/donationFormat";
+import { useRegion } from "../../hooks/useRegion";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { useStaleErrorToast } from "../../hooks/useStaleErrorToast";
 import { qk, TTL } from "../../utils/queryKeys";
@@ -40,6 +41,7 @@ const ALL_REPORTS = { status: "" };
 export default function AdminDashboardScreen({ navigation }) {
   const { theme, type, radius } = useTheme();
   const { user, role } = useAuth();
+  useRegion(); // re-render money after a currency change
   const [refreshing, setRefreshing] = useState(false);
   const mountedRef = useRef(true);
 

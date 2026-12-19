@@ -4,13 +4,29 @@ import { Ionicons } from "@expo/vector-icons";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { vetApi } from "../../api/index";
-import { Screen, ScreenHeader, Card, Button, Badge, Chip, IconButton, EmptyState, FullScreenLoader, FadeInView, PawIcon, useToast, enter, exitFade } from "../../ui";
+import { Screen, ScreenHeader, Card, Button, Badge, Chip, IconButton, EmptyState, FullScreenLoader, FadeInView, PawIcon, SelectField, useToast, enter, exitFade } from "../../ui";
 import { DAY_NAMES } from "../../utils/appointmentFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateVetQueries } from "../../utils/queryKeys";
+import { TIME_ZONES } from "../../utils/regionData";
+import { deviceTimeZone, gmtLabel, isValidTimeZone, zoneLabel } from "../../utils/timeZone";
 
 const SLOT_OPTIONS = [15, 20, 30, 45, 60];
 const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+const KARACHI = "Asia/Karachi";
+
+/** The phone's zone when it is a usable one, else Pakistan time. */
+const phoneZone = () => {
+  const tz = deviceTimeZone();
+  return tz && isValidTimeZone(tz) ? tz : KARACHI;
+};
+
+/** Picker text for a zone: "London (GMT+0)". */
+const zoneOption = (tz) => {
+  const known = TIME_ZONES.find((z) => z.id === tz);
+  const name = known ? known.label : zoneLabel(tz).replace(/ time$/, "");
+  return `${name} (${gmtLabel(tz)})`;
+};
 let keySeq = 0;
 const newKey = () => `r${++keySeq}`;
 
@@ -92,7 +108,17 @@ export default function VetAvailabilityScreen({ navigation }) {
   // The week as last loaded or saved; anything else is unsaved work.
   const savedRef = useRef(null);
   const dirtyRef = useRef(false);
-  dirtyRef.current = !loading && !loadError && savedRef.current !== null && snapshot(schedule) !== savedRef.current;
+  // The zone the hours are in. Only used when the server can store it
+  // (migration 006); otherwise the hours stay in Pakistan time as before.
+  const [tzSupported, setTzSupported] = useState(false);
+  const [timeZone, setTimeZone] = useState(KARACHI);
+  // true when the zone came from the phone (nothing saved yet).
+  const [tzFromPhone, setTzFromPhone] = useState(false);
+  // true when hours were set before any zone was saved: they are in Pakistan time.
+  const [tzLegacy, setTzLegacy] = useState(false);
+  const savedTzRef = useRef(KARACHI);
+  dirtyRef.current = !loading && !loadError && savedRef.current !== null
+    && (snapshot(schedule) !== savedRef.current || (tzSupported && timeZone !== savedTzRef.current));
 
   // Leaving with unsaved hours asks first (Back, swipe, tab).
   useEffect(() => navigation.addListener("beforeRemove", (e) => {
@@ -119,6 +145,17 @@ export default function VetAvailabilityScreen({ navigation }) {
         });
       }
       if (mounted.current) {
+        const supported = res.data.time_zone_supported === true;
+        const saved = res.data.time_zone_saved === true && isValidTimeZone(res.data.timezone);
+        // Hours saved before any zone are read in Pakistan time by the server, so
+        // show that. The phone's zone is only a first guess when there are no hours.
+        const legacy = supported && !saved && Object.keys(next).length > 0;
+        const tz = !supported || legacy ? KARACHI : saved ? res.data.timezone : phoneZone();
+        savedTzRef.current = tz;
+        setTzSupported(supported);
+        setTimeZone(tz);
+        setTzFromPhone(supported && !saved && !legacy);
+        setTzLegacy(legacy);
         savedRef.current = snapshot(next);
         setSchedule(next);
       }
@@ -177,13 +214,24 @@ export default function VetAvailabilityScreen({ navigation }) {
       slot_minutes: r.slot_minutes,
     })));
     const saved = snapshot(schedule);
+    const zone = timeZone;
     const doSave = async () => {
       inFlight.current = true;
       setSaving(true);
       try {
-        await vetApi.updateMyAvailability(availability);
+        // Every save says which zone the hours are in (when the server can store it).
+        const res = tzSupported
+          ? await vetApi.updateMyAvailability(availability, { time_zone: zone })
+          : await vetApi.updateMyAvailability(availability);
         invalidateVetQueries();
         savedRef.current = saved;
+        if (tzSupported) {
+          savedTzRef.current = zone;
+          if (mounted.current && res?.data?.time_zone_saved === true) {
+            setTzFromPhone(false);
+            setTzLegacy(false);
+          }
+        }
         toast.success(availability.length ? "Hours saved. Owners can book these slots now." : "All hours cleared. You won't get new bookings.");
       } catch (e) {
         Alert.alert("Couldn't save your hours", errorMessage(e));
@@ -217,6 +265,17 @@ export default function VetAvailabilityScreen({ navigation }) {
       </Screen>
     );
   }
+
+  const zoneOptions = TIME_ZONES.some((z) => z.id === timeZone)
+    ? TIME_ZONES.map((z) => z.id)
+    : [timeZone, ...TIME_ZONES.map((z) => z.id)];
+  const zoneLabels = zoneOptions.map(zoneOption);
+  const pickZone = (label) => {
+    const i = zoneLabels.indexOf(label);
+    if (i < 0) return;
+    setTimeZone(zoneOptions[i]);
+    setTzFromPhone(false);
+  };
 
   const openDays = DISPLAY_ORDER.filter((dow) => (schedule[dow] || []).length > 0);
   const weeklySlots = DISPLAY_ORDER.reduce((sum, dow) => sum + (schedule[dow] || []).reduce((s, r) => s + slotCount(r), 0), 0);
@@ -264,9 +323,31 @@ export default function VetAvailabilityScreen({ navigation }) {
         <View style={[styles.infoNote, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
           <Ionicons name="information-circle-outline" size={16} color={theme.textSecondary} />
           <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]}>
-            Weekly clinic hours in Pakistan time (24-hour HH:MM). Each range is split into bookable slots. Existing bookings are kept when you change hours.
+            Weekly clinic hours in {tzSupported ? zoneLabel(timeZone) : "Pakistan time"} (24-hour HH:MM). Each range is split into bookable slots. Existing bookings are kept when you change hours.
           </Text>
         </View>
+
+        {tzSupported && (
+          <Card index={1}>
+            <SelectField
+              label="Time zone"
+              leftIcon="globe-outline"
+              value={zoneOption(timeZone)}
+              options={zoneLabels}
+              onChange={pickZone}
+              style={styles.zoneField}
+            />
+            <Text style={[type.caption, { color: theme.textMuted }]}>
+              {timeZone !== savedTzRef.current && savedRef.current !== snapshot({})
+                ? `Once you save, your hours are read as ${zoneLabel(timeZone)}.`
+                : tzFromPhone
+                  ? "From your phone. Change it if your clinic is somewhere else."
+                  : tzLegacy
+                    ? "Your hours are in Pakistan time. Change this if your clinic is somewhere else."
+                    : "Owners see your hours in their own time."}
+            </Text>
+          </Card>
+        )}
 
         {DISPLAY_ORDER.map((dow, i) => {
           const ranges = schedule[dow] || [];
@@ -370,6 +451,7 @@ const styles = StyleSheet.create({
   weekDay: { alignItems: "center", flex: 1 },
   weekDot: { width: 30, height: 30, borderRadius: 15, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
   infoNote: { flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 12, marginTop: 6, marginBottom: 6 },
+  zoneField: { marginBottom: 6 },
   dayHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
   range: { borderWidth: 1, padding: 10, marginTop: 10 },
   timeRow: { flexDirection: "row", alignItems: "center", gap: 8 },

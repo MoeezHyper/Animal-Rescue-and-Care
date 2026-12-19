@@ -230,3 +230,45 @@ test('mergeItems: dedupe (first wins), clamp to now, sort at desc then id asc, c
 test('cleanMeta keeps only allowed keys', () => {
   assert.deepEqual(F.cleanMeta({ reportId: 'r', email: 'x@y', phone: '1', address: 'z', amount: 0, petName: null }), { reportId: 'r', amount: 0 });
 });
+
+test("viewer's time zone: London (winter and summer), Auckland across midnight; default stays Karachi", () => {
+  assert.equal(F.formatWhen('2026-12-22T10:30:00Z', NOW, 'Europe/London'), 'Tue 22 Dec, 10:30 AM');
+  // British Summer Time (+01:00) vs Karachi (+05:00).
+  assert.equal(F.formatWhen('2027-07-13T09:30:00Z', NOW, 'Europe/London'), 'Tue 13 Jul 2027, 10:30 AM');
+  assert.equal(F.formatWhen('2027-07-13T09:30:00Z', NOW), 'Tue 13 Jul 2027, 2:30 PM');
+  assert.equal(F.formatWhen('2026-12-16T11:30:00Z', NOW, 'Pacific/Auckland'), 'Thu 17 Dec, 12:30 AM');
+  assert.equal(F.formatClock(Date.parse('2026-12-16T11:30:00Z'), 'America/Los_Angeles'), '3:30 AM');
+  // "Current year" is the viewer's year: already 2027 in Auckland, still 2026 in Karachi.
+  const nye = Date.parse('2026-12-31T12:00:00Z');
+  assert.equal(F.formatDay('2027-01-01', nye, 'Pacific/Auckland'), 'Fri 1 Jan');
+  assert.equal(F.formatDay('2027-01-01', nye), 'Fri 1 Jan 2027');
+  assert.equal(F.pktDate(Date.parse('2026-12-16T19:00:00Z'), 'Europe/London'), '2026-12-16');
+  assert.equal(F.pktMidnight('2026-12-16', 'Europe/London'), Date.parse('2026-12-16T00:00:00Z'));
+  // An unknown zone falls back to Karachi.
+  assert.equal(F.formatWhen('2026-12-22T10:30:00.000Z', NOW, 'Not/AZone'), 'Tue 22 Dec, 3:30 PM');
+
+  // Mappers use ctx.tz.
+  const london = ctx({ tz: 'Europe/London' });
+  const a = { id: 'a1', pet_id: 'p1', vet_id: 'v1', status: 'confirmed', appointment_date: '2026-12-22T10:30:00Z', updated_at: '2026-12-15T10:00:00Z' };
+  assert.equal(F.mapAppointmentStatus(a, names(), london).body, "The vet confirmed your pet's visit on Tue 22 Dec, 10:30 AM");
+  assert.equal(F.mapAppointmentStatus(a, names(), ctx()).body, "The vet confirmed your pet's visit on Tue 22 Dec, 3:30 PM");
+  // Vet "today" is the viewer's day: still 15 Dec in Los Angeles at 07:00Z on the 16th.
+  const la = F.mapVetToday(2, ctx({ role: 'vet', tz: 'America/Los_Angeles' }));
+  assert.equal(la.id, 'vet_today:2026-12-15:2');
+  assert.equal(la.at, '2026-12-15T08:00:00.000Z');
+  const due = F.mapVaccineDue({ pet_id: 'p', vaccine_key: 'rabies', next_due_date: '2026-12-16', days_until: 0, status: 'due' }, london);
+  assert.equal(due.at, '2026-12-16T00:00:00.000Z');
+});
+
+test("money in the viewer's currency: PKR exactly as before, GBP converted with '≈'", () => {
+  const gbp = { currency: 'GBP', rate: 1 / 375 };
+  assert.equal(F.money(1500, ctx({ money: gbp })), '≈ £4.00');
+  assert.equal(F.money(1500, ctx({ money: { currency: 'PKR', rate: 1 } })), 'Rs 1,500');
+  assert.equal(F.money(1234.5, ctx()), F.formatRs(1234.5));
+  const d = { id: 'd1', amount: 3750, status: 'completed', campaign_id: null, receipt_number: 'RCP-1', completed_at: '2026-12-16T06:00:00Z' };
+  assert.equal(F.mapDonation(d, names(), ctx({ money: gbp })).body, '≈ £10.00 to General fund · Receipt RCP-1');
+  assert.equal(F.mapDonation(d, names(), ctx()).body, 'Rs 3,750 to General fund · Receipt RCP-1');
+  const c = { id: 'c1', title: 'Shelter roof', goal_amount: 150000, created_by: 'me', goal_reached_at: '2026-12-16T06:00:00Z' };
+  assert.equal(F.mapCampaignGoal(c, ctx({ money: gbp })).body, 'Your campaign raised its ≈ £400 goal.');
+  assert.equal(F.mapCampaignGoal(c, ctx()).body, 'Your campaign raised its Rs 150,000 goal.');
+});

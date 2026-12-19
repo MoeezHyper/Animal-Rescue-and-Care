@@ -7,6 +7,8 @@ const { isUuid, isValidDate: isValidIsoDate, cleanText } = require('../utils/val
 const cache = require('../utils/cache');
 const { TTL, keys, invalidateDonations } = require('../utils/cacheKeys');
 const { markGoalReached } = require('../utils/campaignGoal');
+const { DEFAULT_TZ, todayIn, partsIn, dayRangeIn, startOfMonthIn } = require('../utils/timeZone');
+const { resolveTimeZone } = require('../utils/region');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module 12 - Donation & Fundraising Management
@@ -25,7 +27,6 @@ const CATEGORIES = ['general', 'medical', 'food', 'shelter', 'rescue', 'vaccinat
 const CAMPAIGN_STATUSES = ['active', 'completed', 'closed'];
 const DONATION_STATUSES = ['pending', 'completed', 'failed', 'refunded'];
 const STATUS_RANK = { active: 0, completed: 1, closed: 2 };
-const PK_OFFSET_MS = 5 * 60 * 60 * 1000; // Asia/Karachi, UTC+5, no DST
 const PAGE_SIZE = 1000; // PostgREST default max rows per request
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -48,21 +49,59 @@ const formatRs = (n) =>
   `Rs ${Number(n).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 /** Today's date (YYYY-MM-DD) in Pakistan time. */
-const todayPK = (now = Date.now()) => new Date(now + PK_OFFSET_MS).toISOString().slice(0, 10);
+const todayPK = (now = Date.now()) => todayIn(DEFAULT_TZ, now);
 
 /** Start of the current month in Pakistan time, as a UTC epoch ms. */
-const startOfMonthPK = (now = Date.now()) => {
-  const pk = new Date(now + PK_OFFSET_MS);
-  return Date.UTC(pk.getUTCFullYear(), pk.getUTCMonth(), 1) - PK_OFFSET_MS;
+const startOfMonthPK = (now = Date.now()) => startOfMonthIn(DEFAULT_TZ, now);
+
+/** '1,500' -> valid groups: first 1-3 digits, every other exactly 3. */
+const validGroups = (text, sep) => {
+  // South Asian grouping with commas: '1,50,000' and '12,34,567'.
+  if (sep === ',' && /^\d{1,2}(,\d{2})*,\d{3}$/.test(text)) return true;
+  const parts = text.split(sep);
+  if (!/^\d{1,3}$/.test(parts[0])) return false;
+  return parts.slice(1).every((p) => /^\d{3}$/.test(p));
 };
 
 /**
- * Parse a money amount: number or numeric string, at most 2 decimals, within [min, max].
+ * Typed amount text -> plain '1234.56' digits, or null. Same rule as the app
+ * (frontend utils/money.js parseAmount): a comma before 1 or 2 final digits is
+ * a decimal comma ('150,50' is 150.50), otherwise commas and dots must be
+ * 3-digit groups ('1,500', '1.500.000'); with both, the last one is the decimal.
+ */
+const normalizeAmountText = (text) => {
+  const s = String(text).trim().replace(/[\s\u00A0\u202F]/g, '');
+  if (!s || !/^[\d.,]+$/.test(s) || !/\d/.test(s)) return null;
+  const hasComma = s.includes(',');
+  const hasDot = s.includes('.');
+  if (hasComma && hasDot) {
+    const dec = s.lastIndexOf(',') > s.lastIndexOf('.') ? ',' : '.';
+    const group = dec === ',' ? '.' : ',';
+    const pieces = s.split(dec);
+    if (pieces.length !== 2 || !validGroups(pieces[0], group)) return null;
+    return `${pieces[0].split(group).join('')}.${pieces[1]}`;
+  }
+  if (hasComma) {
+    const pieces = s.split(',');
+    if (pieces.length === 2 && pieces[0] !== '' && /^\d{1,2}$/.test(pieces[1])) return `${pieces[0]}.${pieces[1]}`;
+    return validGroups(s, ',') ? s.replace(/,/g, '') : null;
+  }
+  if (hasDot) {
+    const pieces = s.split('.');
+    if (pieces.length === 2) return s;
+    return validGroups(s, '.') ? s.replace(/\./g, '') : null;
+  }
+  return s;
+};
+
+/**
+ * Parse a money amount (PKR): number or numeric string, at most 2 decimals, within [min, max].
+ * Strings accept a decimal comma like the app ('150,50' is 150.50, '1,500' is 1500).
  * Returns { value } or { error }.
  */
 const parseAmount = (raw, { min = MIN_DONATION, max = MAX_DONATION, label = 'Amount' } = {}) => {
   if (raw === undefined || raw === null || raw === '') return { error: `${label} is required.` };
-  const s = typeof raw === 'number' ? String(raw) : String(raw).trim().replace(/,/g, '');
+  const s = typeof raw === 'number' ? String(raw) : normalizeAmountText(raw) ?? '';
   if (typeof raw === 'number' && !Number.isFinite(raw)) return { error: `${label} must be a number.` };
   if (!AMOUNT_RE.test(s)) {
     return { error: `${label} must be a positive number with at most 2 decimal places.` };
@@ -73,9 +112,9 @@ const parseAmount = (raw, { min = MIN_DONATION, max = MAX_DONATION, label = 'Amo
   return { value: round2(value) };
 };
 
-/** DON-2026-7KQ2MX - year of payment (PKT) + 6 random unambiguous characters. */
-const generateReceiptNumber = (date = new Date()) => {
-  const year = new Date(date.getTime() + PK_OFFSET_MS).getUTCFullYear();
+/** DON-2026-7KQ2MX - year of payment (donor's time zone, PKT by default) + 6 random unambiguous characters. */
+const generateReceiptNumber = (date = new Date(), timeZone = DEFAULT_TZ) => {
+  const year = partsIn(timeZone, date.getTime()).date.slice(0, 4);
   const bytes = crypto.randomBytes(6);
   let code = '';
   for (let i = 0; i < 6; i += 1) code += RECEIPT_ALPHABET[bytes[i] % RECEIPT_ALPHABET.length];
@@ -250,7 +289,7 @@ const pruneIdempotency = () => {
 //         payment_details: { card_number, expiry, cvv, card_name } | { mobile },
 //         idempotency_key? }
 // ─────────────────────────────────────────────────────────────────────────────
-const processDonationInner = async (user, body) => {
+const processDonationInner = async (user, body, { timeZone = DEFAULT_TZ } = {}) => {
   const amountCheck = parseAmount(body.amount);
   if (amountCheck.error) return { status: 400, body: { success: false, message: amountCheck.error } };
   const amount = amountCheck.value;
@@ -278,7 +317,7 @@ const processDonationInner = async (user, body) => {
     if (campaign.status !== 'active') {
       return { status: 400, body: { success: false, message: 'This campaign is no longer accepting donations.' } };
     }
-    if (campaign.ends_at && campaign.ends_at < todayPK()) {
+    if (campaign.ends_at && campaign.ends_at < todayIn(timeZone)) {
       return { status: 400, body: { success: false, message: 'This campaign has ended.' } };
     }
   }
@@ -344,7 +383,7 @@ const processDonationInner = async (user, body) => {
       .update({
         status: 'completed',
         transaction_id: result.transaction_id,
-        receipt_number: generateReceiptNumber(completedAt),
+        receipt_number: generateReceiptNumber(completedAt, timeZone),
         completed_at: completedAt.toISOString(),
         failure_reason: null,
       })
@@ -383,9 +422,9 @@ const processDonationInner = async (user, body) => {
 
 // Any attempt that reached the database changes campaign totals and the staff
 // dashboards (pending / failed / completed counts), so drop those caches.
-const processDonation = async (user, body) => {
+const processDonation = async (user, body, ctx) => {
   try {
-    return await processDonationInner(user, body);
+    return await processDonationInner(user, body, ctx);
   } finally {
     invalidateDonations();
   }
@@ -394,9 +433,11 @@ const processDonation = async (user, body) => {
 const createDonation = async (req, res) => {
   try {
     const body = req.body || {};
+    // "Has this campaign ended?" and the receipt year use the donor's day.
+    const ctx = { timeZone: resolveTimeZone(req) };
     const rawKey = body.idempotency_key;
     if (rawKey === undefined || rawKey === null || rawKey === '') {
-      const out = await processDonation(req.user, body);
+      const out = await processDonation(req.user, body, ctx);
       return res.status(out.status).json(out.body);
     }
     if (!IDEMPOTENCY_KEY_RE.test(String(rawKey))) {
@@ -418,7 +459,7 @@ const createDonation = async (req, res) => {
       entry = {
         fingerprint,
         expires: Date.now() + IDEMPOTENCY_TTL_MS,
-        promise: processDonation(req.user, body),
+        promise: processDonation(req.user, body, ctx),
       };
       idempotency.set(key, entry);
       // Don't cache unexpected errors - let the client retry.
@@ -440,9 +481,10 @@ const listCampaigns = async (req, res) => {
     if (status !== 'all' && !CAMPAIGN_STATUSES.includes(status)) {
       return fail(res, 400, `Status must be one of: all, ${CAMPAIGN_STATUSES.join(', ')}`);
     }
-    // Not user-specific: one shared copy per status filter. The date is part of
-    // the key because days_left / is_expired depend on it.
-    const today = todayPK();
+    // Not user-specific: one shared copy per status filter. The date (the
+    // viewer's, from their time zone) is part of the key because days_left /
+    // is_expired depend on it.
+    const today = todayIn(resolveTimeZone(req));
     const payload = await cache.getOrLoad(keys.campaignList(status, today), TTL.CAMPAIGNS, async () => {
       let query = supabase.from('fundraising_campaigns').select('*').order('created_at', { ascending: false });
       if (status !== 'all') query = query.eq('status', status);
@@ -514,7 +556,8 @@ const getCampaign = async (req, res) => {
     res.json({
       success: true,
       campaign: {
-        ...decorateCampaign(campaign, base.totals),
+        // Decorated after the cache read, so days_left follows the viewer's day.
+        ...decorateCampaign(campaign, base.totals, todayIn(resolveTimeZone(req))),
         can_manage: canManageCampaign(campaign, req.user),
       },
       recent_donors: recentDonors,
@@ -525,7 +568,7 @@ const getCampaign = async (req, res) => {
 };
 
 // ── Campaign create / update ─────────────────────────────────────────────────
-const validateCampaignFields = (body, { partial }) => {
+const validateCampaignFields = (body, { partial, today = todayPK() }) => {
   const out = {};
   const has = (k) => body[k] !== undefined;
 
@@ -554,7 +597,7 @@ const validateCampaignFields = (body, { partial }) => {
     const endsAt = clean(body.ends_at, 20);
     if (!endsAt || endsAt === 'null') out.ends_at = null;
     else if (!isValidIsoDate(endsAt)) return { error: 'End date must be in YYYY-MM-DD format.' };
-    else if (endsAt < todayPK()) return { error: 'End date cannot be in the past.' };
+    else if (endsAt < today) return { error: 'End date cannot be in the past.' };
     else out.ends_at = endsAt;
   }
   if (partial && has('status')) {
@@ -577,7 +620,8 @@ const uploadImage = async (file, folder) => {
 // POST /api/donations/campaigns   (ngo, admin) multipart: image?
 const createCampaign = async (req, res) => {
   try {
-    const { fields, error } = validateCampaignFields(req.body || {}, { partial: false });
+    const today = todayIn(resolveTimeZone(req));
+    const { fields, error } = validateCampaignFields(req.body || {}, { partial: false, today });
     if (error) return fail(res, 400, error);
 
     const image_url = await uploadImage(req.file, 'campaigns');
@@ -591,7 +635,7 @@ const createCampaign = async (req, res) => {
       throw dbError;
     }
     invalidateDonations();
-    res.status(201).json({ success: true, campaign: { ...decorateCampaign(data), can_manage: true } });
+    res.status(201).json({ success: true, campaign: { ...decorateCampaign(data, emptyTotals(), today), can_manage: true } });
   } catch (err) {
     handleError(res, err, 'createCampaign');
   }
@@ -608,7 +652,8 @@ const updateCampaign = async (req, res) => {
       return fail(res, 403, 'Only the NGO that created this campaign or an admin can edit it.');
     }
 
-    const { fields, error } = validateCampaignFields(req.body || {}, { partial: true });
+    const today = todayIn(resolveTimeZone(req));
+    const { fields, error } = validateCampaignFields(req.body || {}, { partial: true, today });
     if (error) return fail(res, 400, error);
     if (!Object.keys(fields).length && !req.file) return fail(res, 400, 'Nothing to update.');
     if (req.file) fields.image_url = await uploadImage(req.file, 'campaigns');
@@ -637,7 +682,7 @@ const updateCampaign = async (req, res) => {
       if (reachedAt) data.goal_reached_at = reachedAt;
     }
     invalidateDonations();
-    res.json({ success: true, campaign: { ...decorateCampaign(data, totals.get(id)), can_manage: true } });
+    res.json({ success: true, campaign: { ...decorateCampaign(data, totals.get(id), today), can_manage: true } });
   } catch (err) {
     handleError(res, err, 'updateCampaign');
   }
@@ -709,13 +754,15 @@ const findDonorIds = async (term) => {
 };
 
 // ── GET /api/donations (admin, ngo) ──────────────────────────────────────────
-// Query: status, campaign_id (uuid | "general"), from, to (YYYY-MM-DD, PKT),
+// Query: status, campaign_id (uuid | "general"), from, to (YYYY-MM-DD, in the
+//        viewer's time zone; PKT for old app builds),
 //        search (donor name/email, or a DON-/TEST- reference), page, limit
 const getAllDonations = async (req, res) => {
   try {
     const q = req.query || {};
     const { page, limit, from, to } = pageParams(q);
     const role = req.user.role;
+    const timeZone = resolveTimeZone(req);
 
     let query = supabase
       .from('donations')
@@ -736,14 +783,11 @@ const getAllDonations = async (req, res) => {
     }
     if (q.from) {
       if (!isValidIsoDate(q.from)) return fail(res, 400, 'From date must be YYYY-MM-DD.');
-      query = query.gte('created_at', new Date(Date.parse(`${q.from}T00:00:00Z`) - PK_OFFSET_MS).toISOString());
+      query = query.gte('created_at', new Date(dayRangeIn(timeZone, q.from).start).toISOString());
     }
     if (q.to) {
       if (!isValidIsoDate(q.to)) return fail(res, 400, 'To date must be YYYY-MM-DD.');
-      query = query.lt(
-        'created_at',
-        new Date(Date.parse(`${q.to}T00:00:00Z`) + 86400000 - PK_OFFSET_MS).toISOString()
-      );
+      query = query.lt('created_at', new Date(dayRangeIn(timeZone, q.to).end).toISOString());
     }
     if (q.from && q.to && q.from > q.to) return fail(res, 400, 'From date must be before the To date.');
 
@@ -855,16 +899,20 @@ const getDonors = async (req, res) => {
 const getDonationStats = async (req, res) => {
   try {
     const role = req.user.role;
-    // Platform-wide figures; only the masking of `recent` depends on the role.
-    const stats = await cache.getOrLoad(keys.donationStaff('stats', role === 'admin' ? 'admin' : 'staff'), TTL.DONATION_STAFF,
-      () => computeDonationStats(role));
+    const timeZone = resolveTimeZone(req);
+    // Platform-wide figures; only the masking of `recent` depends on the role,
+    // and "this month" on the viewer's time zone (Pakistan keeps the old key).
+    const roleKey = role === 'admin' ? 'admin' : 'staff';
+    const variant = timeZone === DEFAULT_TZ ? roleKey : `${roleKey}:${timeZone}`;
+    const stats = await cache.getOrLoad(keys.donationStaff('stats', variant), TTL.DONATION_STAFF,
+      () => computeDonationStats(role, timeZone));
     res.json({ success: true, stats });
   } catch (err) {
     handleError(res, err, 'getDonationStats');
   }
 };
 
-const computeDonationStats = async (role) => {
+const computeDonationStats = async (role, timeZone = DEFAULT_TZ) => {
   const [all, campaignsRes, recentRes] = await Promise.all([
     fetchAll(() =>
       supabase
@@ -885,7 +933,7 @@ const computeDonationStats = async (role) => {
 
   const completed = all.filter((d) => d.status === 'completed');
   const sum = (list) => round2(list.reduce((s, d) => s + (Number(d.amount) || 0), 0));
-  const monthStart = startOfMonthPK();
+  const monthStart = startOfMonthIn(timeZone);
   const thisMonth = completed.filter((d) => Date.parse(d.completed_at || d.created_at) >= monthStart);
 
   const byStatus = Object.fromEntries(DONATION_STATUSES.map((s) => [s, 0]));
@@ -967,6 +1015,7 @@ module.exports = {
   // exported for tests
   _internal: {
     parseAmount,
+    normalizeAmountText,
     generateReceiptNumber,
     decorateCampaign,
     maskDonation,

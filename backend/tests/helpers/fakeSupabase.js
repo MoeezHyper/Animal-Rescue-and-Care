@@ -11,11 +11,14 @@ const TABLES = [
   'users', 'pets', 'appointments', 'ai_predictions', 'medical_records',
   'street_reports', 'report_updates', 'adoption_listings', 'adoption_requests',
   'donations', 'fundraising_campaigns', 'vaccinations',
-  'notification_reads',
+  'notification_reads', 'vet_profiles', 'vet_availability',
 ];
 
 // Primary keys other than `id` (an insert of a duplicate fails with 23505).
-const PRIMARY_KEYS = { notification_reads: 'user_id' };
+const PRIMARY_KEYS = { notification_reads: 'user_id', vet_profiles: 'user_id' };
+// Tables whose upsert merges into the existing row with the same key (like
+// PostgREST's merge-duplicates). Other tables keep the simple insert behaviour.
+const UPSERT_MERGE = { vet_profiles: 'user_id' };
 // Tables with an updated_at trigger (set_updated_at) that tests rely on: every
 // update sets a new, strictly increasing updated_at, like NOW() in a new transaction.
 const UPDATED_AT_TRIGGER = new Set(['notification_reads']);
@@ -82,6 +85,10 @@ function createFake() {
       const pet = db.pets.find((p) => p.id === row.pet_id);
       out.pet = pet ? { id: pet.id, name: pet.name, species: pet.species, breed: pet.breed } : null;
     }
+    if (table === 'users' && /vet_profiles\(/.test(cols)) {
+      const profile = (db.vet_profiles || []).find((p) => p.user_id === row.id);
+      out.vet_profiles = profile ? { ...profile } : null;
+    }
     return out;
   };
 
@@ -124,7 +131,12 @@ function createFake() {
     }
 
     insert(payload) { this.op = 'insert'; this.payload = payload; return this; }
-    upsert(payload) { this.op = 'insert'; this.payload = payload; return this; }
+    upsert(payload, opts = {}) {
+      this.op = 'insert';
+      this.payload = payload;
+      this.upsertOpts = { ignoreDuplicates: false, ...opts };
+      return this;
+    }
     update(payload) { this.op = 'update'; this.payload = payload; return this; }
     delete() { this.op = 'delete'; return this; }
     // Plain columns, or a PostgREST JSON path: `col->key->>leaf` (->> compares as text).
@@ -138,11 +150,13 @@ function createFake() {
     lte(c, v) { this.use(c); this.filters.push((r) => !isNil(r[c]) && compare(r[c], v) <= 0); return this; }
     is(c, v) { this.use(c); this.filters.push((r) => (v === null ? isNil(r[c]) : r[c] === v)); return this; }
     or(expr) {
-      // Only the "col.eq.x,col.in.(a,b)" form used by listRecords.
-      const parts = expr.match(/[a-z_]+\.(eq\.[^,]+|in\.\([^)]*\))/g) || [];
+      // The "col.eq.x,col.in.(a,b),col.is.null" forms.
+      const parts = expr.match(/[a-z_]+\.(eq\.[^,]+|in\.\([^)]*\)|is\.null)/g) || [];
       const tests = parts.map((p) => {
         const [col, op, ...rest] = p.split('.');
         const val = rest.join('.');
+        this.use(col);
+        if (op === 'is') return (r) => isNil(r[col]);
         if (op === 'in') {
           const vs = val.replace(/^\(|\)$/g, '').split(',');
           return (r) => vs.includes(String(r[col]));
@@ -210,6 +224,27 @@ function createFake() {
           // Round-trip through JSON like a jsonb column would.
           ...JSON.parse(JSON.stringify(p)),
         }));
+        const mergeKey = this.upsertOpts && UPSERT_MERGE[this.table];
+        if (mergeKey) {
+          out = items.map((it) => {
+            const existing = rows.find((r) => r[mergeKey] === it[mergeKey]);
+            if (!existing) {
+              rows.push(it);
+              return it;
+            }
+            if (!this.upsertOpts.ignoreDuplicates) {
+              const { id: _id, created_at: _c, ...fields } = it;
+              Object.assign(existing, fields);
+            }
+            return existing;
+          });
+          out = out.map((r) => embed(this.table, r, this.cols));
+          if (this.singleMode === 'one') {
+            return out.length === 1 ? { data: out[0], error: null } : { data: null, error: { message: `expected 1 row, got ${out.length}`, code: 'PGRST116' } };
+          }
+          if (this.singleMode === 'maybe') return { data: out[0] || null, error: null };
+          return { data: out, error: null };
+        }
         const pk = PRIMARY_KEYS[this.table];
         if (pk && items.some((it) => rows.some((r) => r[pk] === it[pk]))) {
           return { data: null, error: { code: '23505', message: `duplicate key value violates unique constraint "${this.table}_pkey"` } };
@@ -284,7 +319,7 @@ function createFake() {
         }
         const user = id && db.users.find((u) => u.id === id);
         return user
-          ? { data: { user: { id: user.id, email: user.email, user_metadata: {} } }, error: null }
+          ? { data: { user: { id: user.id, email: user.email, user_metadata: user.user_metadata || {} } }, error: null }
           : { data: { user: null }, error: { message: 'invalid token', status: 401 } };
       },
     },

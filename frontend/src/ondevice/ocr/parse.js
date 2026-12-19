@@ -392,8 +392,15 @@ function monthOf(word) {
   return v;
 }
 
-function parseDate(text) {
+/** True for { monthFirst: true } or { dateOrder: 'mdy' } (US style 03/04/2026 = 4 March). */
+function isMonthFirstOpt(opts) {
+  return !!opts && (opts.monthFirst === true || opts.dateOrder === 'mdy');
+}
+
+/** opts.monthFirst (or opts.dateOrder 'mdy') mirrors parse_date(text, month_first=True). */
+function parseDate(text, opts = {}) {
   if (!text) return null;
+  const monthFirst = isMonthFirstOpt(opts);
   text = fixOcrDigits(text);
   let best = null;
   for (const [kind, pattern] of DATE_PATTERNS) {
@@ -410,7 +417,10 @@ function parseDate(text) {
           const a = pyInt(match[1]);
           const b = pyInt(match[2]);
           y = pyInt(match[3]);
-          if (b > 12 && a <= 12) { d = b; m = a; } else { d = a; m = b; }
+          if (monthFirst) {
+            // Month-first unless that is impossible.
+            if (a > 12 && b <= 12) { d = a; m = b; } else { d = b; m = a; }
+          } else if (b > 12 && a <= 12) { d = b; m = a; } else { d = a; m = b; }
         } else if (kind === 'd_mon_y') {
           d = pyInt(match[1]); m = monthOf(match[2]); y = pyInt(match[3]);
         } else {
@@ -770,7 +780,8 @@ function splitLabelled(line) {
 }
 
 // ── extract_structured ───────────────────────────────────────────────────────
-function extractStructured(lines) {
+function extractStructured(lines, opts = {}) {
+  const dateOpts = { monthFirst: isMonthFirstOpt(opts) };
   const data = new Map();
   const medications = [];
   const vaccinations = [];
@@ -859,7 +870,7 @@ function extractStructured(lines) {
     } else if (field === 'clinic_name') {
       setOnce('clinic_name', pySlice(cleanValue(firstPiece(RX.clinicSplit, value)), 80));
     } else if (field === 'visit_date' || field === 'follow_up_date') {
-      const iso = parseDate(value);
+      const iso = parseDate(value, dateOpts);
       if (iso) setOnce(field, iso);
       else if (field === 'follow_up_date') setOnce('follow_up', pySlice(value, 80));
     } else if (TEXT_FIELDS.indexOf(field) >= 0) {
@@ -955,7 +966,7 @@ function extractStructured(lines) {
     const follow = data.has('follow_up_date') ? data.get('follow_up_date') : null;
     for (const line of lines) {
       if (RX.notVisitLine.test(line)) continue;
-      const iso = parseDate(line);
+      const iso = parseDate(line, dateOpts);
       if (iso && iso !== follow) {
         data.set('visit_date', iso);
         break;
@@ -1051,7 +1062,7 @@ function buildSummary(data, lineCount) {
  * pages: [{lines, confidence, source:'ocr'|'text_layer'}]
  * Returns the same payload as POST /ocr/extract, or {error:'no_text', ...}.
  */
-function assembleResult(pages, truncated) {
+function assembleResult(pages, truncated, opts = {}) {
   const allLines = [];
   for (const p of pages) for (const ln of p.lines) allLines.push(ln);
   const text = pyStrip(pages.filter((p) => p.lines.length).map((p) => p.lines.join('\n')).join('\n\n'));
@@ -1069,7 +1080,7 @@ function assembleResult(pages, truncated) {
   for (let i = 0; i < confs.length; i++) num += confs[i] * weights[i];
   for (const w of weights) den += w;
   const confidence = pyRound(num / den, 4);
-  const structured = extractStructured(allLines);
+  const structured = extractStructured(allLines, opts);
   const summary = buildSummary(structured, allLines.length);
   return {
     text,
