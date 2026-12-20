@@ -10,6 +10,7 @@ import { useRegion } from "../../hooks/useRegion";
 import { errorMessage } from "../../utils/screenHelpers";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
+import { withDr } from "../../utils/vetName";
 
 function Meta({ icon, label }) {
   const { theme, type } = useTheme();
@@ -32,12 +33,12 @@ const VetRow = memo(function VetRow({ vet: v, index, onOpen, region }) {
     <Card
       index={index}
       onPress={() => onOpen(v)}
-      accessibilityLabel={`Open Dr. ${v.name}'s profile`}
+      accessibilityLabel={`Open ${withDr(v.name)}'s profile`}
     >
       <View style={styles.cardRow}>
-        <Avatar name={`Dr. ${v.name}`} size={54} ring />
+        <Avatar name={withDr(v.name)} size={54} ring />
         <View style={styles.flex}>
-          <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {v.name}</Text>
+          <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{withDr(v.name)}</Text>
           <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1}>
             {v.specialization || "General veterinarian"}
           </Text>

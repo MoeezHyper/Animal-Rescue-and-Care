@@ -13,6 +13,7 @@ import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { useStaleErrorToast } from "../../hooks/useStaleErrorToast";
 import { qk, TTL } from "../../utils/queryKeys";
 import { possessive } from "../ai/checks";
+import { withDr } from "../../utils/vetName";
 
 // Chevron that rotates smoothly when its card opens/closes.
 function Chevron({ open }) {
@@ -118,7 +119,7 @@ export default function ConsultationHistoryScreen({ navigation, route }) {
                   />
                 </View>
                 <Text style={[type.small, { color: theme.textSecondary, marginTop: 4 }]} numberOfLines={1}>
-                  {a.vet?.name ? `Dr. ${a.vet.name}` : "Vet"} · {relativeLabel(a.appointment_date)}
+                  {a.vet?.name ? withDr(a.vet.name) : "Vet"} · {relativeLabel(a.appointment_date)}
                 </Text>
               </Card>
             );
@@ -180,7 +181,7 @@ export default function ConsultationHistoryScreen({ navigation, route }) {
                     <View style={[styles.meta, styles.flex]}>
                       <Ionicons name="medkit-outline" size={13} color={theme.textMuted} />
                       <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
-                        {h.vet?.name ? `Dr. ${h.vet.name}` : "Former vet"}
+                        {h.vet?.name ? withDr(h.vet.name) : "Former vet"}
                       </Text>
                     </View>
                   </View>

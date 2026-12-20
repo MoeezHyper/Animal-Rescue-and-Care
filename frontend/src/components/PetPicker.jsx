@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { PetFace } from '../ui/PetFace';
 import { useTheme } from '../context/ThemeContext';
 import { petApi } from '../api/index';
 import { getErrorMessage } from '../api/axiosClient';
@@ -76,7 +77,8 @@ export const PetPicker = ({
             return (
               <Chip
                 key={p.id || 'none'}
-                label={p.id ? `🐾 ${p.name}` : p.name}
+                label={p.name}
+                leading={p.id ? <PetFace species={p.species} size={18} /> : null}
                 selected={selected}
                 onPress={() => onChange(p.id)}
                 accessibilityLabel={p.id ? `Select ${p.name}` : p.name}

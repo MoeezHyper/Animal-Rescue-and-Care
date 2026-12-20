@@ -60,7 +60,7 @@ export default function AddPetScreen({ navigation, route }) {
       navigation.addListener("beforeRemove", (e) => {
         if (allowLeave.current || !isDirty()) return;
         e.preventDefault();
-        Alert.alert("Discard this pet?", undefined, [
+        Alert.alert("Discard this pet?", "What you've entered won't be saved.", [
           { text: "Keep editing", style: "cancel" },
           { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
         ]);

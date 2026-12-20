@@ -18,9 +18,10 @@
 //                        tab bar handles the bottom). Auth/full-screen: ['top','bottom'].
 //   keyboard (true)      KeyboardAvoidingView on iOS (Android resizes natively)
 //   header / footer      fixed nodes above / below the scrolling area
+//                        (the footer hides while the keyboard is open)
 //   contentContainerStyle, style, scrollRef, scrollProps (passed to ScrollView)
-import React, { useCallback, useRef } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { PawPattern } from './Paw';
@@ -81,6 +82,22 @@ export function Screen({
   );
   const keyboardPad = useKeyboardAutoScroll(ownScrollRef, { enabled: scroll });
 
+  // The footer is pinned to the bottom of the screen. While the keyboard is
+  // open it would ride up on top of it and cover the field being typed in,
+  // so it steps aside until the keyboard closes.
+  const [keyboardOpen, setKeyboardOpen] = useState(() => !!Keyboard.isVisible?.());
+  useEffect(() => {
+    if (!footer) return undefined;
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const subs = [
+      Keyboard.addListener(showEvt, () => setKeyboardOpen(true)),
+      Keyboard.addListener(hideEvt, () => setKeyboardOpen(false)),
+    ];
+    return () => subs.forEach((sub) => sub.remove());
+  }, [!!footer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showFooter = !!footer && !keyboardOpen;
+
   const ScrollComp = onRefresh ? RefreshScrollView : ScrollView;
   const refreshProps = onRefresh
     ? { refreshing: !!refreshing, onRefresh, refreshOffset: refreshOffset ?? (hasFixedHeader ? 0 : padTop) }
@@ -94,7 +111,7 @@ export function Screen({
         {
           paddingHorizontal: padded ? space.screen : 0,
           paddingTop: hasFixedHeader ? space.sm : padTop + space.md,
-          paddingBottom: footer ? space.lg : padBottom + space.xxxl,
+          paddingBottom: showFooter ? space.lg : padBottom + space.xxxl,
           flexGrow: 1,
         },
         contentContainerStyle,
@@ -103,7 +120,7 @@ export function Screen({
         keyboardPad > 0
           ? {
               paddingBottom:
-                (StyleSheet.flatten(contentContainerStyle)?.paddingBottom ?? (footer ? space.lg : padBottom + space.xxxl)) +
+                (StyleSheet.flatten(contentContainerStyle)?.paddingBottom ?? (showFooter ? space.lg : padBottom + space.xxxl)) +
                 keyboardPad,
             }
           : null,
@@ -137,7 +154,7 @@ export function Screen({
           style={[styles.statusBar, { height: statusBarHeight, backgroundColor: theme.background }]}
         />
       ) : null}
-      {footer ? (
+      {showFooter ? (
         <View
           style={[
             styles.footer,

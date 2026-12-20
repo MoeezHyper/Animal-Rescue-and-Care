@@ -75,11 +75,12 @@ export function petCheckStatus(history) {
 export const needsAttention = (v) => !!v && v.status !== "upcoming";
 export const comingUp = (v) => !!v && v.status === "upcoming";
 
-// Per-pet vaccine badge (same labels and tones Home has always used).
+// Per-pet vaccine badge. The label says it is about vaccines; `short` fits
+// the narrow pet cards on Home.
 export const PET_VACCINE_STATUS = {
-  overdue: { label: "Overdue", tone: "rose", icon: "alert-circle" },
-  due: { label: "Vaccine due", tone: "butter", icon: "medkit" },
-  ok: { label: "Up to date", tone: "mint", icon: "checkmark-circle" },
+  overdue: { label: "Vaccine overdue", short: "Overdue", tone: "rose", icon: "alert-circle" },
+  due: { label: "Vaccine due", short: "Vaccine due", tone: "butter", icon: "medkit" },
+  ok: { label: "Vaccines up to date", short: "Vaccines OK", tone: "mint", icon: "checkmark-circle" },
 };
 
 const itemsFor = (upcoming, petId) =>

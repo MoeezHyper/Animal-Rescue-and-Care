@@ -145,7 +145,7 @@ function SheetBody({ pet, onClose, onSaved, onRemoved }) {
       onClose?.();
       return;
     }
-    Alert.alert("Discard your changes?", undefined, [
+    Alert.alert("Discard your changes?", "What you've entered won't be saved.", [
       { text: "Keep editing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: () => onClose?.() },
     ]);

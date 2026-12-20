@@ -80,7 +80,7 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
   useEffect(() => navigation.addListener('beforeRemove', (e) => {
     if (allowLeave.current || !isDirty()) return;
     e.preventDefault();
-    Alert.alert('Discard your application?', undefined, [
+    Alert.alert('Discard your application?', "What you've entered won't be saved.", [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
     ]);

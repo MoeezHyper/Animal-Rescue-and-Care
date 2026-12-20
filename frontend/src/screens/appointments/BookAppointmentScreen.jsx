@@ -19,6 +19,7 @@ import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/scre
 import { invalidateAppointmentQueries, qk, TTL } from "../../utils/queryKeys";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { possessive } from "../ai/checks";
+import { withDr } from "../../utils/vetName";
 
 const DAYS_AHEAD = 14;
 
@@ -132,7 +133,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
   const noPets = !rescheduleId && petsQ.hasData && pets.length === 0;
   const chosenPetName = pets.find((p) => p.id === petId)?.name
     || (petId && petId === route.params?.petId ? petName : null);
-  const vetLabel = vetName ? `Dr. ${vetName}` : "This vet";
+  const vetLabel = vetName ? withDr(vetName) : "This vet";
 
   const loadSlots = useCallback(async (keepDate) => {
     const id = ++slotsReq.current;
@@ -181,7 +182,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
       setDone({
         pet: appt.pets?.name || chosenPetName || petName || null,
         when: appt.appointment_date,
-        vet: vetName || appt.vet?.name ? `Dr. ${vetName || appt.vet.name}` : "the vet",
+        vet: vetName || appt.vet?.name ? withDr(vetName || appt.vet.name) : "the vet",
         minutes: selectedSlot.slot_minutes,
       });
     } catch (e) {
@@ -335,10 +336,10 @@ export default function BookAppointmentScreen({ navigation, route }) {
         <FadeInView index={0}>
           <Card tint="sky" elevated={false} padding={14}>
             <View style={styles.vetRow}>
-              <Avatar name={`Dr. ${vetName || ""}`} size={46} tone="sky" />
+              <Avatar name={withDr(vetName || "")} size={46} tone="sky" />
               <View style={styles.flex}>
                 <Text style={[type.caption, { color: theme.pastel.sky.fg }]}>with</Text>
-                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {vetName || "-"}</Text>
+                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{withDr(vetName || "-")}</Text>
               </View>
               {!!feeText && (
                 <View style={[styles.feePill, { backgroundColor: theme.surface }]}>

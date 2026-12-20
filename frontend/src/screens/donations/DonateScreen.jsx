@@ -91,7 +91,7 @@ export default function DonateScreen({ navigation, route }) {
     }
     if (allowLeave.current || !hasTyped()) return;
     e.preventDefault();
-    Alert.alert("Discard this donation?", undefined, [
+    Alert.alert("Discard this donation?", "What you've entered won't be saved.", [
       { text: "Keep editing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
     ]);

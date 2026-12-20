@@ -16,6 +16,7 @@ import { errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
 import { useStaleErrorToast } from '../hooks/useStaleErrorToast';
 import { invalidateAppointmentQueries, qk, TTL } from '../utils/queryKeys';
+import { withDr } from "../utils/vetName";
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -126,7 +127,7 @@ export default function VetAppointmentsScreen({ navigation, route }) {
     // Cats and dogs get the drawn face; other species keep their emoji.
     const petKind = speciesKind(a.pets?.species);
     const petEmoji = petKind ? null : speciesEmoji(a.pets?.species);
-    const vetName = a.vet?.name ? `Dr. ${a.vet.name}` : 'Former vet';
+    const vetName = a.vet?.name ? withDr(a.vet.name) : 'Former vet';
     const ownerName = a.owner?.name || 'Former user';
     const person = isVet ? ownerName : isAdmin ? `${ownerName} · ${vetName}` : vetName;
     return (

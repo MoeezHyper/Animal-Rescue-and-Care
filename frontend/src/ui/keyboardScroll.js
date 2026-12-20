@@ -12,13 +12,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, TextInput } from 'react-native';
 
-const MARGIN = 24; // gap between the field and the keyboard
+const MARGIN = 32; // gap between the field and the keyboard (room for the box edge and an error line)
 const focusListeners = new Set();
 
 // Called by ui/Input on focus so a field picked while the keyboard is
 // already open is scrolled into view too.
 export function notifyInputFocused() {
   focusListeners.forEach((fn) => fn());
+}
+
+// Screen coordinates, the same space as the keyboard's screenY. On Android
+// measureInWindow starts below the status bar, so it was about 45 points
+// off from the keyboard position and fields stopped right at its edge;
+// measure()'s pageX/pageY are taken from the top of the screen.
+function measureOnScreen(node, cb) {
+  if (typeof node?.measure !== 'function') return false;
+  node.measure((x, y, w, h, px, py) => cb(px, py, w, h));
+  return true;
 }
 
 // FlatList / SectionList refs hand out their inner ScrollView.
@@ -41,11 +51,12 @@ export function useKeyboardAutoScroll(scrollRef, { enabled = true } = {}) {
       const kbY = keyboardY.current;
       const sv = scrollViewOf(scrollRef?.current);
       const input = TextInput.State.currentlyFocusedInput?.();
-      if (kbY == null || !sv || !input?.measureInWindow || typeof sv.measureInWindow !== 'function') return;
-      sv.measureInWindow((sx, sy, sw, sh) => {
-        input.measureInWindow((ix, iy, iw, ih) => {
-          // Only fields inside this scroll view.
-          if (ix < sx - 1 || iy < sy - ih || iy > sy + sh + 4000) return;
+      if (kbY == null || !sv || !input) return;
+      measureOnScreen(sv, (sx, sy, sw, sh) => {
+        measureOnScreen(input, (ix, iy, iw, ih) => {
+          // Only fields inside this scroll view (other tabs stay mounted
+          // off to the side, so check left and right edges too).
+          if (ix < sx - 1 || ix + iw > sx + sw + 1 || iy < sy - ih || iy > sy + sh + 4000) return;
           const visibleBottom = Math.min(kbY, sy + sh) - MARGIN;
           if (iy + ih <= visibleBottom && iy >= sy) return; // already in view
           // Scrolls so the field's bottom sits MARGIN above the keyboard;
@@ -65,8 +76,8 @@ export function useKeyboardAutoScroll(scrollRef, { enabled = true } = {}) {
       if (kbY == null) return;
       keyboardY.current = kbY;
       const sv = scrollViewOf(scrollRef?.current);
-      if (Platform.OS === 'android' && sv?.measureInWindow) {
-        sv.measureInWindow((sx, sy, sw, sh) => setPad(Math.max(0, Math.round(sy + sh - kbY))));
+      if (Platform.OS === 'android' && sv) {
+        measureOnScreen(sv, (sx, sy, sw, sh) => setPad(Math.max(0, Math.round(sy + sh - kbY))));
       }
       // Give the extra padding (Android) / KeyboardAvoidingView (iOS) a frame to lay out.
       later(Platform.OS === 'android' ? 90 : 30);

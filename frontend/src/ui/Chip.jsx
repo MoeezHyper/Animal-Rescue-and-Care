@@ -16,6 +16,8 @@ export const Chip = ({
   selected = false,
   onPress,
   icon,
+  // Any small element drawn before the label, e.g. a <PetFace />.
+  leading,
   dot,
   tone,
   size = 'md',
@@ -48,7 +50,8 @@ export const Chip = ({
   const content = (
     <View style={styles.row}>
       {dot ? <View style={[small ? styles.dotSm : styles.dot, { backgroundColor: dot }]} /> : null}
-      {selected && !icon && !dot ? (
+      {leading || null}
+      {selected && !icon && !dot && !leading ? (
         <Animated.View entering={fadeIn(0, 120)}>
           <Ionicons name="checkmark" size={small ? 12 : 14} color={fg} />
         </Animated.View>

@@ -16,6 +16,7 @@ import { errorMessage } from "../../utils/screenHelpers";
 import { formatRsShort } from "../../utils/donationFormat";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
+import { withDr } from "../../utils/vetName";
 
 const DISPLAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
 const KARACHI = "Asia/Karachi";
@@ -134,8 +135,8 @@ export default function VetProfileScreen({ navigation, route }) {
           <View style={styles.heroPaw} pointerEvents="none">
             <PawIcon size={64} color={theme.pastel.sky.fg} style={{ opacity: 0.08 }} />
           </View>
-          <Avatar name={`Dr. ${vet.name}`} size={88} ring />
-          <Text style={[type.h2, styles.center, { color: theme.text, marginTop: space.md }]}>Dr. {vet.name}{' '}</Text>
+          <Avatar name={withDr(vet.name)} size={88} ring />
+          <Text style={[type.h2, styles.center, { color: theme.text, marginTop: space.md }]}>{withDr(vet.name)}{' '}</Text>
           <Text style={[type.bodyStrong, styles.center, { color: theme.pastel.sky.fg }]}>
             {vet.specialization || "General veterinarian"}{' '}
           </Text>

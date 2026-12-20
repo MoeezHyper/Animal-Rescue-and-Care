@@ -19,6 +19,7 @@ import { appointmentApi } from "../api/index";
 import { supabase } from "../config/supabase";
 import { formatDateTime, formatTime } from "./appointmentFormat";
 import { PERMISSION_ASKED_KEY, withNavTarget } from "./notificationLogic";
+import { withDr } from "./vetName";
 
 let Notifications = null;
 try {
@@ -160,7 +161,7 @@ const isFuture = (r) => r && r.id && r.content && r.fireAt > Date.now() + MIN_LE
 function plan(a) {
   const start = new Date(a.appointment_date).getTime();
   const pet = a.pets?.name || "your pet";
-  const vet = a.vet?.name ? `Dr. ${a.vet.name}` : "the vet";
+  const vet = a.vet?.name ? withDr(a.vet.name) : "the vet";
   const out = [];
   for (const off of OFFSETS) {
     const fireAt = start - off.ms;

@@ -178,7 +178,9 @@ const userRole = (names, id) => (id && names.users.get(id)?.role) || null;
 const petName = (names, id) => (id && names.pets.get(id)) || null;
 const vetLabel = (names, id) => {
   const n = userName(names, id);
-  return n ? `Dr. ${n}` : 'the vet';
+  if (!n) return 'the vet';
+  // Vets who typed "Dr." into their own name keep just one.
+  return /^dr\b\.?/i.test(n.trim()) ? n.trim() : `Dr. ${n}`;
 };
 
 /**

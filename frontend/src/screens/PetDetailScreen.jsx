@@ -351,11 +351,7 @@ export default function PetDetailScreen({ navigation, route }) {
 
   const heroTone = isDog ? "butter" : isCat ? "sky" : "mint";
   const hero = theme.pastel[heroTone];
-  // Species badge must contrast with the hero card (never the hero's own tone).
-  const speciesTone = isDog ? "peach" : isCat ? "lavender" : "sky";
   const weightLabel = formatWeight(pet?.weight_kg);
-  // Not the hero's tone, and not the species badge's.
-  const weightTone = isCat ? "peach" : "lavender";
   const lastCheck = history.length ? formatDate(history[0].created_at) || "Just now" : "None yet";
   const openHistory = () => navigation.navigate("AllPredictions", { petId, petName, petSpecies });
   const onPetRemoved = () => {
@@ -399,18 +395,15 @@ export default function PetDetailScreen({ navigation, route }) {
             <Text style={[type.h1, styles.center, { color: theme.text, marginTop: 12 }]} accessibilityRole="header">
               {petName}{' '}
             </Text>
+            {/* Facts under the name ("Cat · Persian · 4.5 kg"), then the status tags. */}
+            <Text style={[type.body, styles.center, styles.facts, { color: theme.textSecondary }]}>
+              {[speciesLabel, livePetBreed, weightLabel].filter(Boolean).join("  ·  ")}
+            </Text>
             {/* Badges fade in together, just after the avatar. */}
             <Animated.View entering={fadeIn(160)} style={styles.badgeRow}>
               <Badge label={checkStatus.label} {...statusBadgeProps(checkStatus)} icon={checkStatus.icon} />
               {vaccineStatus ? (
                 <Badge label={vaccineStatus.label} tone={vaccineStatus.tone} icon={vaccineStatus.icon} />
-              ) : null}
-              <Badge label={speciesLabel} tone={speciesTone} />
-              {livePetBreed ? (
-                <Badge label={livePetBreed} tone="mint" icon="ribbon-outline" />
-              ) : null}
-              {weightLabel ? (
-                <Badge label={weightLabel} tone={weightTone} icon="scale-outline" />
               ) : null}
             </Animated.View>
           </View>
@@ -604,7 +597,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
   },
-  badgeRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 10 },
+  facts: { marginTop: 2 },
+  badgeRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 12 },
 
   statsRow: { flexDirection: "row", gap: 12, marginTop: 14 },
 

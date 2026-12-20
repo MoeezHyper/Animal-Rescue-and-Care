@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, InteractionManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
@@ -716,6 +716,9 @@ export default function NutritionTrackingScreen({ navigation, route }) {
   // today ring, then reset to 0 so a remounted card never replays it.
   const [burst, setBurst] = useState(0);
   const [petLoadingId, setPetLoadingId] = useState(null);
+  // Which pet the meals on screen belong to (null while they load), so "No meals
+  // yet" never flashes for a pet whose meals are still coming.
+  const [logsPetId, setLogsPetId] = useState(null);
 
   // Id of the pet whose data should be on screen - lets late responses for a
   // previously selected pet be ignored. Also guards setState after unmount.
@@ -759,7 +762,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
   useEffect(() => navigation.addListener('beforeRemove', (e) => {
     if (!dirtyRef.current) return;
     e.preventDefault();
-    Alert.alert('Discard this meal?', undefined, [
+    Alert.alert('Discard this meal?', "What you've entered won't be saved.", [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
     ]);
@@ -815,8 +818,10 @@ export default function NutritionTrackingScreen({ navigation, route }) {
     }, [])
   );
 
-  // Derive the calorie plan from the pet profile (species, breed, weight, age)
-  useEffect(() => {
+  // Derive the calorie plan from the pet profile (species, breed, weight, age).
+  // A layout effect, so it is set before the first paint: a plain effect let one
+  // frame show the "only cats and dogs" notice for a cat or dog just picked.
+  useLayoutEffect(() => {
     if (!selectedPet) return;
     if (selectedPet.id === GENERIC_PET_ID) return;
     const species = (selectedPet.species || '').toLowerCase();
@@ -861,6 +866,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
   const selectPet = (pet, { keepMeal = false } = {}) => {
     activePetRef.current = pet ? pet.id : null;
     logsForRef.current = null;
+    setLogsPetId(null);
     setBurst(0);
     setSelectedPet(pet);
     setPetId(pet ? pet.id : '');
@@ -889,7 +895,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
       setMovedHint(`Your meal moved to ${pet.name}`);
       return;
     }
-    Alert.alert('Discard this meal?', undefined, [
+    Alert.alert('Discard this meal?', "What you've entered won't be saved.", [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => selectPet(pet) },
     ]);
@@ -973,6 +979,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
         if (mountedRef.current && activePetRef.current === activeId) {
           logsForRef.current = activeId;
           setLogs(cachedLogs);
+          setLogsPetId(activeId);
           setLoadError(null);
         }
         return;
@@ -993,6 +1000,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
       if (mountedRef.current && activePetRef.current === activeId) {
         logsForRef.current = activeId;
         setLogs(freshLogs);
+        setLogsPetId(activeId);
         setLoadError(null);
         return true;
       }
@@ -1383,6 +1391,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
   const isGenericSelected = selectedPet?.id === GENERIC_PET_ID;
   const isRealSelected = hasSelection && !isGenericSelected;
   const isPetLoading = isRealSelected && petLoadingId === selectedPet.id;
+  const logsReady = isRealSelected && logsPetId === selectedPet.id;
   const hasRealPets = userPets.some(p => p.id !== GENERIC_PET_ID);
   const todayConsumed = Math.round(getTodayConsumedCalories());
   const draftTotal = Math.round(draftFoods.reduce((sum, item) => sum + (parseNum(item.calories) || 0), 0));
@@ -1679,7 +1688,7 @@ export default function NutritionTrackingScreen({ navigation, route }) {
           ))}
         </Card>
       </>
-    ) : (
+    ) : !logsReady ? null : (
       <>
         <SectionTitle title="Recent meals" />
         <EmptyState

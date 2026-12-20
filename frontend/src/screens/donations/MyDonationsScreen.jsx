@@ -80,7 +80,7 @@ const EMPTY_LIST = [];
 export default function MyDonationsScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
   // Re-renders on a currency change; outside Pakistan "rupee" reads oddly.
-  const { isPakistan } = useRegion();
+  const { currency } = useRegion();
   const pad = useScreenPadding();
   // Cached; refetched when stale on focus and right after a new donation.
   const { data, error: loadError, loading, refreshing, refresh } = useCachedQuery(
@@ -161,7 +161,7 @@ export default function MyDonationsScreen({ navigation }) {
             mascot="heart"
             tone="peach"
             title="No donations yet"
-            message={`You haven't donated yet. ${isPakistan ? "Every rupee helps" : "Every bit helps"} an animal in need.`}
+            message={`You haven't donated yet. ${currency === 'PKR' ? "Every rupee helps" : "Every bit helps"} an animal in need.`}
             action={{ label: "Donate now", icon: "heart", onPress: () => navigation.navigate("Donation") }}
           />
         )}

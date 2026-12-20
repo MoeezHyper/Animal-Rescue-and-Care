@@ -29,6 +29,7 @@ import { syncVaccineReminders } from '../utils/vaccineReminders';
 import { formatYmd, dueLabel } from '../utils/vaccineFormat';
 import { errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { possessive } from './ai/checks';
+import { withDr } from "../utils/vetName";
 
 // ── Local primitives ─────────────────────────────────────────────────────
 
@@ -482,7 +483,7 @@ export default function VaccinationManagementScreen({ navigation, route }) {
           </View>
           {rec.clinic_name || rec.vet?.name ? (
             <InfoLine icon="business-outline">
-              {[rec.vet?.name ? `Dr. ${rec.vet.name}` : null, rec.clinic_name].filter(Boolean).join(' · ')}
+              {[rec.vet?.name ? withDr(rec.vet.name) : null, rec.clinic_name].filter(Boolean).join(' · ')}
             </InfoLine>
           ) : null}
           {rec.next_due_date ? (

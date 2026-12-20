@@ -279,7 +279,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
     if (submitting$.current) return;
     const done = typeof proceed === 'function' ? proceed : leaveToList;
     if (mode !== 'form' || !hasDraft) { done(); return; }
-    Alert.alert('Discard this report?', undefined, [
+    Alert.alert('Discard this report?', "What you've entered won't be saved.", [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: done },
     ]);

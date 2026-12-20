@@ -24,6 +24,7 @@ import { invalidateAppointmentQueries, qk, TTL } from '../../utils/queryKeys';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useStaleErrorToast } from '../../hooks/useStaleErrorToast';
 import { possessive } from '../ai/checks';
+import { withDr } from "../../utils/vetName";
 
 const EMPTY_LIST = [];
 const SETUP_DONE = { profile: true, hours: true };
@@ -195,7 +196,7 @@ export default function VetDashboardScreen({ navigation }) {
       <DashboardHero
         celebrate="home"
         kicker={`${greeting.text} ${greeting.emoji}`}
-        title={`Dr. ${name || ''}`}
+        title={withDr(name || '')}
         subtitle="Here's your clinic at a glance."
         mascot="paw"
         badge={{ icon: 'medkit', label: 'Veterinarian' }}

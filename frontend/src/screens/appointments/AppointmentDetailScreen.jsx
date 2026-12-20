@@ -13,6 +13,7 @@ import { isIsoDate } from "../../utils/vaccineFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from "../../utils/screenHelpers";
 import { invalidateAppointmentQueries } from "../../utils/queryKeys";
 import { possessive } from "../ai/checks";
+import { withDr } from "../../utils/vetName";
 
 const addDaysLocal = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return toDateString(d); };
 const toForm = (a) => ({
@@ -295,7 +296,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
         {/* Who / why */}
         <Card index={1}>
           <InfoRow icon="paw" label="Pet" value={`${appt.pets?.name || "-"}${appt.pets?.species ? ` (${appt.pets.species})` : ""}`} />
-          <InfoRow icon="medkit-outline" label="Vet" value={appt.vet?.name ? `Dr. ${appt.vet.name}` : "Former vet (account removed)"} />
+          <InfoRow icon="medkit-outline" label="Vet" value={appt.vet?.name ? withDr(appt.vet.name) : "Former vet (account removed)"} />
           {!isOwner && (
             <InfoRow
               icon="person-outline"

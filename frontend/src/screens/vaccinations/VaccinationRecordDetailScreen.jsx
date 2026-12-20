@@ -17,6 +17,7 @@ import { refreshVaccineReminders } from '../../utils/vaccineReminders';
 import { formatYmd, dueLabel, isIsoDate, todayYmd } from '../../utils/vaccineFormat';
 import { errorMessage, localDateKey, useMountedRef, useSingleFlight } from '../../utils/screenHelpers';
 import { possessive } from '../ai/checks';
+import { withDr } from "../../utils/vetName";
 
 const NOT_FOUND_MSG = 'This record no longer exists.';
 
@@ -238,7 +239,7 @@ export default function VaccinationRecordDetailScreen({ navigation, route }) {
       <Card index={2} padding={12}>
         <InfoRow icon="barcode-outline" label="Batch / lot" value={record.batch_number} tone="peach" />
         <InfoRow icon="business-outline" label="Clinic" value={record.clinic_name} tone="sky" />
-        <InfoRow icon="medkit-outline" label="Vet" value={record.vet?.name ? `Dr. ${record.vet.name}` : null} tone="sky" />
+        <InfoRow icon="medkit-outline" label="Vet" value={record.vet?.name ? withDr(record.vet.name) : null} tone="sky" />
         <InfoRow icon="person-outline" label="Added by" value={record.adder?.name || (record.added_by ? null : 'Unknown')} tone="mint" />
         <InfoRow icon="time-outline" label="Recorded on" value={record.created_at ? formatYmd(localDateKey(record.created_at)) : null} tone="mint" />
         {record.notes ? (

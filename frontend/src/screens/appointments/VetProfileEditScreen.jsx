@@ -13,6 +13,7 @@ import { phonePlaceholder } from "../../utils/phone";
 import { deviceTimeZone, isValidTimeZone } from "../../utils/timeZone";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateVetQueries } from "../../utils/queryKeys";
+import { withDr } from "../../utils/vetName";
 
 const sameForm = (a, b) => !!a && !!b && Object.keys(EMPTY).every((k) => String(a[k] ?? "").trim() === String(b[k] ?? "").trim());
 const EMPTY = { specialization: "", clinic_name: "", clinic_address: "", phone: "", bio: "", experience_years: "", consultation_fee: "" };
@@ -58,7 +59,7 @@ export default function VetProfileEditScreen({ navigation }) {
   useEffect(() => navigation.addListener("beforeRemove", (e) => {
     if (allowLeave.current || !dirtyRef.current) return;
     e.preventDefault();
-    Alert.alert("Discard your changes?", undefined, [
+    Alert.alert("Discard your changes?", "What you've entered won't be saved.", [
       { text: "Keep editing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
     ]);
@@ -174,9 +175,9 @@ export default function VetProfileEditScreen({ navigation }) {
           <Card tint="sky" elevated={false}>
             <Text style={[type.overline, { color: theme.pastel.sky.fg, marginBottom: space.sm }]}>Live preview</Text>
             <View style={styles.previewRow}>
-              <Avatar name={displayName ? `Dr. ${displayName}` : undefined} emoji={displayName ? undefined : "🩺"} size={52} ring />
+              <Avatar name={displayName ? withDr(displayName) : undefined} emoji={displayName ? undefined : "🩺"} size={52} ring />
               <View style={styles.flex}>
-                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>Dr. {displayName || "You"}</Text>
+                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{withDr(displayName || "You")}</Text>
                 <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1}>
                   {form.specialization.trim() || "General veterinarian"}
                 </Text>

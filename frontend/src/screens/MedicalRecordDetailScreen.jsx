@@ -195,7 +195,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
   useEffect(() => navigation.addListener('beforeRemove', (e) => {
     if (!dirtyRef.current) return;
     e.preventDefault();
-    Alert.alert('Discard your changes?', undefined, [
+    Alert.alert('Discard your changes?', "What you've entered won't be saved.", [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
     ]);
@@ -205,7 +205,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
       setEditing(false);
       return;
     }
-    Alert.alert('Discard your changes?', undefined, [
+    Alert.alert('Discard your changes?', "What you've entered won't be saved.", [
       { text: 'Keep editing', style: 'cancel' },
       { text: 'Discard', style: 'destructive', onPress: () => setEditing(false) },
     ]);

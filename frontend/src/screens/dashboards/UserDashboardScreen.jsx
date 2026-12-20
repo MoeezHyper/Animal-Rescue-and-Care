@@ -34,6 +34,7 @@ import { qk, TTL } from "../../utils/queryKeys";
 import { CHECK_ORDER, CHECKS, isAiPet, openChooser, openScan } from "../ai/checks";
 import { CheckIcon } from "../ai/aiUi";
 import { needsAttention, petVaccineStatus } from "../../utils/petStatus";
+import { withDr } from "../../utils/vetName";
 const EMPTY_LIST = [];
 
 const MONTH_NAMES = [
@@ -67,7 +68,7 @@ function PetCard({ pet, health, index, onPress }) {
         {pet.breed || pet.species || "Pet"}
       </Text>
       {health ? (
-        <Badge label={health.label} tone={health.tone} icon={health.icon} size="sm" style={styles.petBadge} />
+        <Badge label={health.short || health.label} tone={health.tone} icon={health.icon} size="sm" style={styles.petBadge} />
       ) : null}
     </Card>
   );
@@ -404,7 +405,7 @@ export default function UserDashboardScreen({ navigation }) {
                 Vet visit · {relativeLabel(a.appointment_date)}
               </Text>
               <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>
-                {a.pets?.name || "Your pet"} with Dr. {a.vet?.name || "-"}
+                {a.pets?.name || "Your pet"} with {withDr(a.vet?.name || "-")}
               </Text>
               <Text style={[type.small, { color: theme.textSecondary }]}>
                 {formatDateTime(a.appointment_date)}

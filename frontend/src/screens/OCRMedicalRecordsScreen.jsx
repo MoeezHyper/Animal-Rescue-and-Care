@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Alert, Image, KeyboardAvoidingView, InteractionManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { PetFace } from '../ui/PetFace';
 import Animated, {
   Easing, FadeIn, cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
 } from 'react-native-reanimated';
@@ -631,10 +632,16 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{record.record_type || 'Medical record'}</Text>
             <View style={styles.recordMeta}>
               <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
-              <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+              <Text style={[type.caption, { color: theme.textSecondary, flexShrink: 0 }]} numberOfLines={1}>
                 {formatDate(recordDate(record))}{!record.visit_date ? ' (uploaded)' : ''}
-                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : '  ·  No pet'}
+                {record.pet?.name ? '  ·' : '  ·  No pet'}
               </Text>
+              {record.pet?.name ? (
+                <>
+                  <PetFace species={record.pet.species} size={14} />
+                  <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{record.pet.name}</Text>
+                </>
+              ) : null}
             </View>
             {record.vet_name ? (
               <View style={styles.recordMeta}>
@@ -691,10 +698,16 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{record.record_type || 'Medical record'}</Text>
             <View style={styles.recordMeta}>
               <Ionicons name="calendar-outline" size={12} color={theme.textMuted} />
-              <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
+              <Text style={[type.caption, { color: theme.textSecondary, flexShrink: 0 }]} numberOfLines={1}>
                 {formatDate(recordDate(record))}{!record.visit_date ? ' (added)' : ''}
-                {record.pet?.name ? `  ·  🐾 ${record.pet.name}` : record.pet_id ? '' : '  ·  No pet'}
+                {record.pet?.name ? '  ·' : record.pet_id ? '' : '  ·  No pet'}
               </Text>
+              {record.pet?.name ? (
+                <>
+                  <PetFace species={record.pet.species} size={14} />
+                  <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{record.pet.name}</Text>
+                </>
+              ) : null}
             </View>
           </View>
           {state !== 'saving' ? (

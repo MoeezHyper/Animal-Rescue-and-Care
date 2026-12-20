@@ -36,7 +36,7 @@ const EMPTY_LIST = [];
 export default function DonationScreen({ navigation }) {
   const { theme, type, radius, space } = useTheme();
   // Re-renders on a currency change; outside Pakistan "rupee" reads oddly.
-  const { isPakistan } = useRegion();
+  const { currency } = useRegion();
   const { role } = useAuth();
   const isStaff = role === "ngo" || role === "admin";
   const [showPast, setShowPast] = useState(false);
@@ -117,7 +117,7 @@ export default function DonationScreen({ navigation }) {
         title="Donate"
         emoji="💝"
         tone="peach"
-        subtitle={isPakistan ? "Every rupee helps an animal in need" : "Every bit helps an animal in need"}
+        subtitle={currency === 'PKR' ? "Every rupee helps an animal in need" : "Every bit helps an animal in need"}
       />
 
       <FadeInView delay={40} style={styles.topActions}>
