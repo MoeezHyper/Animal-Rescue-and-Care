@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Image, Alert, Pressable, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { setStatusBarStyle } from 'expo-status-bar';
 import { useTheme } from '../../context/ThemeContext';
 import { adoptionApi } from '../../api/index';
 import {
@@ -111,7 +114,7 @@ function DetailSkeleton({ onBack }) {
 }
 
 export default function AdoptionListingDetailScreen({ navigation, route }) {
-  const { theme, type, radius, space, pastelFor, shadow } = useTheme();
+  const { theme, type, radius, space, pastelFor, shadow, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const id = route.params?.id;
@@ -214,6 +217,17 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
     ]);
   };
 
+  // A photo runs under the status bar: light icons over the dark top fade
+  // while this screen is in front, then back to the theme's style.
+  const hasPhoto = !loading && (listing?.images?.length || 0) > 0;
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasPhoto) return undefined;
+      setStatusBarStyle('light');
+      return () => setStatusBarStyle(isDark ? 'light' : 'dark');
+    }, [hasPhoto, isDark]),
+  );
+
   if (loading) return <DetailSkeleton onBack={() => navigation.goBack()} />;
 
   const images = listing?.images || [];
@@ -309,6 +323,14 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
             <SpeciesGlyph species={listing.species} size={96} />
           </View>
         )}
+
+        {images.length > 0 ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)']}
+            style={[styles.topFade, { height: insets.top + 72 }]}
+          />
+        ) : null}
 
         <View style={[styles.heroTop, { top: insets.top + space.sm }]}>
           <BackButton onPress={() => navigation.goBack()} style={shadow.sm} />
@@ -493,6 +515,7 @@ const styles = StyleSheet.create({
   flex1: { flex: 1 },
   noPhoto: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   noPhotoEmoji: { fontSize: 96 },
+  topFade: { position: 'absolute', top: 0, left: 0, right: 0 },
   heroTop: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   photoCount: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5 },
   dots: {

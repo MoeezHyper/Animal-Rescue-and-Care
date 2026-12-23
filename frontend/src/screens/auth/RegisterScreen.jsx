@@ -305,7 +305,8 @@ export default function RegisterScreen({ navigation }) {
           />
           <Input
             label="Password"
-            placeholder="8+ chars, upper, lower, special"
+            placeholder="Create a password"
+            hint={form.password ? undefined : "8+ characters with upper, lower and a special character"}
             leftIcon="lock-closed-outline"
             value={form.password}
             onChangeText={(v) => setForm((f) => ({ ...f, password: v }))}

@@ -261,7 +261,8 @@ export default function ResetPasswordScreen({ navigation }) {
         <Card padding={18} style={styles.formCard}>
           <Input
             label="New password"
-            placeholder="8+ chars, upper, lower, special"
+            placeholder="Create a password"
+            hint={password ? undefined : "8+ characters with upper, lower and a special character"}
             leftIcon="lock-closed-outline"
             value={password}
             onChangeText={(v) => {

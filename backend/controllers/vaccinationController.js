@@ -320,7 +320,7 @@ const getSuggestion = async (req, res) => {
 };
 
 // ── GET /api/vaccinations/upcoming - the caller's own pets: overdue, due within
-//    30 days, and core vaccines never started (age known) ─────────────────────
+//    30 days, and core vaccines never started ─────────────────────────────────
 /**
  * Due / overdue / soon vaccinations across the user's pets (3-minute cache).
  * Returns { vaccinations, summary, today, cached } (no `today` for a user
@@ -365,7 +365,10 @@ const loadUpcomingVaccinations = async (userId, { today: todayOpt, country: coun
     const sched = computeSchedule(pet, byPet.get(pet.id), { today, country });
     for (const item of sched.items) {
       const dated = item.next_due_date && item.days_until <= UPCOMING_DAYS;
-      const startNow = item.status === 'not_started' && item.core && sched.age_known;
+      // Core vaccines never given count even when the age is unknown, the same
+      // as the Vaccinations screen, so Home never says "Vaccines OK" for a pet
+      // that has had none. The notification feed skips not_started items.
+      const startNow = item.status === 'not_started' && item.core;
       if (!dated && !startNow) continue;
       list.push({
         id: `${pet.id}:${item.vaccine_key}`,
