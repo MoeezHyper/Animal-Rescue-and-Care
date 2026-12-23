@@ -151,7 +151,7 @@ function WeekChart({ days, target, height = 120 }) {
             <Text style={[type.caption, { color: d.isToday ? theme.primary : theme.textSecondary }, d.isToday && strong]}>
               {weekdayShort(d.date)}{' '}
             </Text>
-            <Text style={[type.caption, { color: theme.textMuted, fontSize: 10, lineHeight: 13 }]} numberOfLines={1}>
+            <Text style={[type.caption, { color: theme.textMuted, fontSize: 11, lineHeight: 14 }]} numberOfLines={1}>
               {d.cal != null ? Math.round(d.cal) : '-'}{' '}
             </Text>
           </View>
@@ -380,7 +380,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             {/* Top row: date bubble + day label + badge */}
             <View style={styles.dayTopRow}>
               <View style={[styles.dateBubble, { backgroundColor: p ? p.bg : theme.surfaceAlt, borderRadius: radius.md }]}>
-                <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary, fontSize: 10, lineHeight: 12 }]}>
+                <Text style={[type.caption, { color: p ? p.fg : theme.textSecondary, fontSize: 11, lineHeight: 13 }]}>
                   {weekdayShort(entry.date)}{' '}
                 </Text>
                 <Text style={[type.title, { color: p ? p.fg : theme.textSecondary }]}>{date ? date.getDate() : '-'}{' '}</Text>

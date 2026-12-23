@@ -62,7 +62,7 @@ const styles = StyleSheet.create({
   small: { paddingHorizontal: 8, paddingVertical: 2 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   text: { fontSize: 11, lineHeight: 15 },
-  smallText: { fontSize: 10, lineHeight: 13 },
+  smallText: { fontSize: 11, lineHeight: 14 },
 });
 
 export default Badge;

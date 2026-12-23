@@ -103,9 +103,7 @@ export function ScreenHeader({
           {subtitle ? (
             <Text
               style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.85}
+              numberOfLines={2}
             >
               {subtitle}
             </Text>

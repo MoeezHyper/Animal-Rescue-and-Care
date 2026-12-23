@@ -28,11 +28,11 @@ const EMPTY_LIST = [];
 
 const ADMIN_ACTIONS = [
   { icon: "analytics-outline", tone: "sky", label: "Health overview", caption: "AI health trends", screen: "HealthOverview" },
-  { icon: "heart-circle-outline", tone: "mint", label: "My pets", caption: "Your pets and health checks", screen: "PetHealth" },
+  { icon: "heart-circle-outline", tone: "mint", label: "My pets", caption: "Pets and AI checks", screen: "PetHealth" },
   { icon: "megaphone-outline", tone: "rose", label: "Rescue cases", caption: "Street reports", screen: "RescueCoordination" },
   { icon: "gift-outline", tone: "peach", label: "Donations", caption: "Manage donations", screen: "DonationManage" },
   { icon: "home-outline", tone: "lavender", label: "Adoptions", caption: "Listings", screen: "Adoption" },
-  { icon: "calendar-outline", tone: "butter", label: "All appointments", caption: "Vet bookings", screen: "Appointments" },
+  { icon: "calendar-outline", tone: "butter", label: "Appointments", caption: "All vet bookings", screen: "Appointments" },
 ];
 
 // The street report count and "See all" open every case, not only the open ones.

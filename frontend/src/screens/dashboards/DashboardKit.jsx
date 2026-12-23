@@ -196,7 +196,7 @@ export function DashboardHero({
               {title}
             </Text>
             {subtitle ? (
-              <Text style={[type.small, { color: on, marginTop: 4 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+              <Text style={[type.small, { color: on, marginTop: 4 }]} numberOfLines={2}>
                 {subtitle}
               </Text>
             ) : null}
@@ -267,23 +267,13 @@ export function QuickActionTile({
         </View>
         {row ? (
           <View style={stacked ? styles.stackedTexts : styles.flex}>
-            {/* Two lines in total: the label and the caption get one line
-                each and shrink a little rather than wrap. */}
-            <Text
-              style={[type.smallStrong, { color: theme.text }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.85}
-            >
+            {/* Never shrink: Android ignores minimumFontScale and makes the
+                text tiny. Long text wraps; tiles in a row grow together. */}
+            <Text style={[type.smallStrong, { color: theme.text }]} numberOfLines={2}>
               {label}
             </Text>
             {caption ? (
-              <Text
-                style={[type.caption, { color: theme.textSecondary }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.85}
-              >
+              <Text style={[type.caption, { color: theme.textSecondary }]} numberOfLines={2}>
                 {caption}
               </Text>
             ) : null}
@@ -364,16 +354,18 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 12,
     gap: 10,
-    // Fixed (not min) height: label and caption are one line each, so every
-    // tile in a grid comes out exactly the same size.
-    height: 68,
+    // Min height plus flexGrow: a tile with wrapped text grows, and the
+    // other tile in the same row stretches to match it.
+    minHeight: 68,
+    flexGrow: 1,
   },
   tileStacked: {
     alignItems: 'flex-start',
     borderWidth: 1,
     padding: 12,
     gap: 8,
-    height: 112,
+    minHeight: 112,
+    flexGrow: 1,
   },
   stackedTexts: { alignSelf: 'stretch' },
   bubble: { width: 50, height: 50, alignItems: 'center', justifyContent: 'center' },

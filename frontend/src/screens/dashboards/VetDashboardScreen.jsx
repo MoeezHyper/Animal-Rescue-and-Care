@@ -34,7 +34,7 @@ const QUICK = [
   { icon: 'time-outline', tone: 'sky', label: 'My hours', caption: 'Weekly schedule', screen: 'VetAvailability' },
   { icon: 'person-outline', tone: 'mint', label: 'Clinic profile', caption: 'Clinic and fee', screen: 'VetProfileEdit' },
   { icon: 'calendar-outline', tone: 'lavender', label: 'My schedule', caption: 'Every booking', screen: 'AppointmentsTab' },
-  { icon: 'library-outline', tone: 'peach', label: 'Past consultations', caption: 'Finished visits', screen: 'ConsultationHistory' },
+  { icon: 'library-outline', tone: 'peach', label: 'Consultations', caption: 'Finished visits', screen: 'ConsultationHistory' },
 ];
 
 export default function VetDashboardScreen({ navigation }) {

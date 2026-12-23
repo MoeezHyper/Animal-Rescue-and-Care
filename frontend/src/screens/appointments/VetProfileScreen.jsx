@@ -218,7 +218,7 @@ export default function VetProfileScreen({ navigation, route }) {
                 <Text style={[isToday ? type.smallStrong : type.small, { color: isToday ? theme.primary : theme.text }]}>
                   {d.name.slice(0, 3)}
                 </Text>
-                {isToday && <Text style={[type.caption, { color: theme.primary, fontSize: 10 }]}>Today</Text>}
+                {isToday && <Text style={[type.caption, { color: theme.primary, fontSize: 11 }]}>Today</Text>}
               </View>
               <View style={styles.pills}>
                 {d.ranges.length ? (

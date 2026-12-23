@@ -502,7 +502,7 @@ const styles = StyleSheet.create({
   dateStrip: { gap: 8, paddingVertical: 4, paddingHorizontal: 16 },
   skeletonStrip: { flexDirection: "row", gap: 8, overflow: "hidden" },
   dateChip: { width: 64, paddingVertical: 10, borderWidth: 1.5, alignItems: "center" },
-  dateCount: { fontSize: 10, marginTop: 4 },
+  dateCount: { fontSize: 11, marginTop: 4 },
   group: { marginBottom: 10 },
   groupHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   slotWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
