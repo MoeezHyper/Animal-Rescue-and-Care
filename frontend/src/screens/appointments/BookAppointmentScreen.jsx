@@ -343,7 +343,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
               </View>
               {!!feeText && (
                 <View style={[styles.feePill, { backgroundColor: theme.surface }]}>
-                  <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{feeText}{' '}</Text>
+                  <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1}>{feeText}{' '}</Text>
                 </View>
               )}
             </View>

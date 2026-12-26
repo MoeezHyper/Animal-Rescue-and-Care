@@ -15946,5 +15946,96 @@
    ],
    "truncated_pages": false
   }
+ },
+ {
+  "kind": "doc",
+  "name": "vacc_given_date",
+  "input": [
+   "Vaccine: Rabies, given 20/12/2026",
+   "Next due: 20/12/2027"
+  ],
+  "expected": {
+   "structured": {
+    "follow_up_date": "2027-12-20",
+    "visit_date": "2026-12-20",
+    "vaccinations": [
+     "Rabies"
+    ]
+   },
+   "summary": "The pet was seen on 20 December 2026. Vaccinated against Rabies. Follow-up is due on 20 December 2027."
+  }
+ },
+ {
+  "kind": "doc",
+  "name": "vacc_dates_in_list",
+  "input": [
+   "Vaccinations: Rabies (15/03/2026), FVRCP - given on 2 Feb 2026 and FeLV"
+  ],
+  "expected": {
+   "structured": {
+    "visit_date": "2026-03-15",
+    "vaccinations": [
+     "Rabies",
+     "FVRCP",
+     "FeLV"
+    ]
+   },
+   "summary": "The pet was seen on 15 March 2026. Vaccinated against Rabies, FVRCP, FeLV."
+  }
+ },
+ {
+  "kind": "doc",
+  "name": "vacc_dates_no_commas",
+  "input": [
+   "Vaccines given: Rabies 20/12/2026 DHPP 01.01.2026"
+  ],
+  "expected": {
+   "structured": {
+    "visit_date": "2026-12-20",
+    "vaccinations": [
+     "Rabies",
+     "DHPP"
+    ]
+   },
+   "summary": "The pet was seen on 20 December 2026. Vaccinated against Rabies, DHPP."
+  }
+ },
+ {
+  "kind": "doc",
+  "name": "vacc_section_dates",
+  "input": [
+   "Vaccinations",
+   "20/12/2026 Rabies next due 20/12/2027",
+   "DHPP/Lepto Dec 5, 2026"
+  ],
+  "expected": {
+   "structured": {
+    "visit_date": "2026-12-05",
+    "vaccinations": [
+     "Rabies",
+     "DHPP",
+     "Lepto"
+    ]
+   },
+   "summary": "The pet was seen on 5 December 2026. Vaccinated against Rabies, DHPP, Lepto."
+  }
+ },
+ {
+  "kind": "doc",
+  "name": "vacc_no_dates",
+  "input": [
+   "Vaccine: DHPP/Lepto, Rabies and Bordetella"
+  ],
+  "expected": {
+   "structured": {
+    "vaccinations": [
+     "DHPP",
+     "Lepto",
+     "Rabies",
+     "Bordetella"
+    ]
+   },
+   "summary": "Vaccinated against DHPP, Lepto, Rabies, Bordetella."
+  }
  }
 ]

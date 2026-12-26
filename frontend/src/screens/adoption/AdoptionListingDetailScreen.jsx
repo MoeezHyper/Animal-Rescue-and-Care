@@ -52,7 +52,7 @@ function CardTitle({ icon, title, tone = 'mint', right }) {
         <Ionicons name={icon} size={17} color={p.fg} />
       </View>
       <Text style={[type.title, styles.flex1, { color: theme.text }]} numberOfLines={1}>{title}</Text>
-      {right}
+      {right ? <View>{right}</View> : null}
     </View>
   );
 }

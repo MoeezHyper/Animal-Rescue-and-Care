@@ -357,8 +357,8 @@ export default function VetAvailabilityScreen({ navigation }) {
               <View style={styles.dayHeader}>
                 <Text style={[type.title, styles.flex, { color: theme.text }]}>{DAY_NAMES[dow]}</Text>
                 {ranges.length > 0
-                  ? <Badge size="sm" status="available" label="OPEN" dot />
-                  : <Badge size="sm" status="closed" label="CLOSED" />}
+                  ? <Badge inRow size="sm" status="available" label="OPEN" dot />
+                  : <Badge inRow size="sm" status="closed" label="CLOSED" />}
               </View>
 
               {ranges.length === 0 && (

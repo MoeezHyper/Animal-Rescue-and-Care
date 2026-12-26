@@ -20,6 +20,7 @@ import {
   SkeletonText,
   FadeInView,
   AnimatedListItem,
+  FitText,
 } from "../../ui";
 import ProgressBar from "./ProgressBar";
 import { CoverArt, CategoryPill } from "./donationUi";
@@ -96,7 +97,7 @@ export default function CampaignDetailScreen({ navigation, route }) {
     <Screen refreshing={refreshing} onRefresh={onRefresh}>
       <View style={styles.topRow}>
         <BackButton onPress={() => navigation.goBack()} />
-        <Badge status={ended ? "closed" : campaign.status} label={ended ? "ENDED" : undefined} dot />
+        <Badge inRow status={ended ? "closed" : campaign.status} label={ended ? "ENDED" : undefined} dot />
       </View>
 
       {!!error && <ErrorState compact message={error} onRetry={refresh} />}
@@ -125,7 +126,7 @@ export default function CampaignDetailScreen({ navigation, route }) {
 
       {/* Fundraising progress */}
       <Card index={1} style={{ marginTop: space.lg }}>
-        <Text style={[type.number, { color: theme.primary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatRs(campaign.raised)}</Text>
+        <FitText style={[type.number, { color: theme.primary }]} minScale={0.6}>{formatRs(campaign.raised)}</FitText>
         <Text style={[type.small, { color: theme.textSecondary, marginBottom: converted ? 0 : space.md }]}>raised of {formatRs(campaign.goal_amount)} goal</Text>
         {converted ? (
           <Text style={[type.caption, { color: theme.textMuted, marginBottom: space.md }]}>Goal {formatPkr(campaign.goal_amount)}</Text>
@@ -226,7 +227,7 @@ export default function CampaignDetailScreen({ navigation, route }) {
                     <View style={styles.flex}>
                       <View style={styles.inlineRow}>
                         <Text style={[type.bodyStrong, styles.shrink, { color: theme.text }]} numberOfLines={1}>{d.name}</Text>
-                        {d.is_you ? <Badge label="YOU" tone="mint" size="sm" /> : null}
+                        {d.is_you ? <Badge inRow label="YOU" tone="mint" size="sm" /> : null}
                       </View>
                       {d.message ? (
                         <Text style={[type.small, styles.quote, { color: theme.textSecondary }]} numberOfLines={2}>“{d.message}”</Text>
@@ -255,7 +256,7 @@ function Stat({ label, value, icon, tone }) {
       <View style={[styles.statBubble, { backgroundColor: p.bg }]}>
         <Ionicons name={icon} size={15} color={p.fg} />
       </View>
-      <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{value}{' '}</Text>
+      <FitText style={[type.bodyStrong, styles.statValue, { color: theme.text }]}>{value}</FitText>
       <Text style={[type.caption, { color: theme.textSecondary }]}>{label}{' '}</Text>
     </View>
   );
@@ -277,6 +278,7 @@ const styles = StyleSheet.create({
   byRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
   inlineRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   statsRow: { flexDirection: "row", marginTop: 16, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth },
+  statValue: { textAlign: "center" },
   stat: { flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 2 },
   statBubble: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   endsRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 14, paddingVertical: 8, paddingHorizontal: 10 },

@@ -198,14 +198,14 @@ export default function AdminDashboardScreen({ navigation }) {
                 <Ionicons name="location" size={20} color={rose.fg} />
               </View>
               <View style={styles.flex}>
-                <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>
+                <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>
                   {reportSubject(r)}
                 </Text>
                 <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={1}>
                   {[r.report_number, r.description].filter(Boolean).join(" · ")}
                 </Text>
               </View>
-              <Badge status={r.status} size="sm" />
+              <Badge inRow status={r.status} size="sm" />
             </View>
           </Card>
         ))

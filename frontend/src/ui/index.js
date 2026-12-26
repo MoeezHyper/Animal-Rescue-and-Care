@@ -10,6 +10,7 @@ export { EmptyState } from './EmptyState';
 export { ErrorBoundary } from './ErrorBoundary';
 export { ErrorState } from './ErrorState';
 export { FloatingTabBar } from './FloatingTabBar';
+export { FitText } from './FitText';
 export { FocusBurst, TabFocusBurst, useTabFocusPulse } from './FocusBurst';
 export { IconButton } from './IconButton';
 export { Input } from './Input';

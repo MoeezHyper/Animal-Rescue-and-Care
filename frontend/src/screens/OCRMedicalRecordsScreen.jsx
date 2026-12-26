@@ -755,7 +755,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
             <View style={styles.groupHeader}>
               <View style={[styles.timelineDot, { backgroundColor: theme.warning, borderColor: theme.warningSoft }]} />
               <Text style={[type.title, { color: theme.text }]}>Waiting to save{' '}</Text>
-              <Badge label={String(pendingRecords.length)} size="sm" />
+              <Badge inRow label={String(pendingRecords.length)} size="sm" />
             </View>
             <View style={[styles.timeline, { borderLeftColor: theme.border }]}>
               {pendingRecords.map((r, i) => renderPendingRecord(r, i))}
@@ -790,7 +790,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
                 <View style={styles.groupHeader}>
                   <View style={[styles.timelineDot, { backgroundColor: theme.primary, borderColor: theme.primaryLight }]} />
                   <Text style={[type.title, { color: theme.text }]}>{g.title}{' '}</Text>
-                  <Badge label={String(g.data.length)} size="sm" />
+                  <Badge inRow label={String(g.data.length)} size="sm" />
                 </View>
                 <View style={[styles.timeline, { borderLeftColor: theme.border }]}>
                   {g.data.map((r) => renderRecord(r, n++))}

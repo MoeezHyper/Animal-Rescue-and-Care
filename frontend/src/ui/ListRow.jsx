@@ -46,7 +46,7 @@ export const ListRow = ({
           </Text>
         ) : null}
       </View>
-      {right}
+      {right ? <View>{right}</View> : null}
       {chevron ? <Ionicons name="chevron-forward" size={18} color={theme.textMuted} /> : null}
     </>
   );

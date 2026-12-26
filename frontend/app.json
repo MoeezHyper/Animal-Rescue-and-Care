@@ -17,6 +17,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.animalrescue.care",
       "infoPlist": {
+        "CFBundleDisplayName": "Animal Rescue",
         "NSLocalNetworkUsageDescription": "Connects to the app's server when it runs on your own network.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true,

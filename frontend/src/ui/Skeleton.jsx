@@ -23,6 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
 import { useLoopActive } from './motion';
+import { hexToRgba } from './tokens';
 
 const shimmer = makeMutable(0);
 let shimmerUsers = 0;
@@ -47,6 +48,7 @@ export function Skeleton({ width = '100%', height = 14, radius: r, style }) {
   const active = useLoopActive();
   const [w, setW] = useState(0);
   useSharedShimmer(active);
+  const edge = hexToRgba(theme.skeletonHighlight, 0);
 
   const shine = useAnimatedStyle(() => ({
     transform: [{ translateX: -w + shimmer.value * w * 2 }],
@@ -65,7 +67,8 @@ export function Skeleton({ width = '100%', height = 14, radius: r, style }) {
       {active && w > 0 ? (
         <Animated.View style={[StyleSheet.absoluteFill, { width: w }, shine]}>
           <LinearGradient
-            colors={['transparent', theme.skeletonHighlight, 'transparent']}
+            // Fade to the same colour at 0 alpha: on iOS 'transparent' is black and leaves dark smears.
+            colors={[edge, theme.skeletonHighlight, edge]}
             start={{ x: 0, y: 0.5 }}
             end={{ x: 1, y: 0.5 }}
             style={StyleSheet.absoluteFill}

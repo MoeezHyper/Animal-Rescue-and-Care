@@ -10,7 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../context/ThemeContext';
-import { Screen, ScreenHeader, SectionTitle, Card, Badge, ProgressBar, EmptyState, FadeInView, fadeIn, timingConfig } from '../ui';
+import { Screen, ScreenHeader, SectionTitle, Card, Badge, ProgressBar, EmptyState, FadeInView, FitText, fadeIn, timingConfig } from '../ui';
 import { possessive } from './ai/checks';
 
 // ── Display helpers ──────────────────────────────────────────────────────
@@ -245,9 +245,7 @@ export default function NutritionWeeklyDetailScreen({ navigation, route }) {
             </ProgressRing>
 
             <View style={styles.flex1}>
-              <Text style={[type.number, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                {Math.round(Number(total7DayConsumed) || 0)}
-              </Text>
+              <FitText style={[type.number, { color: theme.text }]}>{Math.round(Number(total7DayConsumed) || 0)}</FitText>
               <Text style={[type.small, { color: theme.textSecondary }]}>/ {target7Day} kcal</Text>
               <Text style={[type.caption, { color: theme.textSecondary, marginTop: space.sm }]}>
                 {daysTracked} of {elapsedCount} day{elapsedCount === 1 ? '' : 's'} tracked{missedDays > 0 ? ` · ${missedDays} missed` : ''}{upcomingCount > 0 ? ` · ${upcomingCount} upcoming` : ''}

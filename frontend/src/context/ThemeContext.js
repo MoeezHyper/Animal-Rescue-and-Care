@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFonts } from 'expo-font';
 import {
   COLORS as TOKEN_COLORS,
@@ -11,6 +12,9 @@ import {
   pastelFor,
 } from '../ui/tokens';
 import { FONT_MAP, setFontsReady } from '../ui/fonts';
+
+// The dark mode choice, kept on this phone.
+const DARK_KEY = 'app.darkMode';
 
 export const ThemeContext = createContext(null);
 
@@ -45,7 +49,20 @@ const FALLBACK_VALUE = buildValue(false, false, () => {}, null);
 export const ThemeProvider = ({ children }) => {
   const [isDark, setIsDark] = useState(false);
   const [fontsLoaded, fontError] = useFonts(FONT_MAP);
-  const toggleTheme = useCallback(() => setIsDark((prev) => !prev), []);
+  const chosen = useRef(null); // set once the user picks, so a slow read can't undo it
+
+  useEffect(() => {
+    AsyncStorage.getItem(DARK_KEY)
+      .then((v) => { if (v === '1' && chosen.current === null) setIsDark(true); })
+      .catch(() => {}); // starts light
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    const next = !isDark;
+    chosen.current = next;
+    setIsDark(next);
+    AsyncStorage.setItem(DARK_KEY, next ? '1' : '0').catch(() => {});
+  }, [isDark]);
 
   useEffect(() => {
     setFontsReady(!!fontsLoaded);

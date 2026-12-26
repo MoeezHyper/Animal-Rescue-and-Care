@@ -33,6 +33,7 @@ import {
   enter,
   exitFade,
   layoutMove,
+  FitText,
 } from "../../ui";
 import { useCountUp } from "./DashboardKit";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
@@ -256,14 +257,9 @@ export default function HealthOverviewScreen({ navigation }) {
             </View>
             <View style={styles.ringCol} accessible accessibilityLabel={`Average confidence ${avgConfidence}%`}>
               <ConfidenceRing percent={avgConfidence} color={lav.fg} track={lav.bg} size={108} stroke={10}>
-                <Text
-                  style={[type.h3, styles.ringValue, { color: theme.text }]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.7}
-                >
-                  {avgConfidence}%{' '}
-                </Text>
+                <FitText width={76} style={[type.h3, styles.ringValue, { color: theme.text }]}>
+                  {avgConfidence}%
+                </FitText>
               </ConfidenceRing>
               <Text style={[type.caption, styles.ringLabel, { color: theme.textSecondary }]} numberOfLines={1}>
                 Avg confidence{' '}
@@ -386,7 +382,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   ringSvg: { transform: [{ rotate: "-90deg" }] },
   ringCol: { alignItems: "center", gap: 6 },
-  ringValue: { maxWidth: 76, textAlign: "center" },
+  ringValue: { textAlign: "center" },
   ringLabel: { textAlign: "center" },
   statsRow: { flexDirection: "row", gap: 10 },
 

@@ -17,6 +17,7 @@ import {
   PawIcon,
   SuccessBurst,
   FadeInView,
+  FitText,
 } from "../../ui";
 import { formatRs, formatPkr, formatDateTime, methodLabel } from "../../utils/donationFormat";
 import { useRegion } from "../../hooks/useRegion";
@@ -122,13 +123,13 @@ export default function DonationReceiptScreen({ navigation, route }) {
               </View>
               <View style={styles.flex}>
                 <Badge status={donation.status} />
-                <Text style={[type.h2, { color: theme.text, marginTop: space.xs }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatRs(donation.amount)}</Text>
+                <FitText style={[type.h2, { color: theme.text, marginTop: space.xs }]} minScale={0.6}>{formatRs(donation.amount)}</FitText>
                 {converted ? (
                   <Text style={[type.caption, { color: theme.textSecondary }]}>{formatPkr(donation.amount)}</Text>
                 ) : null}
               </View>
             </View>
-            <View style={[styles.divider, { borderColor: theme.border }]} />
+            <DashedLine color={theme.border} style={styles.divider} />
             <Row k="For" v={donation.campaign?.title || donation.purpose || "General fund"} />
             <Row k="Method" v={methodLabel(donation.payment_method, donation.card_last4)} />
             <Row k="Attempted" v={formatDateTime(donation.created_at)} />
@@ -200,7 +201,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
             <Badge status="completed" label="PAID" icon="checkmark" />
           </View>
           <Text style={[type.h3, { color: theme.text, marginTop: space.sm }]} selectable>{receipt.receipt_number}</Text>
-          <Text style={[type.display, { color: theme.primary, marginTop: space.xs }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatRs(receipt.amount)}</Text>
+          <FitText style={[type.display, { color: theme.primary, marginTop: space.xs }]} minScale={0.5}>{formatRs(receipt.amount)}</FitText>
           {converted ? (
             <Text style={[type.small, { color: theme.textSecondary }]} selectable>Charged as {formatPkr(receipt.amount)}</Text>
           ) : null}
@@ -208,7 +209,7 @@ export default function DonationReceiptScreen({ navigation, route }) {
           {/* Perforated edge */}
           <View style={styles.perforation}>
             <View style={[styles.notch, styles.notchLeft, { backgroundColor: theme.background }]} />
-            <View style={[styles.dash, { borderColor: theme.borderStrong }]} />
+            <DashedLine color={theme.borderStrong} style={styles.dash} />
             <View style={[styles.notch, styles.notchRight, { backgroundColor: theme.background }]} />
           </View>
 
@@ -239,6 +240,16 @@ export default function DonationReceiptScreen({ navigation, route }) {
   );
 }
 
+// iOS doesn't draw a dashed border on one side only, so this shows just the top
+// edge of a fully bordered box.
+function DashedLine({ color, style }) {
+  return (
+    <View style={[styles.dashClip, style]}>
+      <View style={[styles.dashBox, { borderColor: color }]} />
+    </View>
+  );
+}
+
 function Row({ k, v, selectable }) {
   const { theme, type } = useTheme();
   return (
@@ -262,13 +273,15 @@ const styles = StyleSheet.create({
   notch: { width: 22, height: 22, borderRadius: 11 },
   notchLeft: { marginLeft: -11 },
   notchRight: { marginRight: -11 },
-  dash: { flex: 1, borderTopWidth: 1.5, borderStyle: "dashed", marginHorizontal: 6 },
+  dash: { flex: 1, marginHorizontal: 6 },
   row: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 6, gap: 12 },
   rowVal: { flexShrink: 1, textAlign: "right" },
   testNote: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 12, padding: 10 },
   failHead: { flexDirection: "row", alignItems: "center", gap: 14 },
   failBubble: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
-  divider: { borderTopWidth: 1, borderStyle: "dashed", marginVertical: 14 },
+  divider: { marginVertical: 14 },
+  dashClip: { height: 1.5, overflow: "hidden" },
+  dashBox: { height: 12, borderWidth: 1.5, borderStyle: "dashed", marginHorizontal: -2 },
   noteBox: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: 12, padding: 10 },
   actions: { gap: 10, marginTop: 16 },
 });

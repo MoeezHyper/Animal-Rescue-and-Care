@@ -9,13 +9,14 @@ import { reportApi } from '../api/index';
 import {
   Screen, ScreenHeader, SectionTitle, Button, Card, Input, Badge, Chip, ErrorState,
   Mascot, PawIcon, PawLoader, SkeletonList, SuccessBurst, enter, fadeIn, popCute,
+  FitText,
 } from '../ui';
 import {
   SPECIES_OPTIONS, URGENCY_OPTIONS, formatAccuracy, getDeviceLocation, reportSubject, reverseGeocodeDetails,
   showPermissionAlert, timeAgo,
 } from '../utils/streetReports';
 import { useRegion } from '../hooks/useRegion';
-import { speciesChipA11y, speciesChipLabel } from '../utils/adoption';
+import { speciesChip } from '../utils/adoption';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
 import { useCachedQuery } from '../hooks/useCachedQuery';
 import { invalidateReportQueries, qk, TTL } from '../utils/queryKeys';
@@ -401,15 +402,11 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
               ]}
             >
               <Text style={[type.overline, styles.center, { color: theme.textSecondary }]}>Your Report ID</Text>
-              <Animated.Text
-                entering={popCute(220)}
-                style={[type.display, styles.idText, { color: theme.primary }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                selectable
-              >
-                {created.report_number}
-              </Animated.Text>
+              <Animated.View entering={popCute(220)} style={styles.fullWidth}>
+                <FitText style={[type.display, styles.idText, { color: theme.primary }]} minScale={0.6} selectable>
+                  {created.report_number}
+                </FitText>
+              </Animated.View>
               <View style={styles.idHintRow}>
                 <Ionicons name="finger-print-outline" size={13} color={theme.textMuted} />
                 <Text style={[type.caption, { color: theme.textMuted }]}>Long-press to copy{' '}</Text>
@@ -489,7 +486,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
                   </View>
                   <View style={styles.flex}>
                     <Text style={[type.bodyStrong, { color: theme.text }]}>
-                      {loc.accuracy != null ? `Location found, within about ${formatAccuracy(loc.accuracy, units)}` : 'Location found'}
+                      {loc.accuracy != null ? `Location found, within about ${formatAccuracy(loc.accuracy, units).replace(" ", "\u00a0")}` : 'Location found'}
                     </Text>
                     {loc.approximate ? (
                       <Text style={[type.caption, { color: theme.textSecondary }]}>Your last known position. Check the address below.</Text>
@@ -536,7 +533,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
             <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary }]}>Species</Text>
             <View style={styles.chips}>
               {SPECIES_OPTIONS.map((s) => (
-                <Chip key={s.value} label={speciesChipLabel(s)} accessibilityLabel={speciesChipA11y(s)} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
+                <Chip key={s.value} {...speciesChip(s)} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
               ))}
             </View>
             {form.species === 'Other' && (
@@ -667,7 +664,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
                   </View>
                 )}
                 <View style={styles.reportBody}>
-                  <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={1}>{reportSubject(r)}</Text>
+                  <Text style={[type.bodyStrong, { color: theme.text }]} numberOfLines={2}>{reportSubject(r)}</Text>
                   <Text style={[type.caption, styles.reportNumber, { color: theme.textSecondary }]} numberOfLines={1}>{r.report_number}</Text>
                   {!!r.description && (
                     <Text style={[type.small, { color: theme.textSecondary }]} numberOfLines={2}>{r.description}</Text>

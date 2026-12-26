@@ -411,7 +411,7 @@ export default function UserDashboardScreen({ navigation }) {
                 {formatDateTime(a.appointment_date)}
               </Text>
             </View>
-            <Badge status={a.status} size="sm" />
+            <Badge inRow status={a.status} size="sm" />
           </View>
         </Card>
       ))}
@@ -428,7 +428,7 @@ export default function UserDashboardScreen({ navigation }) {
                   color={vp.fg}
                 />
               </View>
-              <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>
+              <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={2}>
                 {vaccCardTitle}
               </Text>
               <Pressable

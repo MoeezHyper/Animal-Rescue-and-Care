@@ -13,9 +13,9 @@ import {
 } from '../../ui';
 import { PetPicker } from '../../components/PetPicker';
 import {
-  SPECIES_OPTIONS, GENDER_OPTIONS, SIZE_OPTIONS, MAX_ADOPTION_IMAGES, speciesChipLabel, speciesChipA11y,
+  SPECIES_OPTIONS, GENDER_OPTIONS, SIZE_OPTIONS, MAX_ADOPTION_IMAGES, speciesChip,
 } from '../../utils/adoption';
-import { errorMessage, useMountedRef } from '../../utils/screenHelpers';
+import { errorMessage, useClearErrorsOnEdit, useMountedRef } from '../../utils/screenHelpers';
 import { invalidateAdoptionQueries, qk, TTL } from '../../utils/queryKeys';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { possessive } from '../ai/checks';
@@ -35,7 +35,7 @@ function SectionHead({ icon, tone, title, subtitle, right }) {
         <Text style={[type.title, { color: theme.text }]}>{title}</Text>
         {subtitle ? <Text style={[type.caption, { color: theme.textMuted }]}>{subtitle}</Text> : null}
       </View>
-      {right}
+      {right ? <View>{right}</View> : null}
     </View>
   );
 }
@@ -62,6 +62,8 @@ function ToggleRow({ icon, label, value, onChange }) {
       <Ionicons name={icon} size={18} color={value ? theme.primary : theme.icon} />
       <Text style={[type.bodyStrong, styles.flex1, { color: theme.text }]}>{label}</Text>
       <Switch
+        style={{ alignSelf: 'center' }} // iOS puts it at the top of the row otherwise
+        ios_backgroundColor={theme.borderStrong}
         value={value}
         onValueChange={onChange}
         trackColor={{ false: theme.borderStrong, true: theme.primary }}
@@ -137,6 +139,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
   const [petId, setPetId] = useState(startPetId.current);
   const [petAvatar, setPetAvatar] = useState(null);
   const [errors, setErrors] = useState({});
+  useClearErrorsOnEdit(setErrors, { ...form, species: `${form.species}|${form.otherSpecies}` });
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const petReq = useRef(0);
@@ -391,7 +394,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
         <FieldLabel style={errors.species ? { color: theme.error } : null}>Species *</FieldLabel>
         <View style={styles.chipWrap}>
           {SPECIES_OPTIONS.map((s) => (
-            <Chip key={s.value} label={speciesChipLabel(s)} accessibilityLabel={speciesChipA11y(s)} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
+            <Chip key={s.value} {...speciesChip(s)} selected={form.species === s.value} onPress={() => set('species')(s.value)} />
           ))}
         </View>
         {form.species === 'Other' && (
@@ -458,7 +461,7 @@ export default function PostAdoptionScreen({ navigation, route }) {
         <Input label="Location" placeholder="City / area" leftIcon="location-outline" value={form.location} onChangeText={set('location')} autoCapitalize="words" />
         <Input
           label="Contact phone"
-          placeholder="Shown only to the approved adopter"
+          placeholder="Only the adopter sees this"
           leftIcon="call-outline"
           value={form.contact_phone}
           onChangeText={set('contact_phone')}

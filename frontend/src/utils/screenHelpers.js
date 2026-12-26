@@ -56,6 +56,23 @@ export function useMountedRef() {
 }
 
 /**
+ * Removes a field's error as soon as its value changes, so a corrected field
+ * doesn't stay red until the next submit. `values` maps each error key to the
+ * value it depends on.
+ */
+export function useClearErrorsOnEdit(setErrors, values) {
+  const prev = useRef(values);
+  useEffect(() => {
+    const changed = Object.keys(values).filter((k) => values[k] !== prev.current[k]);
+    prev.current = values;
+    if (!changed.length) return;
+    setErrors((cur) => (changed.some((k) => cur[k])
+      ? Object.fromEntries(Object.entries(cur).filter(([k]) => !changed.includes(k)))
+      : cur));
+  });
+}
+
+/**
  * Double-tap guard for writes: `guard(fn)` runs `fn` unless a previous call
  * is still in flight (state updates are async, so a disabled button alone is
  * not enough for a fast double tap).

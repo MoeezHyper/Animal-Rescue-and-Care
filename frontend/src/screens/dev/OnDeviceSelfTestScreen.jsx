@@ -203,7 +203,7 @@ export default function OnDeviceSelfTestScreen({ route }) {
               <Text style={[type.title, styles.rowTitle, { color: theme.text }]} numberOfLines={1}>
                 {KIND_ICON[row.kind] || '•'} {row.id}
               </Text>
-              <Badge label={badge.label} status={badge.status} size="sm" />
+              <Badge inRow label={badge.label} status={badge.status} size="sm" />
             </View>
             <AppText variant="caption" color="textSecondary">
               {row.kind}

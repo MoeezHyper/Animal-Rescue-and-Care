@@ -14,6 +14,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NavigationContext } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
+import { FitText } from './FitText';
 import { Mascot } from './Mascot';
 import { AnimatedPressable, usePressScale } from './motion';
 
@@ -91,15 +92,9 @@ export function ScreenHeader({
         <View style={styles.titles}>
           {/* Same size on every page: long titles shrink a little instead of
               wrapping, and the subtitle stays a quiet one- or two-liner. */}
-          <Text
-            style={[type.h1, { color: theme.text }]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            accessibilityRole="header"
-          >
+          <FitText style={[type.h1, { color: theme.text }]} minScale={0.8} accessibilityRole="header">
             {title}
-          </Text>
+          </FitText>
           {subtitle ? (
             <Text
               style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}

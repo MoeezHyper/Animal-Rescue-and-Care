@@ -92,6 +92,11 @@ test('device emotion result for cat and dog routes (and the generic /emotion rou
   res = await h.post('/api/ai/emotion', form('audio', { type: 'audio/wav', name: 'rec.wav' }, { pet_type: 'dog', device_result: S.dogEmotion() }), u3);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.prediction.prediction_type, 'emotion_dog');
+
+  // iOS uploads label every .wav audio/vnd.wave; it is stored as audio/wav.
+  res = await h.post('/api/ai/emotion/cat', form('audio', { type: 'audio/vnd.wave', name: 'rec.wav' }, { device_result: S.catEmotion() }), u3);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.prediction.prediction_type, 'emotion_cat');
   assert.equal(h.flask.calls.length, 0);
 });
 

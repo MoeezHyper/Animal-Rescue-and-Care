@@ -367,7 +367,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
         )}
         {/* The server lets the vet see vaccinations only for a visit that wasn't cancelled. */}
         {isAssignedVet && appt.status !== "cancelled" && !!appt.pet_id && (
-          <Button title={`${possessive(petName)} vaccinations`} icon="shield-checkmark-outline" variant="ghost" fullWidth onPress={openVaccinations} />
+          <Button title={`${possessive(petName)} vaccinations`} icon="shield-checkmark-outline" variant="ghost" fullWidth style={{ marginTop: space.sm }} onPress={openVaccinations} />
         )}
 
         {isAssignedVet && showForm && (appt.status === "completed" || canComplete) && (

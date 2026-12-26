@@ -456,7 +456,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
           <View style={styles.cardTitleRow}>
             <Ionicons name="radio-outline" size={18} color={theme.primary} />
             <Text style={[type.title, styles.flex1, { color: theme.text }]}>Capture Audio</Text>
-            {isRecording ? <Badge label="REC" status="critical" dot size="sm" /> : null}
+            {isRecording ? <Badge inRow label="REC" status="critical" dot size="sm" /> : null}
           </View>
 
           <MicButton

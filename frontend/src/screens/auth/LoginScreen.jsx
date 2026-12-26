@@ -6,6 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { Screen, BackButton, Card, Input, Button, Mascot, PawSpinner, SuccessCheck, enter, popCute } from '../../ui';
 import { getErrorMessage } from '../../api/axiosClient';
+import { useClearErrorsOnEdit } from '../../utils/screenHelpers';
 
 // "──── or ────" separator between email sign-in and Google.
 function OrDivider() {
@@ -55,6 +56,7 @@ export default function LoginScreen({ navigation, route }) {
     if (paramEmail) setForm((f) => (f.email.trim() ? f : { ...f, email: paramEmail }));
   }, [paramEmail]);
   const [errors, setErrors] = useState({});
+  useClearErrorsOnEdit(setErrors, form);
   const [loading, setLoading] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   // The paw waves hello once the screen has settled (instead of a hand emoji).

@@ -239,6 +239,7 @@ export default function ProfileScreen({ navigation }) {
               subtitle={isDark ? "Easy on the eyes at night" : "Bright and cheerful"}
               right={
                 <Switch
+                  style={{ alignSelf: 'center' }} // iOS puts it at the top of the row otherwise
                   value={isDark}
                   onValueChange={toggleTheme}
                   accessibilityLabel="Dark mode"

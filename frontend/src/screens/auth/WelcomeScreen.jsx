@@ -14,7 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
-import { Screen, Button, AnimatedDog, PawIcon, enteringFor, enter, fadeIn, popCute, useLoopActive } from '../../ui';
+import { Screen, Button, FitText, AnimatedDog, PawIcon, enteringFor, enter, fadeIn, popCute, useLoopActive } from '../../ui';
 
 const FEATURES = [
   { key: 'ai', label: 'AI health checks', icon: 'sparkles', tone: 'sky' },
@@ -195,16 +195,15 @@ export default function WelcomeScreen({ navigation }) {
           </Animated.View>
 
           <Animated.View entering={enter(80)} style={styles.titleWrap}>
-            <Text
+            <FitText
               style={[type.display, styles.center, { color: theme.text }]}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
+              fitTo="Integrated Animal"
               numberOfLines={3}
               accessibilityRole="header"
             >
               Integrated Animal{'\n'}Welfare and{'\n'}
               <Text style={{ color: theme.primary }}>Rescue System</Text>
-            </Text>
+            </FitText>
           </Animated.View>
 
           <Animated.Text

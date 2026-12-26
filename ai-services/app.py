@@ -2054,6 +2054,12 @@ def _parse_medication(line):
     return med
 
 
+# "Rabies, given 20/12/2026": the date is dropped so its slashes don't split the list.
+_VACC_DATE_RE = re.compile(
+    r'[\s,;:(–-]*(?:\b(?:given|administered|done|dated?|next|due|on)\b[\s:]*)*'
+    r'\b(?:\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+\d{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})\b\s*\)?', re.I)
+
+
 def _split_list(value):
     items = re.split(r'\s*(?:,|;|/|\band\b|\s{3,}|•)\s*', value)
     return [_clean_value(_BULLET_RE.sub('', it)) for it in items if _clean_value(it)]
@@ -2130,7 +2136,7 @@ def extract_structured(lines, month_first=False):
             medications.append(med)
 
     def add_vaccines(text):
-        for item in _split_list(text):
+        for item in _split_list(_VACC_DATE_RE.sub(', ', text)):
             if re.search(r'[A-Za-z]{2}', item) and len(item) <= 50 and item.lower() not in [v.lower() for v in vaccinations]:
                 vaccinations.append(item)
 

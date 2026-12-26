@@ -13,7 +13,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 
-export const Badge = ({ label, status, tone, dot = false, icon, size = 'md', style, textStyle }) => {
+export const Badge = ({ label, status, tone, dot = false, icon, size = 'md', inRow = false, style, textStyle }) => {
   const { theme, font } = useTheme();
   const p = tone && theme.pastel[tone];
   const s = status && theme.status[status];
@@ -25,7 +25,7 @@ export const Badge = ({ label, status, tone, dot = false, icon, size = 'md', sty
 
   return (
     <View
-      style={[styles.badge, small && styles.small, { backgroundColor: colors.bg }, style]}
+      style={[styles.badge, small && styles.small, inRow && styles.inRow, { backgroundColor: colors.bg }, style]}
       accessibilityLabel={text}
     >
       {dot ? <View style={[styles.dot, { backgroundColor: colors.fg }]} /> : null}
@@ -50,6 +50,8 @@ export const Badge = ({ label, status, tone, dot = false, icon, size = 'md', sty
 export const StatusPill = Badge;
 
 const styles = StyleSheet.create({
+  // In a row next to text or an icon: centred with it, not at the top.
+  inRow: { alignSelf: 'center' },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',

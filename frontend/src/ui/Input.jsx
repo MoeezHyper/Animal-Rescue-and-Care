@@ -6,7 +6,7 @@
 // leftIcon / rightIcon: Ionicons name (string) or any element.
 // Extra TextInput props (maxLength, editable, onBlur, returnKeyType…) pass through.
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, {
   interpolateColor,
@@ -20,6 +20,8 @@ import { notifyInputFocused } from './keyboardScroll';
 
 const MSG_IN = fadeIn(0, 160);
 const MSG_OUT = exitFade(120);
+// iPhone number keypads have no return key, so they get a Done button above them.
+const NUMBER_PADS = ['number-pad', 'decimal-pad', 'numeric', 'phone-pad'];
 
 export const Input = ({
   label,
@@ -41,13 +43,15 @@ export const Input = ({
   onBlur,
   ...rest
 }) => {
-  const { theme, type, radius, motion } = useTheme();
+  const { theme, type, radius, motion, isDark } = useTheme();
   const [focused, setFocused] = useState(false);
   const [showPass, setShowPass] = useState(false);
   const focus = useSharedValue(0);
   const hasError = !!error;
   // iOS autocorrects emails and shown passwords ("ios" -> "iOS") unless told not to.
-  const literal = secureTextEntry || keyboardType === 'email-address' || keyboardType === 'url';
+  // iPhone's autocorrect rewrites names ("Mithu" became "Mitchum"), so there it stays on for longer notes only.
+  const literal = secureTextEntry || keyboardType === 'email-address' || keyboardType === 'url'
+    || (Platform.OS === 'ios' && (!multiline || autoCapitalize === 'words'));
 
   useEffect(() => {
     focus.value = withTiming(focused ? 1 : 0, timing(motion.duration.fast));
@@ -101,8 +105,10 @@ export const Input = ({
             ]}
             placeholder={placeholder}
             placeholderTextColor={theme.textMuted}
-            selectionColor={theme.primary}
+            // iOS can keep the caret blue unless the colour is set on focus.
+            selectionColor={Platform.OS === 'ios' && !focused ? undefined : theme.primary}
             cursorColor={theme.primary}
+            keyboardAppearance={isDark ? 'dark' : 'light'}
             value={value}
             onChangeText={onChangeText}
             secureTextEntry={secureTextEntry && !showPass}
@@ -112,6 +118,7 @@ export const Input = ({
             spellCheck={literal ? false : undefined}
             multiline={multiline}
             numberOfLines={numberOfLines}
+            inputAccessoryViewButtonLabel={NUMBER_PADS.includes(keyboardType) ? 'Done' : undefined}
             accessibilityLabel={rest.accessibilityLabel || label || placeholder}
             onFocus={(e) => {
               setFocused(true);

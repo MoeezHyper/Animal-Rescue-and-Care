@@ -46,6 +46,7 @@ import {
   hexToRgba,
   PetFace,
   useToast,
+  FitText,
 } from '../ui';
 import { possessive } from './ai/checks';
 import {
@@ -353,9 +354,7 @@ function TodayCard({ consumed, incoming, target, petName, burst, onBurstDone }) 
             trackColor={theme.surfaceAlt}
           >
             <Text style={styles.ringEmoji}>🍖</Text>
-            <Text style={[type.h2, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
-              {consumed}
-            </Text>
+            <FitText width={84} style={[type.h2, styles.ringNumber, { color: theme.text }]}>{consumed}</FitText>
             <Text style={[type.caption, { color: theme.textMuted }]}>kcal{' '}</Text>
           </CalorieRing>
           <SuccessBurst play={burst} size={170} onDone={onBurstDone} />
@@ -367,10 +366,12 @@ function TodayCard({ consumed, incoming, target, petName, burst, onBurstDone }) 
             {pct}% <Text style={[type.small, { color: theme.textSecondary }]}>of {target} kcal</Text>
           </Text>
 
-          <View style={[styles.legendRow, { marginTop: space.sm }]}>
-            <View style={[styles.legendDot, { backgroundColor: ringColor }]} />
-            <Text style={[type.caption, styles.flex1, { color: theme.textSecondary }]}>Logged today</Text>
-          </View>
+          {consumed > 0 ? (
+            <View style={[styles.legendRow, { marginTop: space.sm }]}>
+              <View style={[styles.legendDot, { backgroundColor: ringColor }]} />
+              <Text style={[type.caption, styles.flex1, { color: theme.textSecondary }]}>Logged today</Text>
+            </View>
+          ) : null}
           {incoming > 0 ? (
             <Animated.View entering={FadeIn.duration(200)} style={styles.legendRow}>
               <View style={[styles.legendDot, { backgroundColor: ghostColor }]} />
@@ -2038,6 +2039,7 @@ const styles = StyleSheet.create({
 
   /* Today ring */
   todayRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  ringNumber: { textAlign: 'center' },
   ringWrap: { alignItems: 'center', justifyContent: 'center' },
   ringEmoji: { fontSize: 16, marginBottom: -2 },
   todayInfo: { flex: 1 },

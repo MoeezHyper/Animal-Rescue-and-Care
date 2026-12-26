@@ -188,7 +188,7 @@ export function Screen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  statusBar: { position: 'absolute', top: 0, left: 0, right: 0, opacity: 0.94 },
+  statusBar: { position: 'absolute', top: 0, left: 0, right: 0 },
   footer: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
 });
 

@@ -176,7 +176,7 @@ export default function AddPetScreen({ navigation, route }) {
 
           <SelectField
             label="Breed (optional)"
-            placeholder="Not sure? Run a Breed check later"
+            placeholder="Not sure? Leave it empty"
             leftIcon="ribbon-outline"
             value={breed}
             options={breedOptions(species)}

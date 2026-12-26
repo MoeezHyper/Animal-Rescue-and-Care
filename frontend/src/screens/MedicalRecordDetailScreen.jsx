@@ -543,7 +543,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
                 icon="list-outline"
                 title="Details"
                 tone="lavender"
-                right={hasStructured ? <Badge label={`${tiles.length + meds.length + vaccs.length + labs.length} items`} tone="lavender" size="sm" /> : null}
+                right={hasStructured ? <Badge label={`${tiles.length + meds.length + vaccs.length + labs.length} items`} tone="lavender" size="sm" style={styles.countBadge} /> : null}
               />
               {!hasStructured ? (
                 <View style={[styles.noFields, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>
@@ -761,6 +761,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
+  countBadge: { alignSelf: 'center' },
   flex: { flex: 1 },
   emptyActions: { flexDirection: 'row', gap: 10, flexWrap: 'wrap', justifyContent: 'center' },
   skeletonHero: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 1, marginVertical: 6 },

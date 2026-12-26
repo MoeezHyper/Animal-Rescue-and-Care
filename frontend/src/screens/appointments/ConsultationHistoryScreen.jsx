@@ -111,7 +111,7 @@ export default function ConsultationHistoryScreen({ navigation, route }) {
                   <Text style={[type.smallStrong, styles.flex, { color: theme.pastel.sky.fg }]} numberOfLines={1}>
                     {formatDate(a.appointment_date)} · {formatTime(a.appointment_date)}
                   </Text>
-                  <Badge
+                  <Badge inRow
                     size="sm"
                     dot
                     status={status === "missed" ? "closed" : status}

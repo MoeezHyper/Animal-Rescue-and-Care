@@ -284,7 +284,7 @@ export default function ManageAdoptionRequestsScreen({ navigation, route }) {
                 <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{r.requester?.name || 'Applicant'}</Text>
                 <Text style={[type.caption, { color: theme.textMuted }]}>Applied {formatDate(r.created_at)}</Text>
               </View>
-              <Badge status={REQUEST_BADGE_STATUS[r.status] || r.status} label={REQUEST_STATUS_LABELS[r.status]} size="sm" />
+              <Badge inRow status={REQUEST_BADGE_STATUS[r.status] || r.status} label={REQUEST_STATUS_LABELS[r.status]} size="sm" />
             </View>
 
             <View style={[styles.message, { backgroundColor: theme.surfaceAlt, borderRadius: radius.md }]}>

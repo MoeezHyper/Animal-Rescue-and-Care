@@ -5,7 +5,12 @@ const MAX_FILE_MB = 20;
 
 const storage = multer.memoryStorage();
 
+// React Native on iOS replaces the type the app sends with Apple's own name for
+// the file, so a .wav always arrives as audio/vnd.wave there.
+const TYPE_ALIASES = { "audio/vnd.wave": "audio/wav" };
+
 const fileFilter = (req, file, cb) => {
+  file.mimetype = TYPE_ALIASES[file.mimetype] || file.mimetype;
   const allowedTypes = [
     "image/jpeg",
     "image/png",

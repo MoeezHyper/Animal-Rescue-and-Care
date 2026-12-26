@@ -594,6 +594,8 @@ const RX = {
     + '(?:\\s*(?:and\\s*)?(\\d+)\\s*(months?|mths?|mos?|m)\\b)?', 'i'),
   medSplit: pyRe('\\s[-–]\\s|\\b(once|twice|thrice|daily|every|bid|tid|qid|sid|q\\d+h|for\\s+\\d+|x\\s*\\d+|prn)\\b', 'i'),
   formSuffix: pyRe('\\b(tab|tabs|tablet|cap|caps|capsule|inj|injection|syp|syrup)\\.?\\s*$', 'gi'),
+  // "Rabies, given 20/12/2026": the date is dropped so its slashes don't split the list.
+  vaccDateG: pyRe('[\\s,;:(–-]*(?:\\b(?:given|administered|done|dated?|next|due|on)\\b[\\s:]*)*\\b(?:\\d{1,4}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?,?\\s+\\d{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4})\\b\\s*\\)?', 'gi'),
   listSplitG: pyRe('\\s*(?:,|;|/|\\band\\b|\\s{3,}|•)\\s*', 'g'),
   headerRestG: pyRe('[\\s/&,:\\-–.()]+|\\band\\b|\\bof\\b|\\bthe\\b', 'gi'),
   hdrVacc: pyRe('vaccin|immuni'),
@@ -799,7 +801,7 @@ function extractStructured(lines, opts = {}) {
     if (med && !medications.some((m) => m.name.toLowerCase() === med.name.toLowerCase())) medications.push(med);
   };
   const addVaccines = (text) => {
-    for (const item of splitList(text)) {
+    for (const item of splitList(text.replace(RX.vaccDateG, ', '))) {
       if (RX.twoLetters.test(item) && pyLen(item) <= 50
         && !vaccinations.some((v) => v.toLowerCase() === item.toLowerCase())) vaccinations.push(item);
     }

@@ -195,7 +195,7 @@ Old props unchanged (`label, placeholder, value, onChangeText, secureTextEntry, 
 ```
 
 ### Badge / StatusPill
-`<Badge status="pending" />`, `<Badge label="BOOKABLE" status="available" />` (old API) + `tone` (pastel instead of status), `dot`, `icon` (Ionicons), `size="sm"`. Dark-mode aware.
+`<Badge status="pending" />`, `<Badge label="BOOKABLE" status="available" />` (old API) + `tone` (pastel instead of status), `dot`, `icon` (Ionicons), `size="sm"`. Dark-mode aware. In a row next to text or an icon add `inRow`, otherwise it sits at the top of the row.
 
 ### Chip
 `label, selected, onPress, icon (Ionicons), tone, size ('sm'|'md'), disabled, style`. Animated fill; checkmark when selected. Use for filters, species pickers, time slots.
@@ -365,6 +365,16 @@ The tab bar is laid out below the screens (not floating over them), so screens d
 - **Overlays that must sit above siblings** (SuccessBurst, badges on icons): need `zIndex` + `elevation`, and `collapsable={false}` if the view has no background (Fabric flattens layout-only views). SuccessBurst already does this; just don't wrap it in a parent with `overflow: 'hidden'`.
 - **Reanimated layout animations vs. transforms:** don't put `entering` on the same view that also has an animated `transform` (press scale). `Card` handles this for you (entrance on an outer wrapper, press scale inside).
 - Reanimated names: `FadeInDown` starts 25 px **below** and rises; `FadeInUp` starts **above** and drops (used for the top toast).
+
+### iOS gotchas (verified on the emulator)
+
+- **Never use `adjustsFontSizeToFit`:** iOS can collapse the text to 4 pt. Use `FitText` for one-line numbers and titles; let other text wrap.
+- **Never fade a gradient to `'transparent'`:** on iOS that is transparent black and leaves dark smears. Use the same colour at 0 alpha, `hexToRgba(color, 0)`.
+- **Number keypads have no return key:** `Input` adds a Done button above them for you.
+- **`Switch` sits at the top of its row:** give it `alignSelf: 'center'` and `ios_backgroundColor`.
+- **A dashed border on one side only is not drawn:** use a dashed border on all sides and clip it (`DashedLine` in DonationReceiptScreen).
+- **Autocorrect rewrites names:** `Input` turns it off for one-line fields. Long notes keep it.
+- **Uploads get Apple's file type:** iOS ignores the `type` in FormData, so a .wav arrives as `audio/vnd.wave`. Add such names to `TYPE_ALIASES` in `backend/middleware/upload.js`.
 
 ### Android: short labels wrapping
 

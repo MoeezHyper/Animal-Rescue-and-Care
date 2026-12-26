@@ -414,7 +414,7 @@ export default function NGODashboardScreen({ navigation, route }) {
                   )}
                   <View style={styles.flex}>
                     <View style={styles.badgeRow}>
-                      <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>{reportSubject(r)}</Text>
+                      <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={2}>{reportSubject(r)}</Text>
                       {r.distance_km != null && (
                         <View style={[styles.distance, { backgroundColor: theme.primaryLight, borderRadius: radius.pill }]}>
                           <Ionicons name="navigate-outline" size={11} color={theme.primary} />

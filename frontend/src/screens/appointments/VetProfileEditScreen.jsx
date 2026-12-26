@@ -11,7 +11,7 @@ import { formatInCurrency, fromPkr, parseAmount, toPkr } from "../../utils/money
 import { CURRENCIES } from "../../utils/regionData";
 import { phonePlaceholder } from "../../utils/phone";
 import { deviceTimeZone, isValidTimeZone } from "../../utils/timeZone";
-import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { KEYBOARD_BEHAVIOR, errorMessage, useClearErrorsOnEdit, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateVetQueries } from "../../utils/queryKeys";
 import { withDr } from "../../utils/vetName";
 
@@ -43,6 +43,7 @@ export default function VetProfileEditScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
+  useClearErrorsOnEdit(setErrors, form);
   // Saving sends every field, so never offer "Save" over a profile that failed to load.
   const [loadError, setLoadError] = useState(null);
   const mounted = useMountedRef();

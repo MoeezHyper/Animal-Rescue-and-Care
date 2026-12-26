@@ -22,6 +22,7 @@ import { useAnimatedReaction, useReducedMotion, useSharedValue, withTiming } fro
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../context/ThemeContext';
 import { Card } from './Card';
+import { FitText } from './FitText';
 import { EASE, timing, useEntranceAllowed } from './motion';
 
 const MAX_STEPS = 20;
@@ -69,9 +70,9 @@ const CountUpText = memo(function CountUpText({ value, style, duration }) {
   const decimals = Number.isInteger(value) ? 0 : 1;
   const text = isNum(shown) ? (decimals ? shown.toFixed(decimals) : String(Math.round(shown))) : String(shown);
   return (
-    <Text style={style} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+    <FitText style={style} minScale={0.5} fitTo={decimals ? value.toFixed(decimals) : String(value)}>
       {text}
-    </Text>
+    </FitText>
   );
 });
 
@@ -94,9 +95,9 @@ export const StatCard = ({
   const number = countUp && isNum(value) ? (
     <CountUpText value={value} duration={motion.duration.countUp} style={[type.number, styles.number, { color: p.fg }]} />
   ) : (
-    <Text style={[type.number, styles.number, { color: p.fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+    <FitText style={[type.number, styles.number, { color: p.fg }]} minScale={0.5}>
       {value == null ? '-' : String(value)}
-    </Text>
+    </FitText>
   );
   const iconNode = emoji ? (
     <Text style={styles.emoji}>{emoji}</Text>

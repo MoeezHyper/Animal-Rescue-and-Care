@@ -298,8 +298,8 @@ function Campaigns({ navigation }) {
               <View style={[styles.catBubble, { backgroundColor: p.bg }]}>
                 <Text style={styles.catEmoji}>{CATEGORY_META[c.category]?.emoji || "🐾"}</Text>
               </View>
-              <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={1}>{c.title}</Text>
-              <Badge status={ended ? "closed" : c.status} label={ended ? "ENDED" : undefined} size="sm" />
+              <Text style={[type.title, styles.flex, { color: theme.text }]} numberOfLines={2}>{c.title}</Text>
+              <Badge inRow status={ended ? "closed" : c.status} label={ended ? "ENDED" : undefined} size="sm" />
             </View>
             <ProgressBar percent={c.percent} rightLabel={`${formatRs(c.raised)} / ${formatRs(c.goal_amount)} (${c.percent ?? 0}%)`} label="Raised" style={styles.barGap} />
           </Card>

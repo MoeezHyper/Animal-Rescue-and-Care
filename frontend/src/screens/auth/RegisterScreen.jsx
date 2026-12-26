@@ -22,8 +22,10 @@ import {
   enteringFor,
   enter,
   fadeIn,
+  FitText,
 } from "../../ui";
 import { getErrorMessage } from "../../api/axiosClient";
+import { useClearErrorsOnEdit } from "../../utils/screenHelpers";
 
 // Shared with the Google role screen, so both describe roles the same way.
 import { ROLES } from "./roles";
@@ -127,14 +129,12 @@ function RoleTile({ role, selected, onPress, index }) {
         <View style={[styles.roleIcon, { backgroundColor: p.bg, borderRadius: radius.md }]}>
           <Ionicons name={role.icon} size={22} color={p.fg} />
         </View>
-        <Text
+        <FitText
           style={[type.smallStrong, styles.center, { color: selected ? theme.primary : theme.text }]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
+          minScale={0.85}
         >
-          {role.label}{' '}
-        </Text>
+          {role.label}
+        </FitText>
         <Text
           style={[type.caption, styles.center, { color: theme.textSecondary }]}
           numberOfLines={2}
@@ -189,6 +189,7 @@ export default function RegisterScreen({ navigation }) {
     role: null,
   });
   const [errors, setErrors] = useState({});
+  useClearErrorsOnEdit(setErrors, { ...form, confirmPassword: `${form.password}|${form.confirmPassword}` });
   const [loading, setLoading] = useState(false);
   // Blocks a second tap that lands before `loading` re-renders the buttons.
   const busyRef = useRef(false);
@@ -417,6 +418,7 @@ const styles = StyleSheet.create({
   roleRow: { flexDirection: "row", gap: 10 },
   roleCell: { flex: 1 },
   roleTile: {
+    flexGrow: 1, // all three as tall as the tallest
     alignItems: "center",
     gap: 8,
     paddingVertical: 14,

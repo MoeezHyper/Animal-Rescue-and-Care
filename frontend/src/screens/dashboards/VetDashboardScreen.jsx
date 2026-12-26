@@ -154,7 +154,7 @@ export default function VetDashboardScreen({ navigation }) {
             <Text style={[type.caption, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>
               {showDate ? formatDate(a.appointment_date) : relativeLabel(a.appointment_date)}
             </Text>
-            <Badge status={a.status} label={a.status === 'pending' ? 'REQUESTED' : undefined} size="sm" />
+            <Badge inRow status={a.status} label={a.status === 'pending' ? 'REQUESTED' : undefined} size="sm" />
           </View>
           <View style={styles.petRow}>
             <Avatar name={a.pets?.name} species={a.pets?.species} size={42} />

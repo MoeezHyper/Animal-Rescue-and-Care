@@ -514,7 +514,7 @@ export default function ReportDetailScreen({ route, navigation }) {
             <Button title="Open in Google Maps" icon="map-outline" variant="secondary" onPress={() => openInMaps(report)} style={{ marginTop: space.md }} />
           </Collapsible>
 
-          <Collapsible icon="people" title="Rescue coordination" hint={assigneeName ? 'Assigned' : 'Unassigned'}>
+          <Collapsible icon="people" title="Rescue coordination" hint={assigneeName ? 'Assigned' : 'None yet'}>
             <InfoRow
               icon={assigneeName ? 'shield-checkmark-outline' : 'hourglass-outline'}
               label="Rescuer"

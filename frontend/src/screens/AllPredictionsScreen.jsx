@@ -425,7 +425,7 @@ const PredictionCard = memo(function PredictionCard({
           <Text style={[type.caption, { color: theme.textMuted }]}>{formatDate(h.created_at)}</Text>
         </View>
         {conf != null && (
-          <Badge label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
+          <Badge inRow label={`${conf.toFixed(0)}%`} tone={conf >= 80 ? "mint" : "butter"} />
         )}
         <Chevron open={expanded} color={theme.textMuted} />
       </View>

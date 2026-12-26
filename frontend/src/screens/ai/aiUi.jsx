@@ -449,7 +449,7 @@ export function InfoNote({ icon = "information-circle-outline", children, style 
 // Subtle marker for a result the phone computed itself (result.engine === "device").
 export function OnDeviceBadge({ result, style }) {
   if (result?.engine !== "device") return null;
-  return <Badge label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={style} />;
+  return <Badge inRow label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={style} />;
 }
 
 // The phone analysed the file but the backend was unreachable (or asked to

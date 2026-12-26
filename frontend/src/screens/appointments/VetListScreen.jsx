@@ -39,13 +39,13 @@ const VetRow = memo(function VetRow({ vet: v, index, onOpen, region }) {
         <Avatar name={withDr(v.name)} size={54} ring />
         <View style={styles.flex}>
           <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{withDr(v.name)}</Text>
-          <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={1}>
+          <Text style={[type.smallStrong, { color: theme.pastel.sky.fg }]} numberOfLines={2}>
             {v.specialization || "General veterinarian"}
           </Text>
           {!!v.clinic_name && (
             <View style={styles.clinicRow}>
               <Ionicons name="business-outline" size={13} color={theme.textMuted} />
-              <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={1}>{v.clinic_name}</Text>
+              <Text style={[type.small, styles.flex, { color: theme.textSecondary }]} numberOfLines={2}>{v.clinic_name}</Text>
             </View>
           )}
           {(hasExp || !!fee) && (

@@ -9,7 +9,7 @@ import {
   Screen, ScreenHeader, Card, Button, Input, Chip, ProgressBar, useToast,
 } from '../../ui';
 import { HOME_TYPE_OPTIONS, formatAge, SpeciesGlyph } from '../../utils/adoption';
-import { errorMessage, useMountedRef } from '../../utils/screenHelpers';
+import { errorMessage, useClearErrorsOnEdit, useMountedRef } from '../../utils/screenHelpers';
 import { invalidateAdoptionQueries } from '../../utils/queryKeys';
 
 // ── Local primitives ─────────────────────────────────────────────────────────
@@ -48,6 +48,8 @@ function ToggleRow({ icon, label, value, onChange }) {
       <Ionicons name={icon} size={18} color={value ? theme.primary : theme.icon} />
       <Text style={[type.bodyStrong, styles.flex1, { color: theme.text }]}>{label}</Text>
       <Switch
+        style={{ alignSelf: 'center' }} // iOS puts it at the top of the row otherwise
+        ios_backgroundColor={theme.borderStrong}
         value={value}
         onValueChange={onChange}
         trackColor={{ false: theme.borderStrong, true: theme.primary }}
@@ -65,6 +67,7 @@ export default function ApplyForAdoptionScreen({ navigation, route }) {
     message: '', phone: '', address: '', home_type: '', has_other_pets: false, has_children: false, experience: '',
   });
   const [errors, setErrors] = useState({});
+  useClearErrorsOnEdit(setErrors, form);
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
   const mounted = useMountedRef();

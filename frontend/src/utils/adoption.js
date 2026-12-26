@@ -16,7 +16,7 @@ export const SPECIES_OPTIONS = [
 export const GENDER_OPTIONS = [
   { value: 'male', label: 'Male', emoji: '♂️' },
   { value: 'female', label: 'Female', emoji: '♀️' },
-  { value: 'unknown', label: 'Unknown', emoji: '❔' },
+  { value: 'unknown', label: 'Unknown', emoji: '❓' },
 ];
 export const SIZE_OPTIONS = [
   { value: 'small', label: 'Small' },
@@ -63,20 +63,14 @@ export const SpeciesGlyph = ({ species, size = 24, style }) => {
   return <Text style={[{ fontSize: size }, style]}>{speciesEmoji(species)}</Text>;
 };
 
-// Chip label for a SPECIES_OPTIONS entry: PetFace + name for Dog/Cat, plain
-// "emoji name" otherwise. Pair with accessibilityLabel={speciesChipA11y(s)}
-// (a Chip only reads string labels aloud).
+// Chip props for a SPECIES_OPTIONS entry: <Chip {...speciesChip(s)} />. The face or
+// emoji goes in the chip's own slot: inside the label it makes the line taller on
+// iOS, and the chips stop lining up.
 const hasFace = (s) => ['dog', 'cat'].includes(String(s.value).toLowerCase());
-export const speciesChipA11y = (s) => (hasFace(s) ? s.value : undefined);
-export const speciesChipLabel = (s, size = 16) =>
-  hasFace(s) ? (
-    <>
-      <PetFace species={s.value} size={size} />
-      {` ${s.value}`}
-    </>
-  ) : (
-    `${s.emoji} ${s.value}`
-  );
+export const speciesChip = (s) => ({
+  label: s.value,
+  leading: hasFace(s) ? <PetFace species={s.value} size={16} /> : <Text style={{ fontSize: 14, lineHeight: 19 }}>{s.emoji}</Text>,
+});
 
 export const capitalize = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : '');
 

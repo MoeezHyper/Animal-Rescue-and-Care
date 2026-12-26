@@ -126,6 +126,8 @@ const withTimeout = (promise, ms) =>
     new Promise((_, reject) => setTimeout(() => reject(new Error('Location timed out')), ms)),
   ]);
 
+const PERMISSION_WAIT_MS = 45000;
+
 /**
  * Gets the device position. Asks for permission when needed.
  * Resolves { coords, approximate } or throws an Error with `.code`:
@@ -134,17 +136,23 @@ const withTimeout = (promise, ms) =>
  *   'unavailable' - no fix and no last known position
  */
 export const getDeviceLocation = async ({ timeoutMs = 12000 } = {}) => {
-  const perm = await Location.requestForegroundPermissionsAsync();
+  const enabled = await Location.hasServicesEnabledAsync().catch(() => true);
+  if (!enabled) {
+    const err = new Error('Location services are turned off. Turn them on and try again.');
+    err.code = 'disabled';
+    throw err;
+  }
+  // The prompt waits for the user, but iOS can leave the request unanswered.
+  // The limit stops the screen from searching forever.
+  const perm = await withTimeout(Location.requestForegroundPermissionsAsync(), PERMISSION_WAIT_MS).catch(() => {
+    const err = new Error('Could not get your location. Type the address, or try again.');
+    err.code = 'unavailable';
+    throw err;
+  });
   if (perm.status !== 'granted') {
     const err = new Error('Location permission was denied.');
     err.code = 'denied';
     err.canAskAgain = perm.canAskAgain;
-    throw err;
-  }
-  const enabled = await Location.hasServicesEnabledAsync().catch(() => true);
-  if (!enabled) {
-    const err = new Error('Location services are turned off. Turn on GPS and try again.');
-    err.code = 'disabled';
     throw err;
   }
   try {

@@ -19,6 +19,7 @@ import {
   AnimatedPressable,
   usePressScale,
   timingConfig,
+  FitText,
 } from "../../ui";
 import {
   METHOD_META,
@@ -37,7 +38,7 @@ import {
 import { formatInCurrency, parseAmount } from "../../utils/money";
 import { useRegion } from "../../hooks/useRegion";
 import { notifyDonationReceived } from "../../utils/donationNotifications";
-import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { KEYBOARD_BEHAVIOR, errorMessage, useClearErrorsOnEdit, useMountedRef } from "../../utils/screenHelpers";
 import { invalidateDonationQueries } from "../../utils/queryKeys";
 
 // Longest the receipt waits for the confirmation notification (first-time
@@ -66,6 +67,7 @@ export default function DonateScreen({ navigation, route }) {
   const [card, setCard] = useState({ number: "", expiry: "", cvv: "", name: user?.name || user?.user_metadata?.name || "" });
   const [mobile, setMobile] = useState("");
   const [errors, setErrors] = useState({});
+  useClearErrorsOnEdit(setErrors, { ...card, amount, mobile });
   const [submitting, setSubmitting] = useState(false);
   const [lastError, setLastError] = useState(null);
   // Same key for every tap of one attempt; renewed after the server answers.
@@ -320,7 +322,7 @@ export default function DonateScreen({ navigation, route }) {
                 <Input label="Card number" placeholder="1234 5678 9012 3456" leftIcon="card-outline" keyboardType="number-pad" value={card.number} onChangeText={(v) => setCardField("number", formatCardNumber(v))} error={errors.number} />
                 <View style={styles.twoCol}>
                   <Input style={styles.flex} label="Expiry" placeholder="MM/YY" leftIcon="calendar-outline" keyboardType="number-pad" value={card.expiry} onChangeText={(v) => setCardField("expiry", formatExpiry(v, card.expiry))} error={errors.expiry} />
-                  <Input style={styles.flex} label="CVV" placeholder="123" leftIcon="keypad-outline" keyboardType="number-pad" secureTextEntry value={card.cvv} onChangeText={(v) => setCardField("cvv", v.replace(/\D/g, "").slice(0, 4))} error={errors.cvv} />
+                  <Input style={styles.flex} label="CVV" placeholder="123" keyboardType="number-pad" secureTextEntry value={card.cvv} onChangeText={(v) => setCardField("cvv", v.replace(/\D/g, "").slice(0, 4))} error={errors.cvv} />
                 </View>
                 <Input label="Name on card" placeholder="Full name" leftIcon="person-outline" autoCapitalize="words" value={card.name} onChangeText={(v) => setCardField("name", v)} error={errors.name} />
                 <View style={styles.hintRow}>
@@ -384,9 +386,7 @@ function AmountTile({ value, currency, active, onPress }) {
       style={[styles.preset, { borderRadius: radius.md }, fill, animatedStyle]}
     >
       {active ? <Ionicons name="heart" size={12} color={theme.primary} style={styles.presetHeart} /> : null}
-      <Text style={[type.button, { color: active ? theme.primary : theme.text }]} numberOfLines={1} adjustsFontSizeToFit>
-        {label}{' '}
-      </Text>
+      <FitText style={[type.button, styles.presetText, { color: active ? theme.primary : theme.text }]}>{label}</FitText>
     </AnimatedPressable>
   );
 }
@@ -439,9 +439,7 @@ function CardPreview({ number, name, expiry }) {
         <View style={[styles.chip, { backgroundColor: theme.pastel.butter.bg, borderRadius: radius.xs }]} />
         <PawIcon size={26} color={theme.onPrimary} heart heartColor={theme.primary} />
       </View>
-      <Text style={[type.h3, styles.cardNumber, { color: theme.onPrimary }]} numberOfLines={1} adjustsFontSizeToFit>
-        {grouped}
-      </Text>
+      <FitText style={[type.h3, styles.cardNumber, { color: theme.onPrimary }]}>{grouped}</FitText>
       <View style={styles.cardBottom}>
         <View style={styles.flex}>
           <Text style={[type.caption, { color: theme.onPrimary, opacity: 0.75 }]}>Card holder</Text>
@@ -466,6 +464,7 @@ const styles = StyleSheet.create({
   label: { marginBottom: 8 },
   presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
   preset: { flexGrow: 1, flexBasis: "22%", minHeight: 52, paddingVertical: 12, paddingHorizontal: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  presetText: { textAlign: "center" },
   presetHeart: { position: "absolute", top: 4, right: 6 },
   anonRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderWidth: 1.5 },
   anonBubble: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },

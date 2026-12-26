@@ -49,7 +49,7 @@ const DonationRow = memo(function DonationRow({ donation: d, index, onOpen }) {
         <Ionicons name={s.icon} size={18} color={p.fg} />
       </View>
       <View style={styles.flex}>
-        <Text style={[type.title, { color: theme.text }]} numberOfLines={1}>{forWhat}</Text>
+        <Text style={[type.title, { color: theme.text }]} numberOfLines={2}>{forWhat}</Text>
         <Text style={[type.caption, { color: theme.textSecondary, marginTop: 2 }]}>
           {formatDate(d.completed_at || d.created_at)} · {methodLabel(d.payment_method, d.card_last4)}
         </Text>

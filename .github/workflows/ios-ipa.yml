@@ -68,6 +68,20 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
+      - name: Version (same as the latest Android release; CI workspace only, not committed)
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          V=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json" 2>/dev/null | jq -r '.versionName // empty' || true)
+          V="$V" node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            if (/^\d+\.\d+\.\d+$/.test(process.env.V || "")) j.expo.version = process.env.V;
+            j.expo.ios = { ...j.expo.ios, buildNumber: String(process.env.RUN) };
+            fs.writeFileSync("app.json", JSON.stringify(j, null, 2));
+            console.log("version", j.expo.version, "build", j.expo.ios.buildNumber);
+          '
+
       - name: Generate the native iOS project
         run: |
           # The local .env is not in git; the EXPO_PUBLIC_* values come from the job env.
