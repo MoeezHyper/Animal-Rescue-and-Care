@@ -20,7 +20,9 @@ import { CATEGORIES, CATEGORY_META, formatRs, isIsoDate, todayIso } from "../../
 import { fromPkr, parseAmount, toPkr } from "../../utils/money";
 import { useRegion } from "../../hooks/useRegion";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../../ui/keyboardScroll";
 import { invalidateDonationQueries } from "../../utils/queryKeys";
+import { openGallery } from "../../utils/openGallery";
 
 const MIN_GOAL = 1000; // PKR, same rule as the server
 
@@ -80,9 +82,7 @@ export default function CampaignFormScreen({ navigation, route }) {
 
   const pickImage = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) return Alert.alert("Permission needed", "Photo library access is required to add a cover image.");
-      const res = await ImagePicker.launchImageLibraryAsync({
+      const res = await openGallery({
         mediaTypes: ["images"],
         quality: 0.7,
         allowsEditing: true,
@@ -157,7 +157,7 @@ export default function CampaignFormScreen({ navigation, route }) {
   );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader
           title={editing ? "Edit campaign" : "New campaign"}

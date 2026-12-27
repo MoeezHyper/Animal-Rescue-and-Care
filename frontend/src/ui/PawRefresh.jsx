@@ -6,6 +6,7 @@
 //   <RefreshFlatList data={…} renderItem={…} refreshing={r} onRefresh={load} refreshOffset={pad.paddingTop} />
 //   <RefreshSectionList sections={…} … />
 //   (<Screen refreshing onRefresh> uses RefreshScrollView for you.)
+//   passY + onPass(past): called when the list scrolls down past passY, and back.
 //
 // iOS: the list bounces as usual and the bubble sits in the gap above it.
 // Android: lists don't bounce, so a pan gesture (only when the list is at the
@@ -21,6 +22,7 @@ import Animated, {
   interpolate,
   Extrapolation,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
@@ -118,7 +120,7 @@ function PawRefreshIndicator({ pull, busy, offset }) {
 function withPawRefresh(List) {
   const AnimatedList = Animated.createAnimatedComponent(List);
   const Wrapped = forwardRef(function PawRefreshList(
-    { refreshing, onRefresh, refreshOffset = 0, wrapperStyle, ...props },
+    { refreshing, onRefresh, refreshOffset = 0, wrapperStyle, passY, onPass, ...props },
     ref,
   ) {
     const enabled = typeof onRefresh === 'function';
@@ -169,6 +171,15 @@ function withPawRefresh(List) {
         }
       },
     });
+
+    const watching = typeof onPass === 'function' && Number.isFinite(passY);
+    useAnimatedReaction(
+      () => watching && scrollY.value >= passY,
+      (past, before) => {
+        if (watching && past !== !!before) runOnJS(onPass)(past);
+      },
+      [watching, passY, onPass],
+    );
 
     const native = Gesture.Native();
     const pan = Gesture.Pan()

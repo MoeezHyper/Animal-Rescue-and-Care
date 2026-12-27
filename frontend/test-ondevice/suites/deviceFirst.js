@@ -44,8 +44,21 @@ function loadSources(state) {
       loadOnDevice: () => state.ondevice,
       shouldRunOnDevice: async () => state.supported,
     },
-    'react-native': { Alert: { alert() {} }, Linking: {} },
-    'expo-image-picker': {},
+    'react-native': {
+      Alert: { alert: (...a) => state.alerts.push(a) },
+      Linking: {},
+      Platform: { get OS() { return state.os; }, isPad: false },
+      StatusBar: {
+        pushStackEntry: (props) => { state.bars.push(props); return props; },
+        popStackEntry: (entry) => { state.bars = state.bars.filter((x) => x !== entry); },
+      },
+    },
+    'expo-image-picker': {
+      requestCameraPermissionsAsync: async () => ({ granted: state.cameraAllowed, canAskAgain: true }),
+      requestMediaLibraryPermissionsAsync: async () => { state.asked += 1; return { granted: false }; },
+      launchCameraAsync: async () => { state.cameraOpened += 1; return { canceled: false, assets: [{ uri: 'cam' }] }; },
+      launchImageLibraryAsync: (options) => state.gallery(options),
+    },
     // aiHelpers' import of the hooks module (which also imports @react-navigation/native, an
     // ESM package Node can't load without Metro). Only keepModelsWhile is used there.
     '../../hooks/useOnDeviceAi': {
@@ -86,6 +99,7 @@ function loadSources(state) {
     const rateLimit = compile(path.join(FRONTEND, 'src/utils/rateLimit.js'));
     stubs['../utils/rateLimit'] = rateLimit;
     stubs['../../utils/rateLimit'] = rateLimit;
+    stubs['../../utils/openGallery'] = compile(path.join(FRONTEND, 'src/utils/openGallery.js'));
     const api = compile(path.join(FRONTEND, 'src/api/index.js'));
     const helpers = compile(path.join(FRONTEND, 'src/screens/ai/aiHelpers.js'));
     return { api, helpers, rateLimit, restore };
@@ -97,7 +111,9 @@ function loadSources(state) {
 
 module.exports = async function deviceFirstSuite() {
   const s = new Suite('deviceFirst');
-  const state = { supported: true, ondevice: {} };
+  const state = {
+    supported: true, ondevice: {}, os: 'ios', alerts: [], bars: [], asked: 0, cameraAllowed: false, cameraOpened: 0,
+  };
   const { api, helpers, rateLimit, restore } = loadSources(state);
 
   const t = async (name, fn) => {
@@ -539,6 +555,72 @@ module.exports = async function deviceFirstSuite() {
     await t('device result without a result object -> server', async () => {
       state.ondevice = { run: async () => ({ ok: true }) };
       assert.equal((await api.runDeviceFirst(mk().opts)).engine, 'server');
+    });
+
+    // The phone's gallery (src/utils/openGallery.js, through pickImageAsset).
+    const later = (ms, value) => new Promise((done) => { setTimeout(() => done(value), ms); });
+    const photo = { canceled: false, assets: [{ uri: 'pic' }] };
+    await t('gallery opens without asking for a permission (a "no" can not lock it)', async () => {
+      let options = null;
+      state.gallery = async (o) => { options = o; return photo; };
+      assert.deepEqual(await helpers.pickImageAsset(false, { quality: 0.5 }), { uri: 'pic' });
+      assert.equal(state.asked, 0);
+      assert.deepEqual(options, { mediaTypes: ['images'], quality: 0.5 });
+      assert.equal(state.alerts.length, 0);
+    });
+    await t('gallery on iPhone: white status bar while it is up, put back when it closes', async () => {
+      state.gallery = () => later(400, photo);
+      const open = helpers.pickImageAsset(false);
+      await later(320);
+      assert.deepEqual(state.bars, [{ barStyle: 'light-content', animated: true }]);
+      await open;
+      assert.deepEqual(state.bars, []);
+      state.gallery = async () => ({ canceled: true, assets: null });
+      assert.equal(await helpers.pickImageAsset(false), null);
+      await later(300);
+      assert.deepEqual(state.bars, [], 'closed at once: never changed');
+    });
+    await t('gallery on Android: status bar left alone', async () => {
+      state.os = 'android';
+      state.gallery = () => later(300, photo);
+      const open = helpers.pickImageAsset(false);
+      await later(280);
+      assert.deepEqual(state.bars, []);
+      await open;
+      state.os = 'ios';
+    });
+    await t('gallery fails: message shown, status bar put back', async () => {
+      state.gallery = () => later(300).then(() => { throw new Error('no gallery'); });
+      assert.equal(await helpers.pickImageAsset(false), null);
+      assert.deepEqual(state.alerts.pop(), ['Error', 'no gallery']);
+      assert.deepEqual(state.bars, []);
+    });
+    await t('double tap opens the gallery once, and it opens again after closing', async () => {
+      let opened = 0;
+      state.gallery = () => { opened += 1; return later(300, photo); };
+      const first = helpers.pickImageAsset(false);
+      assert.equal(await helpers.pickImageAsset(false), null, 'second tap: nothing');
+      assert.deepEqual(await first, { uri: 'pic' });
+      assert.equal(opened, 1);
+      assert.deepEqual(state.bars, []);
+      assert.deepEqual(await helpers.pickImageAsset(false), { uri: 'pic' }, 'opens again at once');
+      assert.equal(opened, 2);
+      assert.equal(state.alerts.length, 0);
+    });
+    await t('a gallery call that never answers does not lock the button', async () => {
+      state.gallery = () => new Promise(() => {});
+      helpers.pickImageAsset(false);
+      await later(1050);
+      state.gallery = async () => photo;
+      assert.deepEqual(await helpers.pickImageAsset(false), { uri: 'pic' });
+      state.bars.length = 0;
+    });
+    await t('camera still needs its permission', async () => {
+      assert.equal(await helpers.pickImageAsset(true), null);
+      assert.equal(state.cameraOpened, 0);
+      assert.equal(state.alerts.pop()[0], 'Permission Required');
+      state.cameraAllowed = true;
+      assert.deepEqual(await helpers.pickImageAsset(true), { uri: 'cam' });
     });
   } finally {
     restore();

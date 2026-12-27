@@ -6,6 +6,7 @@
 //     onChange={setTab}
 //   />
 // options may also be plain strings: ['Upcoming', 'Past'] (key === label).
+// An option can carry `icon` (a small element, about 18 pt) shown before its label.
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -68,10 +69,12 @@ export function SegmentedTabs({ options = [], value, onChange, style }) {
             hitSlop={SEG_SLOP}
             style={({ pressed }) => [styles.seg, pressed && !active && styles.segPressed]}
           >
+            {o.icon || null}
             <Text
               numberOfLines={1}
               style={[
                 type.smallStrong,
+                o.icon ? styles.iconLabel : null,
                 { color: active ? theme.primary : theme.textSecondary },
                 active && font.bold ? { fontFamily: font.bold } : null,
               ]}
@@ -98,6 +101,7 @@ const styles = StyleSheet.create({
   pill: { position: 'absolute', top: 4, bottom: 4, left: 4 },
   seg: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 9, gap: 6 },
   segPressed: { opacity: 0.6 },
+  iconLabel: { flexShrink: 1 },
   count: { minWidth: 20, paddingHorizontal: 6, borderRadius: 10, alignItems: 'center' },
 });
 

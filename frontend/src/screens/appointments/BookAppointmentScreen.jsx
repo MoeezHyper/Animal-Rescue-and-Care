@@ -16,6 +16,7 @@ import { DAY_SHORT, describeDate, formatTime, formatDateTime, formatFee, deviceD
 import { useRegion } from "../../hooks/useRegion";
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../../ui/keyboardScroll";
 import { invalidateAppointmentQueries, qk, TTL } from "../../utils/queryKeys";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { possessive } from "../ai/checks";
@@ -323,7 +324,7 @@ export default function BookAppointmentScreen({ navigation, route }) {
   );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader
           title={rescheduleId

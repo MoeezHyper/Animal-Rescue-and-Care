@@ -11,6 +11,7 @@ import { formatDate, formatTime, relativeLabel, describeDate, isActive, hasStart
 import { refreshAppointmentReminders } from "../../utils/appointmentReminders";
 import { isIsoDate } from "../../utils/vaccineFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from "../../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../../ui/keyboardScroll";
 import { invalidateAppointmentQueries } from "../../utils/queryKeys";
 import { possessive } from "../ai/checks";
 import { withDr } from "../../utils/vetName";
@@ -254,7 +255,7 @@ export default function AppointmentDetailScreen({ navigation, route }) {
   const tracked = ["pending", "confirmed", "completed"].includes(status);
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false} refreshing={refreshing} onRefresh={onRefresh}>
         <ScreenHeader
           title={petName ? `${possessive(petName)} vet visit` : "Vet visit"}

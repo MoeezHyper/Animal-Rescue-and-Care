@@ -19,6 +19,7 @@ import {
   formatMedication, medsToText, textToMeds, labsToText, textToLabs, isPdfRecord,
 } from '../utils/medicalRecords';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from '../utils/screenHelpers';
+import { PAGE_AVOIDS_KEYBOARD } from '../ui/keyboardScroll';
 import { toPendingRecord, useScanSaveStatus } from '../services/scanSync';
 import { possessive } from './ai/checks';
 
@@ -458,7 +459,7 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
   const canUnlinkPet = (!!user?.id && record.user_id === user.id) || role === 'admin';
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false}>
         <ScreenHeader title={headerTitle} compact />
 

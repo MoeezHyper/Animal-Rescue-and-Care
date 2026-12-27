@@ -7,6 +7,7 @@ import { vetApi } from "../../api/index";
 import { Screen, ScreenHeader, Card, Button, Badge, Chip, IconButton, EmptyState, FullScreenLoader, FadeInView, PawIcon, SelectField, useToast, enter, exitFade } from "../../ui";
 import { DAY_NAMES } from "../../utils/appointmentFormat";
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from "../../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../../ui/keyboardScroll";
 import { invalidateVetQueries } from "../../utils/queryKeys";
 import { TIME_ZONES } from "../../utils/regionData";
 import { deviceTimeZone, gmtLabel, isValidTimeZone, zoneLabel } from "../../utils/timeZone";
@@ -285,7 +286,7 @@ export default function VetAvailabilityScreen({ navigation }) {
   );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader title="My hours" tone="sky" subtitle="Set the weekly hours owners can book" />
 

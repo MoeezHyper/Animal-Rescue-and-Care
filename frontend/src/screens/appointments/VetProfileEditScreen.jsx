@@ -12,6 +12,7 @@ import { CURRENCIES } from "../../utils/regionData";
 import { phonePlaceholder } from "../../utils/phone";
 import { deviceTimeZone, isValidTimeZone } from "../../utils/timeZone";
 import { KEYBOARD_BEHAVIOR, errorMessage, useClearErrorsOnEdit, useMountedRef } from "../../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../../ui/keyboardScroll";
 import { invalidateVetQueries } from "../../utils/queryKeys";
 import { withDr } from "../../utils/vetName";
 
@@ -167,7 +168,7 @@ export default function VetProfileEditScreen({ navigation }) {
   const footer = <Button title="Save profile" icon="checkmark-circle" size="lg" fullWidth loading={saving} onPress={save} />;
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader title="Clinic profile" tone="sky" subtitle="Owners see this when choosing a vet" />
 

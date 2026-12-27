@@ -18,8 +18,10 @@ import {
 import { useRegion } from '../hooks/useRegion';
 import { speciesChip } from '../utils/adoption';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { PAGE_AVOIDS_KEYBOARD } from '../ui/keyboardScroll';
 import { useCachedQuery } from '../hooks/useCachedQuery';
 import { invalidateReportQueries, qk, TTL } from '../utils/queryKeys';
+import { openGallery } from '../utils/openGallery';
 const MY_REPORTS_PARAMS = { mine: 1, sort: 'newest', limit: 50 };
 const EMPTY_LIST = [];
 
@@ -169,24 +171,24 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
   // ── Photo ────────────────────────────────────────────────────────────────
   const pickImage = async (source) => {
     try {
-      const perm = source === 'camera'
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        if (perm.canAskAgain === false) {
-          showPermissionAlert(
-            source === 'camera' ? 'Camera permission needed' : 'Photo library permission needed',
-            'Please allow access in Settings to attach a photo of the animal.',
-          );
-        } else {
-          Alert.alert('Permission denied', 'A photo helps rescuers identify the animal.');
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          if (perm.canAskAgain === false) {
+            showPermissionAlert(
+              'Camera permission needed',
+              'Please allow access in Settings to attach a photo of the animal.',
+            );
+          } else {
+            Alert.alert('Permission denied', 'A photo helps rescuers identify the animal.');
+          }
+          return;
         }
-        return;
       }
       const opts = { mediaTypes: ['images'], quality: 0.7, allowsEditing: false };
       const res = source === 'camera'
         ? await ImagePicker.launchCameraAsync(opts)
-        : await ImagePicker.launchImageLibraryAsync(opts);
+        : await openGallery(opts);
       if (!res.canceled && res.assets?.[0]) {
         const a = res.assets[0];
         setImage({ uri: a.uri, mimeType: a.mimeType || 'image/jpeg', fileName: a.fileName || `report-${Date.now()}.jpg` });
@@ -428,7 +430,7 @@ export default function StreetAnimalReportingScreen({ navigation, route }) {
   if (mode === 'form') {
     const urgencyTone = theme.pastel[URGENCY_TONE[form.urgency]] || theme.pastel.butter;
     return (
-      <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+      <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
         <Screen keyboard={false}>
           <ScreenHeader
             title="Report an animal"

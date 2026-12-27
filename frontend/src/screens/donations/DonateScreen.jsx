@@ -39,7 +39,9 @@ import { formatInCurrency, parseAmount } from "../../utils/money";
 import { useRegion } from "../../hooks/useRegion";
 import { notifyDonationReceived } from "../../utils/donationNotifications";
 import { KEYBOARD_BEHAVIOR, errorMessage, useClearErrorsOnEdit, useMountedRef } from "../../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../../ui/keyboardScroll";
 import { invalidateDonationQueries } from "../../utils/queryKeys";
+import { PaymentMethodIcon } from "./donationUi";
 
 // Longest the receipt waits for the confirmation notification (first-time
 // permission prompt included) before it opens anyway with neutral wording.
@@ -233,7 +235,7 @@ export default function DonateScreen({ navigation, route }) {
   );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen keyboard={false} footer={footer}>
         <ScreenHeader
           title="Make a donation"
@@ -309,7 +311,7 @@ export default function DonateScreen({ navigation, route }) {
           <Text style={[type.smallStrong, styles.label, { color: theme.textSecondary, marginTop: space.lg }]}>Payment method</Text>
           {walletsAvailable ? (
             <SegmentedTabs
-              options={Object.entries(METHOD_META).map(([key, m]) => ({ key, label: `${m.emoji} ${m.label}` }))}
+              options={Object.entries(METHOD_META).map(([key, m]) => ({ key, label: m.label, icon: <PaymentMethodIcon method={key} /> }))}
               value={method}
               onChange={(key) => { setMethod(key); setErrors({}); }}
             />

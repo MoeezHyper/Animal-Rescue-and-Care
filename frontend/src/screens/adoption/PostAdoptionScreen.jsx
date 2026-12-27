@@ -19,6 +19,7 @@ import { errorMessage, useClearErrorsOnEdit, useMountedRef } from '../../utils/s
 import { invalidateAdoptionQueries, qk, TTL } from '../../utils/queryKeys';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { possessive } from '../ai/checks';
+import { openGallery } from '../../utils/openGallery';
 
 // ── Local primitives ─────────────────────────────────────────────────────────
 
@@ -214,14 +215,14 @@ export default function PostAdoptionScreen({ navigation, route }) {
   const pickPhotos = async (source) => {
     if (remaining <= 0) return Alert.alert('Photo limit', `You can add up to ${MAX_ADOPTION_IMAGES} photos.`);
     try {
-      const perm = source === 'camera'
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) return Alert.alert('Permission needed', 'Please allow access to add photos of the pet.');
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) return Alert.alert('Permission needed', 'Please allow camera access to photograph the pet.');
+      }
       const opts = { mediaTypes: ['images'], quality: 0.7 };
       const res = source === 'camera'
         ? await ImagePicker.launchCameraAsync(opts)
-        : await ImagePicker.launchImageLibraryAsync({ ...opts, allowsMultipleSelection: true, selectionLimit: remaining });
+        : await openGallery({ ...opts, allowsMultipleSelection: true, selectionLimit: remaining });
       if (res.canceled || !res.assets?.length) return;
       const picked = res.assets.slice(0, remaining).map((a, i) => ({
         uri: a.uri,

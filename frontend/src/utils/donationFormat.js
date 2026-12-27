@@ -51,10 +51,11 @@ export const CATEGORY_META = {
 };
 export const CATEGORIES = Object.keys(CATEGORY_META);
 
+// Icons: PaymentMethodIcon in screens/donations/donationUi.jsx (the wallets use their real logos).
 export const METHOD_META = {
-  card: { emoji: "💳", label: "Card" },
-  jazzcash: { emoji: "📱", label: "JazzCash" },
-  easypaisa: { emoji: "📲", label: "Easypaisa" },
+  card: { label: "Card" },
+  jazzcash: { label: "JazzCash" },
+  easypaisa: { label: "Easypaisa" },
 };
 
 export const methodLabel = (method, last4) => {

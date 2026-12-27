@@ -15,9 +15,11 @@ import { invalidateVaccinationQueries } from '../../utils/queryKeys';
 import { refreshVaccineReminders } from '../../utils/vaccineReminders';
 import { todayYmd, isIsoDate, shiftYmd, formatYmd } from '../../utils/vaccineFormat';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../../utils/screenHelpers';
+import { PAGE_AVOIDS_KEYBOARD } from '../../ui/keyboardScroll';
 import { possessive } from '../ai/checks';
 import { useRegion } from '../../hooks/useRegion';
 import { clinicPlaceholder } from '../../utils/phone';
+import { openGallery } from '../../utils/openGallery';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -214,9 +216,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
 
   const pickImage = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) return Alert.alert('Permission needed', 'Photo library access is required to choose the certificate.');
-      const res = await ImagePicker.launchImageLibraryAsync(imageOptions);
+      const res = await openGallery(imageOptions);
       if (!res.canceled) acceptAsset(res.assets?.[0]);
     } catch (e) {
       Alert.alert('Gallery unavailable', e.message || 'Could not open the photo library.');
@@ -300,7 +300,7 @@ export default function VaccinationRecordFormScreen({ navigation, route }) {
   const nameKey = form.vaccine_name.trim().toLowerCase();
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen
         keyboard={false}
         scrollRef={scrollRef}

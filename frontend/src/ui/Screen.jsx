@@ -16,9 +16,11 @@
 //   padded (true)        horizontal padding = space.screen (20)
 //   edges (['top'])      which safe-area edges to pad. Tab screens: ['top'] (the
 //                        tab bar handles the bottom). Auth/full-screen: ['top','bottom'].
-//   keyboard (true)      KeyboardAvoidingView on iOS (Android resizes natively)
+//   keyboard (true)      KeyboardAvoidingView on iOS for scroll={false} screens. Scrolling
+//                        screens always make room themselves (see slidesUnderKeyboard)
 //   header / footer      fixed nodes above / below the scrolling area
-//                        (the footer hides while the keyboard is open)
+//                        (Android hides the footer while the keyboard is open, on iOS
+//                        the keyboard simply covers it)
 //   contentContainerStyle, style, scrollRef, scrollProps (passed to ScrollView)
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -70,7 +72,7 @@ export function Screen({
   const ownBackground = StyleSheet.flatten(style)?.backgroundColor === 'transparent';
   const statusBarHeight = !hasFixedHeader && !ownBackground ? (scroll ? padTop : insets.top) : 0;
 
-  // Scroll the focused field above the keyboard (and make room for it on Android).
+  // Scroll the focused field above the keyboard and make room for it.
   const ownScrollRef = useRef(null);
   const setScrollRef = useCallback(
     (node) => {
@@ -82,12 +84,19 @@ export function Screen({
   );
   const keyboardPad = useKeyboardAutoScroll(ownScrollRef, { enabled: scroll });
 
+  // iOS: the keyboard slides over the page while the page scrolls the focused
+  // field into view. Shrinking the page instead cut it off at once and left a
+  // blank gap until the keyboard had arrived. (ScrollView's own
+  // automaticallyAdjustKeyboardInsets is no use here: when a field with a Done
+  // bar closes the keyboard, it scrolls the page up by the keyboard's height.)
+  const slidesUnderKeyboard = Platform.OS === 'ios' && scroll;
+
   // The footer is pinned to the bottom of the screen. While the keyboard is
   // open it would ride up on top of it and cover the field being typed in,
   // so it steps aside until the keyboard closes.
   const [keyboardOpen, setKeyboardOpen] = useState(() => !!Keyboard.isVisible?.());
   useEffect(() => {
-    if (!footer) return undefined;
+    if (!footer || slidesUnderKeyboard) return undefined;
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const subs = [
@@ -95,8 +104,8 @@ export function Screen({
       Keyboard.addListener(hideEvt, () => setKeyboardOpen(false)),
     ];
     return () => subs.forEach((sub) => sub.remove());
-  }, [!!footer]); // eslint-disable-line react-hooks/exhaustive-deps
-  const showFooter = !!footer && !keyboardOpen;
+  }, [!!footer, slidesUnderKeyboard]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showFooter = !!footer && (slidesUnderKeyboard || !keyboardOpen);
 
   const ScrollComp = onRefresh ? RefreshScrollView : ScrollView;
   const refreshProps = onRefresh
@@ -117,7 +126,7 @@ export function Screen({
         contentContainerStyle,
         // Room to scroll the last fields above the keyboard (Android), on top
         // of whatever bottom padding the screen asked for.
-        keyboardPad > 0
+        keyboardPad > 0 && !slidesUnderKeyboard
           ? {
               paddingBottom:
                 (StyleSheet.flatten(contentContainerStyle)?.paddingBottom ?? (showFooter ? space.lg : padBottom + space.xxxl)) +
@@ -126,6 +135,7 @@ export function Screen({
           : null,
       ]}
       keyboardShouldPersistTaps="handled"
+      contentInset={slidesUnderKeyboard ? { bottom: keyboardPad } : undefined}
       showsVerticalScrollIndicator={false}
       {...scrollProps}
     >
@@ -175,7 +185,7 @@ export function Screen({
   return (
     <View style={[styles.flex, { backgroundColor: theme.background }, style]} testID={testID}>
       {pattern ? <PawPattern color={theme.pattern} opacity={0.045} /> : null}
-      {keyboard && Platform.OS === 'ios' ? (
+      {keyboard && Platform.OS === 'ios' && !scroll ? (
         <KeyboardAvoidingView behavior="padding" style={styles.flex}>
           {body}
         </KeyboardAvoidingView>

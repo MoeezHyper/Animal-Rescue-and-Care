@@ -21,6 +21,7 @@ import {
   RECORD_TYPES, OCR_STATUS, recordEmoji, formatDate, groupByMonth, recordDate, isIsoDate,
 } from '../utils/medicalRecords';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef } from '../utils/screenHelpers';
+import { PAGE_AVOIDS_KEYBOARD } from '../ui/keyboardScroll';
 import { getQueryData } from '../utils/queryCache';
 import { qk, TTL } from '../utils/queryKeys';
 import { useCachedQuery } from '../hooks/useCachedQuery';
@@ -28,6 +29,7 @@ import { possessive } from './ai/checks';
 import { backgroundSaver, scanSync, toPendingRecord, usePendingScans } from '../services/scanSync';
 import { useOnDevicePrewarm } from '../hooks/useOnDeviceAi';
 import { getRegion } from '../services/region';
+import { openGallery } from '../utils/openGallery';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -329,9 +331,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
 
   const pickImage = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) return Alert.alert('Permission needed', 'Photo library access is required to choose a report.');
-      const res = await ImagePicker.launchImageLibraryAsync(imageOptions);
+      const res = await openGallery(imageOptions);
       if (!res.canceled && res.assets?.[0]) acceptAsset(res.assets[0], 'image');
     } catch (err) {
       Alert.alert('Gallery unavailable', err?.message || 'Could not open the photo library.');
@@ -804,7 +804,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   };
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen
         keyboard={false}
         refreshing={refreshing}

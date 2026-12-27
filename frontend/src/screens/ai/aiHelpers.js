@@ -8,6 +8,7 @@ import {
 } from "../../api/axiosClient";
 import { keepModelsWhile } from "../../hooks/useOnDeviceAi";
 import { isRateLimited, rateLimitMessage } from "../../utils/rateLimit";
+import { openGallery } from "../../utils/openGallery";
 
 // MIME types the backend's multer filter accepts (backend/middleware/upload.js).
 const IMAGE_MIME_BY_EXT = {
@@ -87,25 +88,24 @@ const showSettingsAlert = (title, message) =>
   ]);
 
 /**
- * Ask for camera / photo-library permission and launch the picker.
+ * Open the camera (asking for permission first) or the photo library.
  * Returns the picked asset, or null if cancelled / denied.
  */
 export const pickImageAsset = async (fromCamera = false, options = {}) => {
   try {
-    const perm = fromCamera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      const what = fromCamera ? "camera" : "photo library";
-      if (perm.canAskAgain === false) {
-        showSettingsAlert(
-          "Permission Required",
-          `Allow ${what} access in Settings to choose a photo.`,
-        );
-      } else {
-        Alert.alert("Permission Required", `Please allow ${what} access to choose a photo.`);
+    if (fromCamera) {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        if (perm.canAskAgain === false) {
+          showSettingsAlert(
+            "Permission Required",
+            "Allow camera access in Settings to take a photo.",
+          );
+        } else {
+          Alert.alert("Permission Required", "Please allow camera access to take a photo.");
+        }
+        return null;
       }
-      return null;
     }
 
     const pickerOptions = { mediaTypes: ["images"], quality: 0.85, ...options };
@@ -114,7 +114,7 @@ export const pickImageAsset = async (fromCamera = false, options = {}) => {
     const res = await keepModelsWhile(() =>
       fromCamera
         ? ImagePicker.launchCameraAsync(pickerOptions)
-        : ImagePicker.launchImageLibraryAsync(pickerOptions),
+        : openGallery(pickerOptions),
     );
 
     if (res.canceled || !res.assets?.[0]) return null;

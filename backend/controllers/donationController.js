@@ -34,6 +34,8 @@ const MAX_PAGE = 1000;
 const GENERAL_FUND = 'General fund';
 
 const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
+// Transaction ID (or its start) without the TEST- marker: CARD-1424DF2266F5
+const TRANSACTION_RE = new RegExp(`^(${gateway.METHODS.join('|')})-[0-9A-F]*$`, 'i');
 const RECEIPT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
 
 const DONATION_SELECT = '*, campaign:fundraising_campaigns!campaign_id(id, title, category)';
@@ -156,20 +158,28 @@ const maskDonation = (d, role) => {
  */
 const donationPurpose = (d) => d?.campaign?.title || GENERAL_FUND;
 
-/** Donation as sent to clients; keeps the legacy `purpose` field populated. */
-const withPurpose = (d) => (d ? { ...d, purpose: donationPurpose(d) } : d);
+/**
+ * Transaction ID as shown to `role`. While payments are simulated the stored ID
+ * starts with "TEST-"; only admins see that marker, everyone else gets the rest.
+ */
+const publicTransactionId = (transactionId, role) =>
+  (transactionId && role !== 'admin' ? String(transactionId).replace(/^TEST-/, '') : transactionId);
+
+/** Donation as sent to a client with `role`; keeps the legacy `purpose` field populated. */
+const toClient = (d, role) =>
+  (d ? { ...d, purpose: donationPurpose(d), transaction_id: publicTransactionId(d.transaction_id, role) } : d);
 
 const methodLabel = (method, last4) => {
   const name = gateway.METHOD_LABELS[method] || method || 'Payment';
   return last4 ? `${name} ****${last4}` : name;
 };
 
-/** Data shown on the confirmation / receipt screen. Only for completed donations. */
-const buildReceipt = (d, donorName) => {
+/** Data shown to `role` on the confirmation / receipt screen. Only for completed donations. */
+const buildReceipt = (d, donorName, role) => {
   if (!d || d.status !== 'completed') return null;
   return {
     receipt_number: d.receipt_number,
-    transaction_id: d.transaction_id,
+    transaction_id: publicTransactionId(d.transaction_id, role),
     donation_id: d.id,
     amount: Number(d.amount),
     currency: d.currency || CURRENCY,
@@ -357,7 +367,7 @@ const processDonationInner = async (user, body, { timeZone = DEFAULT_TZ } = {}) 
       .single();
     if (failErr) console.error('donation fail-update error:', failErr.message);
     const status = e instanceof gateway.PaymentValidationError ? 400 : 502;
-    return { status, body: { success: false, message: reason, donation: withPurpose(failed) || null } };
+    return { status, body: { success: false, message: reason, donation: toClient(failed, user.role) || null } };
   }
 
   // 3a) Declined.
@@ -371,7 +381,7 @@ const processDonationInner = async (user, body, { timeZone = DEFAULT_TZ } = {}) 
     if (error) console.error('donation fail-update error:', error.message);
     return {
       status: 402,
-      body: { success: false, message: result.message, code: result.code, donation: withPurpose(failed) || null },
+      body: { success: false, message: result.message, code: result.code, donation: toClient(failed, user.role) || null },
     };
   }
 
@@ -398,8 +408,8 @@ const processDonationInner = async (user, body, { timeZone = DEFAULT_TZ } = {}) 
         body: {
           success: true,
           message: 'Donation received. Thank you!',
-          donation: withPurpose(data),
-          receipt: buildReceipt(data, user.name),
+          donation: toClient(data, user.role),
+          receipt: buildReceipt(data, user.name, user.role),
           test_mode: gateway.MODE === 'test',
         },
       };
@@ -410,12 +420,13 @@ const processDonationInner = async (user, body, { timeZone = DEFAULT_TZ } = {}) 
     }
   }
   // The payment went through but the record could not be finalised.
+  const transactionId = publicTransactionId(result.transaction_id, user.role);
   return {
     status: 500,
     body: {
       success: false,
-      message: `Your payment was received (transaction ${result.transaction_id}) but the receipt could not be saved. Please contact support with this transaction ID.`,
-      transaction_id: result.transaction_id,
+      message: `Your payment was received (transaction ${transactionId}) but the receipt could not be saved. Please contact support with this transaction ID.`,
+      transaction_id: transactionId,
     },
   };
 };
@@ -699,7 +710,7 @@ const getMyDonations = async (req, res) => {
       .limit(500);
     if (error) throw error;
 
-    const donations = (data || []).map((d) => ({ ...withPurpose(d), amount: Number(d.amount) }));
+    const donations = (data || []).map((d) => ({ ...toClient(d, req.user.role), amount: Number(d.amount) }));
     const completed = donations.filter((d) => d.status === 'completed');
     const causes = new Set(completed.map((d) => d.campaign_id || 'general'));
     res.json({
@@ -732,8 +743,8 @@ const getReceipt = async (req, res) => {
     const donation = isOwner ? data : maskDonation(data, req.user.role);
     res.json({
       success: true,
-      donation: { ...withPurpose(donation), amount: Number(donation.amount) },
-      receipt: buildReceipt(donation, donation.donor?.name),
+      donation: { ...toClient(donation, req.user.role), amount: Number(donation.amount) },
+      receipt: buildReceipt(donation, donation.donor?.name, req.user.role),
     });
   } catch (err) {
     handleError(res, err, 'getReceipt');
@@ -756,7 +767,8 @@ const findDonorIds = async (term) => {
 // ── GET /api/donations (admin, ngo) ──────────────────────────────────────────
 // Query: status, campaign_id (uuid | "general"), from, to (YYYY-MM-DD, in the
 //        viewer's time zone; PKT for old app builds),
-//        search (donor name/email, or a DON-/TEST- reference), page, limit
+//        search (donor name/email, a DON- receipt number or a transaction ID,
+//        with or without its TEST- marker), page, limit
 const getAllDonations = async (req, res) => {
   try {
     const q = req.query || {};
@@ -795,6 +807,8 @@ const getAllDonations = async (req, res) => {
     if (search) {
       if (/^DON-/i.test(search)) query = query.ilike('receipt_number', `${search.replace(/[%_]/g, '')}%`);
       else if (/^TEST-/i.test(search)) query = query.ilike('transaction_id', `${search.replace(/[%_]/g, '')}%`);
+      // As printed on a receipt: the stored ID may also carry the TEST- marker.
+      else if (TRANSACTION_RE.test(search)) query = query.or(`transaction_id.ilike.${search}%,transaction_id.ilike.TEST-${search}%`);
       else {
         const ids = await findDonorIds(search);
         if (!ids.length) return res.json({ success: true, donations: [], total: 0, page, limit });
@@ -810,7 +824,7 @@ const getAllDonations = async (req, res) => {
     if (error) throw error;
     res.json({
       success: true,
-      donations: (data || []).map((d) => ({ ...withPurpose(maskDonation(d, role)), amount: Number(d.amount) })),
+      donations: (data || []).map((d) => ({ ...toClient(maskDonation(d, role), role), amount: Number(d.amount) })),
       total: count ?? (data || []).length,
       page,
       limit,
@@ -997,7 +1011,7 @@ const computeDonationStats = async (role, timeZone = DEFAULT_TZ) => {
     by_campaign: byCampaign,
     byPurpose,
     active_campaigns: campaigns.filter((c) => c.status === 'active').length,
-    recent: (recentRes.data || []).map((d) => ({ ...withPurpose(maskDonation(d, role)), amount: Number(d.amount) })),
+    recent: (recentRes.data || []).map((d) => ({ ...toClient(maskDonation(d, role), role), amount: Number(d.amount) })),
   };
 };
 
@@ -1020,6 +1034,7 @@ module.exports = {
     decorateCampaign,
     maskDonation,
     buildReceipt,
+    publicTransactionId,
     donationPurpose,
     todayPK,
     startOfMonthPK,

@@ -14,6 +14,7 @@ import { Button, Card, Input, Screen, ScreenHeader, SelectField, useToast } from
 import { breedBelongsToOtherSpecies, breedOptions } from "../utils/breeds";
 import { invalidatePetsCache } from "../utils/petHealthCache";
 import { KEYBOARD_BEHAVIOR } from "../utils/screenHelpers";
+import { PAGE_AVOIDS_KEYBOARD } from "../ui/keyboardScroll";
 import {
   INVALID_AGE_MESSAGE,
   INVALID_WEIGHT_MESSAGE,
@@ -134,7 +135,7 @@ export default function AddPetScreen({ navigation, route }) {
   };
 
   return (
-    <KeyboardAvoidingView style={[styles.flex1, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR}>
+    <KeyboardAvoidingView style={[styles.flex1, { backgroundColor: theme.background }]} behavior={KEYBOARD_BEHAVIOR} enabled={PAGE_AVOIDS_KEYBOARD}>
       <Screen
         keyboard={false}
         footer={(

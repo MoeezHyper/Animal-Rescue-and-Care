@@ -144,7 +144,7 @@ Safe-area aware container. **Replaces** `<ScrollView contentContainerStyle={{ pa
 | `edges` | `['top']` | safe-area edges. Screens inside tabs: default. Auth / full-screen: `['top','bottom']` |
 | `keyboard` | `true` | iOS KeyboardAvoidingView |
 | `header`, `footer` | – | fixed nodes above/below scroll area (footer = sticky CTA) |
-| `contentContainerStyle`, `style`, `scrollRef`, `scrollProps` | | |
+| `contentContainerStyle`, `style`, `scrollRef`, `scrollProps` | | `scrollProps={{ passY, onPass }}` (with `onRefresh`) tells when the page scrolls past a height |
 
 ```jsx
 <Screen refreshing={refreshing} onRefresh={onRefresh} pattern>
@@ -206,7 +206,7 @@ Old props unchanged (`label, placeholder, value, onChangeText, secureTextEntry, 
 ```
 
 ### SegmentedTabs
-Gliding-pill tab switcher for in-screen tabs (220 ms ease-out, no overshoot). `options` (`[{ key, label, count? }]` or strings), `value`, `onChange`. Keep existing tab labels.
+Gliding-pill tab switcher for in-screen tabs (220 ms ease-out, no overshoot). `options` (`[{ key, label, count?, icon? }]` or strings; `icon` is a small element, about 18 pt), `value`, `onChange`. Keep existing tab labels.
 
 ### IconButton
 `name` (Ionicons), `accessibilityLabel` (**required**), `onPress`, `variant` (`soft`|`solid`|`surface`|`ghost`|`danger`), `size` (`sm`|`md`|`lg`|number), `color`, `family="mci"`, `badge` (number).

@@ -85,6 +85,23 @@ export function CategoryPill({ category, onImage = false }) {
   );
 }
 
+// The wallets' own app icons (white background, so they also read in dark mode).
+const WALLET_LOGOS = {
+  jazzcash: require("../../../assets/payments/jazzcash.png"),
+  easypaisa: require("../../../assets/payments/easypaisa.png"),
+};
+
+/** Small icon for a payment method tab: the wallet's real logo, or a card. Decorative: pair it with the label. */
+export function PaymentMethodIcon({ method }) {
+  const { type } = useTheme();
+  const logo = WALLET_LOGOS[method];
+  // The label's own text style keeps the emoji level with it.
+  if (!logo) return <Text style={type.smallStrong}>💳</Text>;
+  return (
+    <Image source={logo} style={styles.walletLogo} resizeMode="contain" accessible={false} accessibilityIgnoresInvertColors />
+  );
+}
+
 /** Card-shaped placeholder while campaigns load (cover + title + bar). */
 export function CampaignSkeleton({ withCover = true }) {
   const { theme, radius } = useTheme();
@@ -105,6 +122,7 @@ export function CampaignSkeleton({ withCover = true }) {
 }
 
 const styles = StyleSheet.create({
+  walletLogo: { width: 18, height: 18, borderRadius: 4 },
   cover: { width: "100%", overflow: "hidden", alignItems: "center", justifyContent: "center" },
   emojiBubble: { alignItems: "center", justifyContent: "center" },
   overlay: { position: "absolute", left: 12, right: 12, bottom: 10, flexDirection: "row", alignItems: "center", gap: 6 },

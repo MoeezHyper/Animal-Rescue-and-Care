@@ -106,6 +106,11 @@ function createFake() {
     return asText && typeof value !== 'string' ? JSON.stringify(value) : value;
   };
 
+  // SQL ILIKE: % is any text, _ is any one character, NULL never matches.
+  const ilike = (value, pattern) => !isNil(value) && new RegExp(`^${
+    String(pattern).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*').replace(/_/g, '[^]')
+  }$`, 'i').test(String(value));
+
   class Query {
     constructor(table) {
       this.table = table;
@@ -148,10 +153,11 @@ function createFake() {
     gte(c, v) { this.use(c); this.filters.push((r) => !isNil(r[c]) && compare(r[c], v) >= 0); return this; }
     lt(c, v) { this.use(c); this.filters.push((r) => !isNil(r[c]) && compare(r[c], v) < 0); return this; }
     lte(c, v) { this.use(c); this.filters.push((r) => !isNil(r[c]) && compare(r[c], v) <= 0); return this; }
+    ilike(c, v) { this.use(c); this.filters.push((r) => ilike(r[c], v)); return this; }
     is(c, v) { this.use(c); this.filters.push((r) => (v === null ? isNil(r[c]) : r[c] === v)); return this; }
     or(expr) {
-      // The "col.eq.x,col.in.(a,b),col.is.null" forms.
-      const parts = expr.match(/[a-z_]+\.(eq\.[^,]+|in\.\([^)]*\)|is\.null)/g) || [];
+      // The "col.eq.x,col.ilike.x%,col.in.(a,b),col.is.null" forms.
+      const parts = expr.match(/[a-z_]+\.((?:eq|ilike)\.[^,]+|in\.\([^)]*\)|is\.null)/g) || [];
       const tests = parts.map((p) => {
         const [col, op, ...rest] = p.split('.');
         const val = rest.join('.');
@@ -161,6 +167,7 @@ function createFake() {
           const vs = val.replace(/^\(|\)$/g, '').split(',');
           return (r) => vs.includes(String(r[col]));
         }
+        if (op === 'ilike') return (r) => ilike(r[col], val);
         return (r) => String(r[col]) === val;
       });
       this.filters.push((r) => tests.some((t) => t(r)));

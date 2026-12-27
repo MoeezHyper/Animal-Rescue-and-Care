@@ -24,6 +24,7 @@ import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { invalidateAdoptionQueries, qk, TTL } from '../../utils/queryKeys';
 
 const HERO_HEIGHT = 300;
+const CARD_OVERLAP = 32; // the name card covers this much of the photo
 // Request statuses the theme has no colour for get a neutral one.
 const REQUEST_BADGE_STATUS = { withdrawn: 'closed' };
 
@@ -119,6 +120,7 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
   const { width } = useWindowDimensions();
   const id = route.params?.id;
   const [photo, setPhoto] = useState(0);
+  const [pastPhoto, setPastPhoto] = useState(false);
   const [busy, setBusy] = useState(false);
   const carousel = useRef(null);
   const mounted = useMountedRef();
@@ -218,14 +220,16 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
   };
 
   // A photo runs under the status bar: light icons over the dark top fade
-  // while this screen is in front, then back to the theme's style.
+  // while this screen is in front, then back to the theme's style. Once the photo
+  // has scrolled away the light page is under them, so the theme's style again.
   const hasPhoto = !loading && (listing?.images?.length || 0) > 0;
   useFocusEffect(
     useCallback(() => {
       if (!hasPhoto) return undefined;
-      setStatusBarStyle('light');
-      return () => setStatusBarStyle(isDark ? 'light' : 'dark');
-    }, [hasPhoto, isDark]),
+      const own = isDark ? 'light' : 'dark';
+      setStatusBarStyle(pastPhoto ? own : 'light', true);
+      return () => setStatusBarStyle(own);
+    }, [hasPhoto, isDark, pastPhoto]),
   );
 
   if (loading) return <DetailSkeleton onBack={() => navigation.goBack()} />;
@@ -294,6 +298,8 @@ export default function AdoptionListingDetailScreen({ navigation, route }) {
       onRefresh={onRefresh}
       // edges={[]} draws the photo under the status bar; keep the paw below it.
       refreshOffset={insets.top}
+      // The card reaches the middle of the status bar here.
+      scrollProps={{ passY: heroHeight - CARD_OVERLAP - insets.top / 2, onPass: setPastPhoto }}
       contentContainerStyle={{ paddingTop: 0, paddingBottom: applyButton ? space.lg : space.xxxl }}
     >
       {/* Hero photos */}
@@ -523,7 +529,7 @@ const styles = StyleSheet.create({
     gap: 6, paddingHorizontal: 10, paddingVertical: 7,
   },
   dot: { height: 8, borderRadius: 4 },
-  nameCard: { marginTop: -32 },
+  nameCard: { marginTop: -CARD_OVERLAP },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10, marginBottom: 4 },
   metaLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
