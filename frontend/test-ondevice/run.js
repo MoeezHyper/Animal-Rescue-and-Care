@@ -14,7 +14,7 @@
  *   runner  public API scheduling: serialisation, per-run time limit, abort
  *   hermes  every src/ondevice file + the parser's regexes compile with hermesc
  *   bundle  Metro release bundle of src/ondevice/index.js -> hermesc -O (~20 s)
- *   deviceFirst  runDeviceFirst (src/api) orchestration + describeAiError parity
+ *   deviceScan  runDeviceScan (src/api), "Read again" on a medical record, scan error texts
  *   memory  model pool policy through index.js (feature switch, background, capabilities)
  *   scanSync  background save queue (src/services/scanQueue.js): retries, backoff,
  *           idempotent client ids, per-user isolation, persistence, file cleanup
@@ -33,8 +33,8 @@
  *           chosen currency (PKR unchanged), amount parsing, exchange rates,
  *           account sync, request headers, phone and time zone helpers
  *
- * Fixtures are produced by test-ondevice/tools/gen_fixtures.py (Python, uses
- * app.py itself). Exit code 1 when any check fails.
+ * The fixtures were recorded with the original Python models (see README.md,
+ * "ai-services/"). Exit code 1 when any check fails.
  */
 
 // src/ondevice is ESM inside a package without "type": "module"; Node detects
@@ -53,7 +53,7 @@ const SUITES = {
   runner: require('./suites/runner'),
   hermes: require('./suites/hermes'),
   bundle: require('./suites/bundle'),
-  deviceFirst: require('./suites/deviceFirst'),
+  deviceScan: require('./suites/deviceScan'),
   memory: require('./suites/memory'),
   scanSync: require('./suites/scanSync'),
   speed: require('./suites/speed'),

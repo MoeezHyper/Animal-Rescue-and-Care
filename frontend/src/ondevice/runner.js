@@ -4,7 +4,7 @@
 //
 // Why the time limit lives inside the queue:
 //   - The clock starts when a run actually starts, so a photo queued behind a
-//     long PDF is not charged for the wait (and not sent to the server early).
+//     long PDF is not charged for the wait.
 //   - When a run times out, its queue slot is released at once. A native call
 //     that never returns therefore delays only that run, not every later one.
 //   - The timed-out run is "aborted": any native call it makes after that

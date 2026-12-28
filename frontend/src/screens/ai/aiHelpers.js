@@ -66,9 +66,8 @@ export const imageFilePart = (asset, baseName = "photo") => {
 };
 
 /**
- * Build the {uri, name, type} part for an audio file. The AI service picks
- * its decoder from the file extension, so the name always carries one that
- * matches the MIME type.
+ * Build the {uri, name, type} part for an audio file. The name always carries
+ * an extension that matches the MIME type.
  */
 export const audioFilePart = (uri, name, mimeType) => {
   const ext = extOf(name) || extOf(uri);
@@ -176,7 +175,7 @@ export const toFraction = (value) => {
 };
 
 /**
- * Map an AI endpoint error to a friendly {title, message, code}.
+ * Map a scan error to a friendly {title, message, code}.
  * Handles the structured 4xx payloads: image_mismatch, audio_mismatch,
  * species_mismatch, no_detection, low_confidence.
  */
@@ -248,11 +247,20 @@ export const describeAiError = (err, petLabel = "pet") => {
         message: serverMsg || "The AI is not confident about this photo. Please upload a clearer one.",
         inline: true,
       };
+    case "invalid_input":
+      return { code, title: "Can't Use This File", message: serverMsg || "Please try another file." };
+    // The phone couldn't finish the check (api/index.js deviceProblem).
+    case "device_unavailable":
+      return { code, title: "Update Needed", message: serverMsg };
+    case "device_timeout":
+      return { code, title: "Taking Too Long", message: serverMsg };
+    case "device_failed":
+      return { code, title: "Couldn't Finish", message: serverMsg };
     default:
       break;
   }
 
-  // No HTTP response at all: offline, server unreachable, or our 120s timeout.
+  // Saving. No HTTP response at all: offline, server unreachable, or our 120s timeout.
   if (!status && (err?.isTimeout || /timed out|timeout/i.test(String(err?.message || "")))) {
     return { code: "timeout", title: "Taking Too Long", message: TIMEOUT_ERROR_MESSAGE };
   }
@@ -272,15 +280,8 @@ export const describeAiError = (err, petLabel = "pet") => {
   if (status === 413) {
     return { code: "too_large", title: "File Too Large", message: "Please choose a smaller file." };
   }
-  if (status === 504) {
-    return { code: "timeout", title: "Taking Too Long", message: "The AI service timed out. Please try again." };
-  }
-  if (status === 502 || status === 503) {
-    return {
-      code: "unavailable",
-      title: "AI Service Unavailable",
-      message: "The AI service is waking up or unavailable. Please try again in a minute.",
-    };
+  if (status >= 500) {
+    return { code: "unavailable", title: "Couldn't Save", message: "The scan couldn't be saved. Please try again in a minute." };
   }
   if (/unsupported file type/i.test(serverMsg || "")) {
     return { code: "bad_type", title: "Unsupported File", message: serverMsg };

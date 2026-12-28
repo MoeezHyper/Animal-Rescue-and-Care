@@ -194,7 +194,7 @@ const emailCheckLimiter = createRateLimiter({
   maxKeys: LIMITS.maxKeys,
 });
 
-// Model inference on the Flask service is CPU-heavy; per signed-in user.
+// Saving a scan stores its photo or sound; per signed-in user.
 const aiLimiter = createRateLimiter({
   name: 'ai',
   windows: [{ windowMs: MINUTE, max: LIMITS.ai60s }],
@@ -202,7 +202,7 @@ const aiLimiter = createRateLimiter({
   message: 'Too many AI scans in a short time. Please wait a minute and try again.',
 });
 
-// OCR of multi-page PDFs can take a minute of CPU each.
+// Saving a vet report stores its document; per signed-in user.
 const ocrLimiter = createRateLimiter({
   name: 'ocr',
   windows: [{ windowMs: MINUTE, max: LIMITS.ocr60s }],

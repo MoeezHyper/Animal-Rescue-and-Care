@@ -5,7 +5,7 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Error codes surfaced to JS as `error.code`. The JS layer decides from the code whether an error
- * is shown to the user (password-protected PDF, empty PDF) or triggers the server fallback.
+ * is shown to the user (password-protected PDF, empty PDF) or means this phone can't read the file.
  */
 internal object ErrorCodes {
   /** Model file missing/unreadable, unknown handle, unsupported tensor type or shape, inference failure. */
@@ -31,8 +31,8 @@ internal object ErrorCodes {
 
   /**
    * PDF parsed, but an image-only page could not be rendered on this device (e.g. the platform
-   * renderer rejects an owner-password-encrypted file). The server can usually still handle it,
-   * so callers should fall back rather than show an error.
+   * renderer rejects an owner-password-encrypted file). The file
+   * itself may be fine, so the report is saved without details rather than refused.
    */
   const val PDF_RENDER = "E_PDF_RENDER"
 }

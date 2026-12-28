@@ -36,7 +36,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
 import { isRateLimited } from "../../utils/rateLimit";
-import { petApi } from "../../api/index";
+import { isResultRefused, petApi } from "../../api/index";
 import { useCachedQuery } from "../../hooks/useCachedQuery";
 import { qk, TTL } from "../../utils/queryKeys";
 import { CHECKS, checkFromRouteName, openHistory, openQuickChecks, possessive } from "./checks";
@@ -460,6 +460,13 @@ export function UnsavedNote({ error, style }) {
       <InfoNote icon="time-outline" style={style}>
         Analysed on this device, but not saved to your history (too many requests just now, please wait a moment
         before scanning again).
+      </InfoNote>
+    );
+  }
+  if (isResultRefused(error)) {
+    return (
+      <InfoNote icon="alert-circle-outline" style={style}>
+        Analysed on this device, but not saved to your history. Update the app, then scan again.
       </InfoNote>
     );
   }

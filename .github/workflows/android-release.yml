@@ -4,7 +4,7 @@
 # One-time setup and how it works: docs/ANDROID_RELEASES.md
 #
 # Repo SECRETS (Settings -> Secrets and variables -> Actions -> Secrets):
-#   EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY        (already used by ios-ipa.yml)
+#   EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY (already used by ios-ipa.yml)
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 # Repo VARIABLES (... -> Variables):
 #   ANDROID_CERT_SHA256          SHA-256 of the release certificate (colons allowed); the build is refused
@@ -14,7 +14,7 @@
 #   MIN_SUPPORTED_VERSION_CODE   optional: installs below this versionCode get a required update (default 0)
 #
 # Everything EXPO_PUBLIC_* ends up inside the APK, and releases of a public repo can be downloaded by anyone
-# without signing in. Only ever use the public Supabase anon key here.
+# without signing in. Only ever use the public Supabase publishable key here.
 #
 # Push to main -> tests -> (if frontend/ changed since the last release) build + publish.
 # Manual run (Actions -> Run workflow): on main it builds and publishes; on any other branch it is a DRY RUN that
@@ -28,7 +28,6 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
-      - 'ai-services/**'
       - '.github/workflows/ios-ipa.yml'
   workflow_dispatch:
     inputs:
@@ -121,7 +120,7 @@ jobs:
     env:
       EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || secrets.EXPO_PUBLIC_API_URL }}
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
       EXPO_PUBLIC_UPDATE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/update.json
       EXPO_NO_TELEMETRY: 1
       EXPO_NO_GIT_STATUS: 1
@@ -151,7 +150,7 @@ jobs:
           CERT: ${{ vars.ANDROID_CERT_SHA256 }}
         run: |
           missing=""
-          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_ANON_KEY KS KS_PASS KEY_ALIAS KEY_PASS CERT; do
+          for v in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY KS KS_PASS KEY_ALIAS KEY_PASS CERT; do
             [ -n "${!v}" ] || missing="$missing $v"
           done
           [ -z "$missing" ] || { echo "::error::Missing secrets/variables:$missing (see docs/ANDROID_RELEASES.md)"; exit 1; }

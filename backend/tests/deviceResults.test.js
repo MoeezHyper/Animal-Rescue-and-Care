@@ -37,7 +37,7 @@ test('parseDeviceField: absent / blank → undefined, bad JSON / non-object / ov
   rejects(() => d.parseDeviceField(big, 'device_result'), /too large/);
 });
 
-test('emotion: valid results pass unchanged, in Flask key order', () => {
+test('emotion: valid results pass unchanged, in a fixed key order', () => {
   for (const [sample, pet] of [[S.catEmotion(), 'cat'], [S.dogEmotion(), 'dog']]) {
     const out = d.validateEmotion(sample, pet);
     assert.deepEqual(out, sample);
@@ -91,7 +91,7 @@ test('breed: species filter, unknown breeds and forged mixed labels are rejected
   rejects(() => d.validateBreed({ ...S.dogBreed(), is_mixed: 'no' }, 'dog'), /is_mixed/);
 });
 
-test('headline label/confidence must agree with the per-label scores (as Flask builds them)', () => {
+test('headline label/confidence must agree with the per-label scores', () => {
   // Emotion: predicted emotion must be the top score, confidence its score.
   rejects(() => d.validateEmotion({ ...S.catEmotion(), emotion: 'Angry' }, 'cat'), /confidence|higher score/);
   rejects(() => d.validateEmotion({ ...S.catEmotion(), confidence: 0.99 }, 'cat'), /confidence does not match/);
@@ -119,13 +119,13 @@ test('headline label/confidence must agree with the per-label scores (as Flask b
   rejects(() => d.validateBreed({ ...m, mixed_breeds: ['Beagle', 'Persian'], mixed_label: 'Beagle / Persian mix' }, null), /same species/);
 });
 
-test('ocr: a valid /ocr/extract payload passes unchanged', () => {
+test('ocr: a valid reading passes unchanged', () => {
   const out = d.validateOcr(S.ocr());
   assert.equal(out.ok, true);
   assert.deepEqual(out.data, S.ocr());
 });
 
-test('ocr: device failures map to the runOcr() failure shape', () => {
+test('ocr: device failures become { ok: false, status, error, code, message }', () => {
   const noText = d.validateOcr({ error: 'no_text', code: 'NO_TEXT', message: 'No readable text was found in the document.' });
   assert.deepEqual(noText, { ok: false, status: 422, error: 'no_text', code: 'NO_TEXT', message: 'No readable text was found in the document.' });
   const locked = d.validateOcr({ error: 'invalid_input', message: 'This PDF is password protected. Please upload an unlocked copy.' });

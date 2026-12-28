@@ -10,7 +10,7 @@ enum ErrorCodes {
   static let pdfPassword = "E_PDF_PASSWORD"
   static let pdfEmpty = "E_PDF_EMPTY"
   static let pdfCorrupt = "E_PDF_CORRUPT"
-  /// PDF parsed but a page could not be rendered here; callers should fall back to the server.
+  /// PDF parsed but a page could not be rendered here; the file itself may be fine.
   static let pdfRender = "E_PDF_RENDER"
 }
 

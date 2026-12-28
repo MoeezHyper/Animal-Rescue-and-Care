@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Animated from "react-native-reanimated";
 import { useTheme } from "../../context/ThemeContext";
-import { aiApi, runDeviceFirst } from "../../api/index";
+import { aiApi, runDeviceScan } from "../../api/index";
 import { Badge, Button, Screen, ScreenHeader, fadeIn } from "../../ui";
 import AttachToPetSheet from "../../components/AttachToPetSheet";
 import { invalidateAICache } from "../../utils/petHealthCache";
@@ -123,11 +123,10 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
     setLinkedPet(null);
     setLoading(true);
     try {
-      // On the phone when possible: the result shows at once and the photo +
-      // result are uploaded in the background, so the scan is saved to the
-      // pet's history exactly as before. Otherwise the server analyses it.
+      // Runs on the phone: the result shows at once and the photo + result are
+      // uploaded in the background, which saves the scan to the pet's history.
       const imagePart = imageFilePart(scanAsset, "eye");
-      const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
+      const { response, deviceResult, saveError, save: queued } = await runDeviceScan({
         runOnDevice: (ondevice) => ondevice.detectEyeDisease(petType, imageUri),
         buildForm: () => {
           const formData = new FormData();
@@ -147,7 +146,7 @@ export default function EyeDiseaseDetectionScreen({ navigation, route }) {
       });
       const prediction = response ? extractPrediction(response.data) : { ...deviceResult, engine: "device" };
       if (!prediction?.disease) {
-        throw new Error("The AI service returned an unexpected response.");
+        throw new Error("The check didn't give a result. Please try again.");
       }
       if (!mountedRef.current) return;
       setUnsaved(saveError || false);

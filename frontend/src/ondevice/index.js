@@ -14,13 +14,13 @@
 //
 // Result (see results.js):
 //   { ok: true, result, engine: 'device', timings }
-//     `result` is exactly the JSON the Flask endpoint returns.
+//     `result` is the JSON the backend stores.
 //   { ok: false, code, message, userError, fallback, status?, body? }
-//     userError -> show the message (the server would reject it the same way)
-//     fallback  -> use the server upload instead
+//     userError -> the file was rejected: show the message
+//     fallback  -> this phone couldn't do it: ask the user to try again (src/api)
 //
 // Never throws. Calls are serialised (one inference at a time) and each run is
-// bounded by a time limit that turns into a fallback, so a slow device never
+// bounded by a time limit that turns into a `fallback` result, so a slow device never
 // strands a user (runner.js).
 import { AppState, Platform } from 'react-native';
 import { getCapabilities, getNative } from './native.js';

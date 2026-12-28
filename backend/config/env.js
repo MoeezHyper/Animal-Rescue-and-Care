@@ -21,9 +21,6 @@ const checkEnv = (env = process.env) => {
   if (env.SUPABASE_URL && !isHttpUrl(env.SUPABASE_URL)) {
     problems.push('SUPABASE_URL must be a full URL, e.g. https://your-project.supabase.co');
   }
-  if (env.FLASK_AI_URL && !isHttpUrl(env.FLASK_AI_URL)) {
-    problems.push('FLASK_AI_URL must be a full URL, e.g. http://localhost:5001');
-  }
   if (env.PORT && !/^\d{1,5}$/.test(String(env.PORT).trim())) {
     problems.push('PORT must be a number');
   }

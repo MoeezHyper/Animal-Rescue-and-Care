@@ -12,7 +12,7 @@ import * as DocumentPicker from "expo-document-picker";
 import Animated from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
-import { aiApi, runDeviceFirst } from "../../api/index";
+import { aiApi, runDeviceScan } from "../../api/index";
 import { Badge, Button, Card, PetFace, Screen, ScreenHeader, enter, fadeIn } from "../../ui";
 import AttachToPetSheet from "../../components/AttachToPetSheet";
 import { invalidateAICache } from "../../utils/petHealthCache";
@@ -343,12 +343,10 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
         await sleep(minGapMs - elapsed);
       }
 
-      // On the phone when possible: the result shows at once and the clip +
-      // result are uploaded in the background, so the scan is saved to history
-      // exactly as before. Otherwise the server analyses it (aiApi already
-      // retries transient network failures).
+      // Runs on the phone: the result shows at once and the clip + result are
+      // uploaded in the background, which saves the scan to the pet's history.
       const audioPart = audioFilePart(uri, name || "recording.m4a", mimeType);
-      const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
+      const { response, deviceResult, saveError, save: queued } = await runDeviceScan({
         runOnDevice: (ondevice) => ondevice.detectEmotion(petLabel, uri),
         buildForm: () => {
           const fd = new FormData();
@@ -368,7 +366,7 @@ export default function EmotionDetectionBaseScreen({ navigation, route, petType 
       });
       const prediction = response ? extractPrediction(response.data) : { ...deviceResult, engine: "device" };
       if (!prediction?.emotion) {
-        throw new Error("The AI service returned an unexpected response.");
+        throw new Error("The check didn't give a result. Please try again.");
       }
       if (!mountedRef.current) return true;
       setUnsaved(saveError || false);

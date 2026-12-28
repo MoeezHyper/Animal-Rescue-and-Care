@@ -247,7 +247,7 @@ test('inbox wording: the other side is named, my own cancellation is not shown; 
   const oid = (a) => `appointment_status:${a.id}:cancelled`;
   assert.deepEqual(o.map((i) => i.id).sort(), [byVet, byAdmin, unknown, deleted].map(oid).sort(), 'own cancellation hidden');
   const get = (list, a) => list.find((i) => i.id === oid(a));
-  assert.match(get(o, byVet).body, /^Dr\. Sara cancelled Bruno's visit on \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [AP]M\.$/);
+  assert.match(get(o, byVet).body, /^Dr\. Sara cancelled Bruno's visit on \w{3} \d{1,2} \w{3}( \d{4})?, \d{1,2}:\d{2} [AP]M\.$/);
   assert.equal(get(o, byVet).at, cancelledAt, 'dated by cancelled_at, not a later notes edit');
   assert.equal(get(o, byVet).meta.actorName, 'Sara');
   assert.equal(get(o, byVet).meta.actorRole, 'vet');

@@ -1,4 +1,4 @@
-// Rate limiting through the real app (fake Supabase, stub Flask): the global
+// Rate limiting through the real app (fake Supabase): the global
 // per-IP guard (L1), per-user classes (L3) and endpoint limiters (L4), with
 // small explicit limits. Each test uses its own client IP (X-Forwarded-For,
 // TRUST_PROXY=1) and its own users so the buckets never overlap.
@@ -296,7 +296,8 @@ test('/health?detail=1 is never limited but parallel requests share one DB check
   const rs = await Promise.all(Array.from({ length: 20 }, () => call('GET', '/health?detail=1', { ip })));
   for (const r of rs) {
     assert.strictEqual(r.status, 200);
-    assert.ok(r.body.checks && r.body.checks.database === 'ok', JSON.stringify(r.body));
+    assert.strictEqual(r.body.status, 'OK');
+    assert.deepStrictEqual(r.body.checks, { database: 'ok' });
   }
   for (let i = 0; i < 10; i++) assert.strictEqual((await call('GET', '/health?detail=1', { ip })).status, 200);
   assert.strictEqual(dbChecks(), before + 1);

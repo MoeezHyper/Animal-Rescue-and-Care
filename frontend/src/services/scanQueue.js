@@ -14,8 +14,9 @@
 //     counting it as a failed attempt, and pauses the whole queue of that user
 //     meanwhile (the server's limit is per user, not per scan);
 //   - paces uploads at least UPLOAD_MIN_GAP_MS apart while draining;
-//   - re-submits without the device result when the backend rejects it
-//     (400 INVALID_DEVICE_RESULT: the server analyses the file itself);
+//   - keeps a vet report whose reading the backend refuses (400
+//     INVALID_DEVICE_RESULT): it is sent once more as an unread report, which
+//     can be read again or filled in by hand (a refused AI result is dropped);
 //   - waits for a new sign-in after a 401, drops entries the backend refuses
 //     for good (other 4xx: pet gone, file too large, unreadable file…);
 //   - sends a client id (`client_scan_id`, the entry id) with every attempt,
@@ -45,6 +46,16 @@ export const RATE_LIMIT_MIN_WAIT_MS = 5000;
 export const RATE_LIMIT_DEFAULT_WAIT_MS = 10000;
 // Up to +20 % on top of Retry-After, so several phones don't come back in lockstep.
 export const RATE_LIMIT_JITTER = 0.2;
+
+// Shown for a scan whose result the backend refused (its own text is technical).
+const REFUSED_MESSAGE = "This result wasn't accepted. Update the app and scan again.";
+
+/** What is sent for a vet report the phone couldn't read: it is saved without details. */
+export const unreadReport = (message) => ({
+  error: 'no_text',
+  code: 'NO_TEXT',
+  message: message || "The text in this report couldn't be read.",
+});
 
 const STORAGE_PREFIX = 'scanSync:v1:';
 export const INDEX_KEY = `${STORAGE_PREFIX}index`;
@@ -90,7 +101,7 @@ const retryAfterOf = (err, data) => {
  * err.data).
  *   retry     no response (offline, timeout), 408, 429 (with retryAfterMs and
  *             rateLimited: true), 5xx
- *   resubmit  400 INVALID_DEVICE_RESULT: send again without the device result
+ *   refused   400 INVALID_DEVICE_RESULT: the result itself, not the file, was refused
  *   auth      401 (the API layer already tried a token refresh)
  *   drop      any other 4xx (403/404 pet gone, 413 too large, 400/422 bad file…)
  */
@@ -108,7 +119,7 @@ export const classifySaveError = (err) => {
     const timeout = Boolean(err?.isTimeout || err?.code === 'ECONNABORTED' || /timed? ?out|too long/i.test(message));
     return { kind: 'retry', network: true, timeout, status: null, code, message };
   }
-  if (status === 400 && code === 'INVALID_DEVICE_RESULT') return { kind: 'resubmit', network: false, status, code, message };
+  if (status === 400 && code === 'INVALID_DEVICE_RESULT') return { kind: 'refused', network: false, status, code, message };
   if (status === 401) return { kind: 'auth', network: false, status, code, message };
   if (status === 429) {
     return {
@@ -277,7 +288,7 @@ export function createScanQueue({
     return writeChain;
   };
   const stored = (e) => pick(e, [
-    'id', 'userId', 'kind', 'endpoint', 'fileField', 'fields', 'resultField', 'payload', 'sendDevice', 'file',
+    'id', 'userId', 'kind', 'endpoint', 'fileField', 'fields', 'resultField', 'payload', 'file',
     'meta', 'createdAt', 'retryFrom', 'attempts', 'nextAttemptAt', 'lastError', 'status', 'waitingForAuth', 'prepared',
   ]);
   const writeIndex = () => chain(async () => {
@@ -546,7 +557,7 @@ export function createScanQueue({
     Object.entries(e.fields || {}).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== '') form.append(k, String(v));
     });
-    if (e.sendDevice !== false && e.payload != null && e.resultField) {
+    if (e.payload != null && e.resultField) {
       form.append(e.resultField, JSON.stringify(e.payload));
     }
     form.append('client_scan_id', e.id);
@@ -602,9 +613,13 @@ export function createScanQueue({
     const lastError = {
       message: c.message, status: c.status, code: c.code, network: c.network, timeout: Boolean(c.timeout), at: now(),
     };
-    if (c.kind === 'resubmit' && cur.sendDevice !== false) {
-      log(`[scanSync] backend rejected the device result for ${cur.id}; letting the server analyse it`);
-      update(cur, { status: 'pending', sendDevice: false, nextAttemptAt: now(), lastError: null });
+    if (c.kind === 'refused') {
+      log(`[scanSync] backend refused the result of ${cur.id}: ${c.message}`);
+      if (cur.kind === 'ocr' && cur.payload && !('error' in cur.payload)) {
+        update(cur, { status: 'pending', payload: unreadReport(), nextAttemptAt: now(), lastError: null });
+        return;
+      }
+      drop(cur, 'rejected', REFUSED_MESSAGE, c.status);
       return;
     }
     if (c.kind === 'auth') {
@@ -642,7 +657,6 @@ export function createScanQueue({
       if (c.network && !c.timeout) lastProbe = -Infinity;
       return;
     }
-    // drop (or a second INVALID_DEVICE_RESULT, which can't be fixed by retrying)
     drop(cur, c.status === 413 ? 'too_large' : c.status === 403 || c.status === 404 ? 'not_found' : 'rejected', c.message, c.status);
   };
 
@@ -762,7 +776,6 @@ export function createScanQueue({
         fields: cleanFields,
         resultField,
         payload,
-        sendDevice: payload != null,
         file: { uri: file.uri, name: file.name || 'upload', type: file.type || 'application/octet-stream', size: file.size ?? null },
         meta: meta || {},
         createdAt: t,

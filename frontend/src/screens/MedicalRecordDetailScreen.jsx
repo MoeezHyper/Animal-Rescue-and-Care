@@ -20,6 +20,7 @@ import {
 } from '../utils/medicalRecords';
 import { KEYBOARD_BEHAVIOR, errorMessage, useMountedRef, useSingleFlight } from '../utils/screenHelpers';
 import { PAGE_AVOIDS_KEYBOARD } from '../ui/keyboardScroll';
+import { rereadRecord } from '../services/rereadRecord';
 import { toPendingRecord, useScanSaveStatus } from '../services/scanSync';
 import { possessive } from './ai/checks';
 
@@ -325,17 +326,19 @@ export default function MedicalRecordDetailScreen({ navigation, route }) {
     return undefined;
   });
 
+  // Downloads the report and reads it on the phone again.
   const reprocess = () => guard(async () => {
     setReprocessing(true);
     try {
-      const res = await ocrApi.reprocess(record.id);
-      if (!mounted.current) return;
-      if (res.data.record) setRecord(res.data.record);
-      if (res.data.success === false) {
-        Alert.alert("We couldn't read the text", res.data.message || res.data.ocr?.message || 'Tap Edit to fill in the details by hand.');
-      }
+      const updated = await rereadRecord(record);
+      if (mounted.current && updated) setRecord(updated);
     } catch (err) {
-      Alert.alert("Couldn't read it again", errorMessage(err));
+      if (!mounted.current) return;
+      if (err.code === 'no_text') {
+        Alert.alert("We couldn't read the text", 'No readable text was found in the report. Tap Edit to fill in the details by hand.');
+      } else {
+        Alert.alert("Couldn't read it again", errorMessage(err));
+      }
     } finally {
       if (mounted.current) setReprocessing(false);
     }

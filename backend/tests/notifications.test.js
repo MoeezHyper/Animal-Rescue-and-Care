@@ -163,7 +163,7 @@ test('appointment status: confirmed id carries the date; rescheduled + confirmed
     `appointment_status:${appt.id}:confirmed:${Date.parse(appt.appointment_date)}`,
     `appointment_status:${cancelled.id}:cancelled`,
   ]);
-  assert.match(first[0].body, /^Dr\. Sara confirmed Bruno's visit on \w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [AP]M$/);
+  assert.match(first[0].body, /^Dr\. Sara confirmed Bruno's visit on \w{3} \d{1,2} \w{3}( \d{4})?, \d{1,2}:\d{2} [AP]M$/);
   assert.equal(first[1].body.endsWith('was cancelled.'), true);
   assert.deepEqual(first[0].target, { tab: 'HomeTab', screen: 'AppointmentDetail', params: { appointmentId: appt.id } });
 

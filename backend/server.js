@@ -27,9 +27,9 @@ const server = app.listen(PORT, (err) => {
   console.log(`🌍 Environment: ${process.env.NODE_ENV || "development"}\n`);
 });
 
-// Uploads + OCR of multi-page PDFs (Flask timeout 120 s) need a generous request
-// budget; headers must still arrive promptly. keepAlive above common proxy idle
-// timeouts (60 s) avoids races on reused connections.
+// Uploads over a slow phone connection need a generous request budget; headers
+// must still arrive promptly. keepAlive above common proxy idle timeouts (60 s)
+// avoids races on reused connections.
 server.requestTimeout = 5 * 60 * 1000;
 server.headersTimeout = 65 * 1000;
 server.keepAliveTimeout = 61 * 1000;

@@ -101,9 +101,6 @@ test('rules and cache keys', () => {
   assert.equal(region.RABIES_NOT_ROUTINE.dog.has('JP'), false);
   assert.equal(region.RABIES_NOT_ROUTINE.cat.has('JP'), true);
   assert.equal(region.RABIES_NOT_ROUTINE.dog.has('PK'), false);
-  assert.equal(region.isMonthFirst('US'), true);
-  assert.equal(region.isMonthFirst('PK'), false);
-  assert.equal(region.isMonthFirst(null), false);
   // Old 4-argument notification keys are unchanged.
   assert.equal(keys.notifications('u', 'user', null, 50), 'notif:u:user:default:50');
   const v = region.regionVariant(region.resolveRegion(req({ 'x-timezone': 'Europe/London' })));

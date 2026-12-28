@@ -27,10 +27,6 @@ const RABIES_NOT_ROUTINE = {
   cat: new Set([...RABIES_FREE_CORE, 'JP', 'HK']),
 };
 
-// Scanned dates like 03/04/2026 are read month first here (4 March becomes 3 April elsewhere).
-const MONTH_FIRST_COUNTRIES = new Set(['US', 'PH']);
-const isMonthFirst = (country) => MONTH_FIRST_COUNTRIES.has(String(country || '').toUpperCase());
-
 let regionNames = null;
 const knownMemo = new Map();
 /** A two-letter code that Intl knows as a region ('GB' yes, 'XX' no). Regex only if Intl can't tell. */
@@ -170,8 +166,6 @@ module.exports = {
   DEFAULT_COUNTRY,
   DEFAULT_CURRENCY,
   RABIES_NOT_ROUTINE,
-  MONTH_FIRST_COUNTRIES,
-  isMonthFirst,
   isCountryCode,
   sanitizeRegion,
   resolveRegion,

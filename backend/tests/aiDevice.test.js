@@ -1,5 +1,6 @@
-// HTTP tests for /api/ai/* with and without an on-device result.
-// Real Express app + fake Supabase + stub Flask (tests/helpers/harness.js).
+// HTTP tests for POST /api/ai/*: the phone runs every scan and sends its
+// result (`device_result`); the server checks and stores it.
+// Real Express app + fake Supabase (tests/helpers/harness.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -17,55 +18,41 @@ const seed = () => {
     users,
     pets: [{ id: petId, owner_id: owner.id, name: 'Bruno', species: 'dog', breed: 'Unknown' }],
   });
-  h.flask.calls.length = 0;
 };
 
 test.before(async () => {
   h = await startHarness();
-  h.flask.routes['/predict/breed/dog'] = { status: 200, body: S.dogBreed() };
-  h.flask.routes['/predict/emotion/cat'] = { status: 200, body: S.catEmotion() };
-  h.flask.routes['/predict/eye-disease/cat'] = {
-    status: 422,
-    body: {
-      error: 'image_mismatch',
-      message: "This looks like a dog image. Please upload a photo of your cat's eye in the cat section.",
-      details: null,
-      code: 'IMAGE_MISMATCH',
-      detected_species: 'dog',
-      expected_species: 'cat',
-      detection_confidence: 0.91,
-    },
-  };
 });
 test.after(async () => { await h.close(); });
 test.beforeEach(seed);
 
-test('no device_result: Flask is called and its result saved unchanged (existing path)', async () => {
-  const res = await h.post('/api/ai/breed/dog', form('image', {}, { pet_id: petId }), owner);
-  assert.equal(res.status, 200);
-  assert.equal(h.flask.calls.length, 1);
-  assert.equal(h.flask.calls[0].path, '/predict/breed/dog');
-  assert.deepEqual(res.body.prediction.result, S.dogBreed());
-  assert.equal('engine' in res.body.prediction.result, false);
-  assert.equal(res.body.prediction.prediction_type, 'breed_dog');
-  assert.equal(res.body.prediction.confidence, 68.12);
-  assert.equal(h.fake.db.pets[0].breed, 'Shiba');
-});
-
-test('no device_result: Flask 4xx errors are still forwarded as before', async () => {
-  const res = await h.post('/api/ai/eye-disease/cat', form('image'), owner);
-  assert.equal(res.status, 422);
-  assert.equal(res.body.error, 'image_mismatch');
-  assert.equal(res.body.code, 'IMAGE_MISMATCH');
-  assert.equal(res.body.detected_species, 'dog');
-  assert.equal(h.fake.db.ai_predictions.length, 0);
+test('no device_result (outdated app): refused on every route, nothing stored', async () => {
+  const wav = { type: 'audio/wav', name: 'a.wav' };
+  const cases = [
+    ['/api/ai/breed', 'image'], ['/api/ai/breed/dog', 'image'], ['/api/ai/breed/cat', 'image'],
+    ['/api/ai/eye-disease', 'image'], ['/api/ai/eye-disease/dog', 'image'], ['/api/ai/eye-disease/cat', 'image'],
+    ['/api/ai/emotion', 'audio'], ['/api/ai/emotion/dog', 'audio'], ['/api/ai/emotion/cat', 'audio'],
+  ];
+  for (const [url, field] of cases) {
+    for (const extra of [{}, { device_result: '' }, { device_result: 'null' }]) {
+      const res = await h.post(url, form(field, field === 'audio' ? wav : {}, { pet_id: petId, ...extra }), owner);
+      assert.equal(res.status, 400, `${url}: ${JSON.stringify(res.body)}`);
+      assert.deepEqual(res.body, {
+        success: false,
+        error: 'device_result_required',
+        code: 'DEVICE_RESULT_REQUIRED',
+        message: 'Scans now run on your phone. Please update the app and try again.',
+      });
+    }
+  }
   assert.equal(h.fake.log.uploads.length, 0);
+  assert.equal(h.fake.db.ai_predictions.length, 0);
+  assert.equal(h.fake.db.pets[0].breed, 'Unknown');
 });
 
-test('device breed result: Flask skipped, file stored, history saved, pet breed updated', async () => {
+test('device breed result: file stored, history saved, pet breed updated', async () => {
   const res = await h.post('/api/ai/breed/dog', form('image', {}, { pet_id: petId, device_result: S.mixedDogBreed() }), owner);
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(h.flask.calls.length, 0);
   assert.deepEqual(res.body.prediction.result, { ...S.mixedDogBreed(), engine: 'device' });
   assert.equal(res.body.prediction.prediction_type, 'breed_dog');
   assert.equal(res.body.prediction.confidence, 45);
@@ -73,7 +60,7 @@ test('device breed result: Flask skipped, file stored, history saved, pet breed 
   assert.match(res.body.prediction.input_url, /breed-detection\//);
   assert.equal(h.fake.log.uploads.length, 1);
   assert.equal(h.fake.db.ai_predictions.length, 1);
-  // Mixed breeds are stored on the pet with their label, exactly like the Flask path.
+  // Mixed breeds are stored on the pet with their label.
   assert.equal(h.fake.db.pets[0].breed, 'Beagle / Pug mix');
 });
 
@@ -97,7 +84,6 @@ test('device emotion result for cat and dog routes (and the generic /emotion rou
   res = await h.post('/api/ai/emotion/cat', form('audio', { type: 'audio/vnd.wave', name: 'rec.wav' }, { device_result: S.catEmotion() }), u3);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.prediction.prediction_type, 'emotion_cat');
-  assert.equal(h.flask.calls.length, 0);
 });
 
 test('device eye-disease result is saved with the right prediction type', async () => {
@@ -106,10 +92,9 @@ test('device eye-disease result is saved with the right prediction type', async 
   assert.equal(res.body.prediction.prediction_type, 'eye_disease_dog');
   assert.equal(res.body.prediction.confidence, 91.2);
   assert.deepEqual(res.body.prediction.result, { ...S.dogEye(), engine: 'device' });
-  assert.equal(h.flask.calls.length, 0);
 });
 
-test('invalid device_result → 400 INVALID_DEVICE_RESULT, nothing stored, Flask not called', async () => {
+test('invalid device_result → 400 INVALID_DEVICE_RESULT, nothing stored', async () => {
   const cases = [
     ['/api/ai/breed/cat', 'image', S.dogBreed()], // dog breed on the cat route
     ['/api/ai/eye-disease/cat', 'image', S.dogEye()],
@@ -123,7 +108,6 @@ test('invalid device_result → 400 INVALID_DEVICE_RESULT, nothing stored, Flask
     assert.equal(res.body.code, 'INVALID_DEVICE_RESULT');
     assert.equal(res.body.error, 'invalid_device_result');
   }
-  assert.equal(h.flask.calls.length, 0);
   assert.equal(h.fake.log.uploads.length, 0);
   assert.equal(h.fake.db.ai_predictions.length, 0);
 });
@@ -136,7 +120,7 @@ test('device result still requires the file', async () => {
   assert.equal(res.body.message, 'Image required');
 });
 
-test("a pet the user can't access is not linked or updated (same as the Flask path)", async () => {
+test("a pet the user can't access is not linked or updated", async () => {
   const res = await h.post('/api/ai/breed/dog', form('image', {}, { pet_id: petId, device_result: S.dogBreed() }), other);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.prediction.pet_id, null);

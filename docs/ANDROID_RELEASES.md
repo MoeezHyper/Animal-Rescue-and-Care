@@ -60,7 +60,7 @@ GitHub → the repository → **Settings → Secrets and variables → Actions**
 | `ANDROID_KEY_ALIAS` | `animalrescue` |
 | `ANDROID_KEY_PASSWORD` | the same password (PKCS12) |
 | `EXPO_PUBLIC_SUPABASE_URL` | **already exists** (used by the iOS workflow `ios-ipa.yml`); reused as is |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | **already exists**; reused as is. Only ever the public **anon** key, never the service-role key |
+| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | the Supabase **publishable** key (`sb_publishable_...`). Never the secret key |
 
 **Variables** (tab "Variables" → New repository variable):
 
@@ -101,7 +101,7 @@ debug build. Use the emulator for development.
 
 ## 2. How releases work
 
-- **Trigger:** every push to `main`. Pushes that only touch Markdown, `docs/`, `ai-services/` or the iOS workflow
+- **Trigger:** every push to `main`. Pushes that only touch Markdown, `docs/` or the iOS workflow
   don't start it. Backend-only changes run the tests but publish nothing (the app didn't change). You can always
   start it by hand (Actions → Run workflow).
 - **Tests first:** backend `npm test`, frontend `node test-ondevice/run.js` and the notification host tests
@@ -178,5 +178,5 @@ Notes:
   starts again; raise the `1000` offset in the workflow then (the app must always see a higher versionCode).
 - **The first release build** is the first time this app is built in release mode: test the AI scans once with
   flight mode on, and the API screens online, before relying on it.
-- Anyone can download the APK from the public releases; it contains the default backend URL and the Supabase anon
+- Anyone can download the APK from the public releases; it contains the default backend URL and the Supabase publishable
   key (Row Level Security must stay on).

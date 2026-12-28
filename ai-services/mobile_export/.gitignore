@@ -1,3 +1,0 @@
-# Intermediate export artefacts (ONNX, SavedModels, ultralytics config, reports)
-build/
-__pycache__/

@@ -5,7 +5,7 @@
 // environment (AsyncStorage, file copies, upload API, timers, clock) is faked
 // here, so every scenario is deterministic:
 //   enqueue + immediate save, serialisation, retry/backoff, retryable vs
-//   non-retryable errors, INVALID_DEVICE_RESULT -> server resubmit, 401,
+//   non-retryable errors, refused results (INVALID_DEVICE_RESULT), 401,
 //   per-user isolation, idempotent retry after a timeout that actually
 //   succeeded, give-up + manual retry, persistence across an app restart
 //   (incl. a kill mid-upload), file cleanup, discard, AppState / network
@@ -283,8 +283,8 @@ module.exports = async function scanSyncSuite() {
       assert.equal(c(axiosErr(st)).kind, 'retry', `axios ${st}`);
       assert.equal(c(httpErr(st)).network, false);
     }
-    assert.equal(c(httpErr(400, { code: 'INVALID_DEVICE_RESULT', message: 'Invalid device_result: x' })).kind, 'resubmit');
-    assert.equal(c(axiosErr(400, { code: 'INVALID_DEVICE_RESULT' })).kind, 'resubmit');
+    assert.equal(c(httpErr(400, { code: 'INVALID_DEVICE_RESULT', message: 'Invalid device_result: x' })).kind, 'refused');
+    assert.equal(c(axiosErr(400, { code: 'INVALID_DEVICE_RESULT' })).kind, 'refused');
     assert.equal(c(httpErr(401)).kind, 'auth');
     assert.equal(c(axiosErr(401)).kind, 'auth');
     for (const st of [400, 403, 404, 413, 422]) {
@@ -310,38 +310,53 @@ module.exports = async function scanSyncSuite() {
     assert.equal(w.calls.length, 2);
   });
 
-  await t('400 INVALID_DEVICE_RESULT -> re-submitted at once WITHOUT the device result (server analyses it)', async () => {
+  const refusal = () => { throw httpErr(400, { error: 'invalid_device_result', code: 'INVALID_DEVICE_RESULT', message: 'Invalid device_result: breed' }); };
+  await t('400 INVALID_DEVICE_RESULT on an AI scan -> dropped with a plain message, never sent without its result', async () => {
     const w = makeWorld(Q);
     w.q.setUser('user-a');
-    w.script.push(() => { throw httpErr(400, { error: 'invalid_device_result', code: 'INVALID_DEVICE_RESULT', message: 'bad' }); });
-    w.script.push(() => ({ data: { success: true, prediction: { id: 'server-row', result: { breed: 'Pug' } } } }));
+    w.script.push(refusal);
     const r = w.enqueueBreed();
     await w.tick(0);
-    assert.equal(w.calls.length, 2);
+    const o = await r.promise;
+    assert.equal(o.status, 'dropped');
+    assert.equal(o.reason, 'rejected');
+    assert.match(o.message, /Update the app and scan again/);
+    await w.tick(600000);
+    assert.equal(w.calls.length, 1);
     assert.ok(w.calls[0].form.get('device_result'));
-    assert.equal(w.calls[1].form.get('device_result'), undefined);
+  });
+
+  await t('400 INVALID_DEVICE_RESULT on a vet report -> sent once more as an unread report, so it is still saved', async () => {
+    const enqueue = (w) => w.q.enqueue({
+      kind: 'ocr', endpoint: 'ocr/upload', fileField: 'document', resultField: 'device_ocr',
+      file: { uri: 'file:///cache/doc.pdf', name: 'r.pdf', type: 'application/pdf' }, fields: { pet_id: 'pet-1' },
+      payload: { text: 'x', structured: {}, summary: 's' },
+    });
+    const w = makeWorld(Q);
+    w.q.setUser('user-a');
+    w.script.push(refusal);
+    w.script.push(() => ({ data: { success: true, record: { id: 'rec-1' } } }));
+    const r = enqueue(w);
+    await w.tick(0);
+    await w.tick(5000);
+    assert.equal(w.calls.length, 2);
+    assert.deepEqual(JSON.parse(w.calls[1].form.get('device_ocr')), Q.unreadReport());
     assert.equal(w.calls[1].form.get('client_scan_id'), r.id, 'still idempotent');
     assert.equal(w.calls[1].form.get('pet_id'), 'pet-1');
     const o = await r.promise;
     assert.equal(o.status, 'saved');
-    assert.equal(o.data.prediction.id, 'server-row');
-  });
+    assert.equal(o.data.record.id, 'rec-1');
 
-  await t('the server resubmit failing with a user error (422) is dropped; a 5xx on it is retried', async () => {
-    const w = makeWorld(Q);
-    w.q.setUser('user-a');
-    w.script.push(() => { throw httpErr(400, { code: 'INVALID_DEVICE_RESULT' }); });
-    w.script.push(() => { throw httpErr(503); });
-    w.script.push(() => { throw httpErr(422, { error: 'image_mismatch', code: 'IMAGE_MISMATCH', message: 'Not a dog' }); });
-    const r = w.enqueueBreed();
-    await w.tick(0);
-    assert.equal(w.q.get(r.id).sendDevice, false);
-    await w.tick(5000);
-    const o = await r.promise;
-    assert.equal(o.status, 'dropped');
-    assert.equal(o.message, 'Not a dog');
-    assert.equal(w.calls.length, 3);
-    assert.equal(w.calls[2].form.get('device_result'), undefined);
+    // Refused again: dropped, no loop.
+    const w2 = makeWorld(Q);
+    w2.q.setUser('user-a');
+    w2.script.push(refusal);
+    w2.script.push(refusal);
+    const r2 = enqueue(w2);
+    await w2.tick(0);
+    await w2.tick(600000);
+    assert.equal((await r2.promise).status, 'dropped');
+    assert.equal(w2.calls.length, 2);
   });
 
   await t('403/404 (pet gone) and 413 are dropped with a reason; the copied file is deleted', async () => {

@@ -1,41 +1,18 @@
-// Test harness: the real Express app with a fake Supabase client and a stub
-// Flask AI service on localhost. Nothing touches a real database or model.
+// Test harness: the real Express app with a fake Supabase client. Nothing
+// touches a real database, and the server runs no AI models itself.
 //
 //   const h = await startHarness();   // in before()
 //   await h.post('/api/ai/breed/dog', form, user);
-//   h.flask.calls                      // requests the stub Flask received
 //   await h.close();                   // in after()
-const http = require('http');
 const path = require('path');
 const { createFake } = require('./fakeSupabase');
 
 const BACKEND = path.resolve(__dirname, '..', '..');
 
-/** Stub Flask: answers each path from `routes` ({ status, body }) and records calls. */
-const startFlaskStub = () =>
-  new Promise((resolve) => {
-    const calls = [];
-    const routes = {};
-    const server = http.createServer((req, res) => {
-      const chunks = [];
-      req.on('data', (c) => chunks.push(c));
-      req.on('end', () => {
-        calls.push({ path: req.url, bytes: Buffer.concat(chunks).length });
-        const route = routes[req.url] || { status: 500, body: { error: 'inference_failed', message: 'no stub', code: 'INFERENCE_FAILED' } };
-        res.writeHead(route.status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(route.body));
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve({ server, calls, routes, port: server.address().port }));
-  });
-
 const startHarness = async () => {
-  const flask = await startFlaskStub();
-
   process.env.NODE_ENV = 'test';
   process.env.SUPABASE_URL = 'https://fake.supabase.co';
   process.env.SUPABASE_SERVICE_KEY = 'test-key';
-  process.env.FLASK_AI_URL = `http://127.0.0.1:${flask.port}`;
   // The fake tokens are "tok-<id>", not JWTs; the rate-limit tests turn this back on.
   process.env.AUTH_JWT_PRECHECK ??= '0';
   // Functional tests must never depend on the rate limits (the rate-limit
@@ -92,10 +69,9 @@ const startHarness = async () => {
 
   const close = async () => {
     await new Promise((r) => server.close(r));
-    await new Promise((r) => flask.server.close(r));
   };
 
-  return { fake, flask, post, get, patch, put, send, base, close };
+  return { fake, post, get, patch, put, send, base, close };
 };
 
 /** FormData with one file part plus text fields. */

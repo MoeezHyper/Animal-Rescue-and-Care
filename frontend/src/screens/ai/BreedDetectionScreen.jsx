@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Alert } from "react-native";
 import { useTheme } from "../../context/ThemeContext";
-import { aiApi, runDeviceFirst } from "../../api/index";
+import { aiApi, runDeviceScan } from "../../api/index";
 import { Badge, Button, PetFace, Screen, ScreenHeader } from "../../ui";
 import AttachToPetSheet from "../../components/AttachToPetSheet";
 import { invalidatePetsCache, invalidateAICache } from "../../utils/petHealthCache";
@@ -116,11 +116,10 @@ export default function BreedDetectionScreen({ navigation, route }) {
     setLinkedPet(null);
     setLoading(true);
     try {
-      // On the phone when possible: the result shows at once and the photo +
-      // result are uploaded in the background, so the scan is saved (and the
-      // pet's breed updated) exactly as before. Otherwise the server analyses it.
+      // Runs on the phone: the result shows at once and the photo + result are
+      // uploaded in the background, which saves the scan and updates the pet's breed.
       const imagePart = imageFilePart(scanAsset, "pet");
-      const { response, deviceResult, saveError, save: queued } = await runDeviceFirst({
+      const { response, deviceResult, saveError, save: queued } = await runDeviceScan({
         runOnDevice: (ondevice) => ondevice.detectBreed(petType, imageUri),
         buildForm: () => {
           const formData = new FormData();
@@ -140,7 +139,7 @@ export default function BreedDetectionScreen({ navigation, route }) {
       });
       const data = response ? extractPrediction(response.data) : { ...deviceResult, engine: "device" };
       if (!data?.breed) {
-        throw new Error("The AI service returned an unexpected response.");
+        throw new Error("The check didn't give a result. Please try again.");
       }
       // New scan saved, and the backend copies the breed onto the pet record -
       // drop both caches so Dashboard / Pet Detail / Nutrition pick it up.

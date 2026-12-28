@@ -11,7 +11,7 @@
 --
 -- Access model: the Express backend talks to the database with the
 -- service_role key, which bypasses RLS. RLS is enabled on every table with NO
--- policies, so the public anon key can read or write nothing directly.
+-- policies, so the public publishable key can read or write nothing directly.
 -- =============================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";

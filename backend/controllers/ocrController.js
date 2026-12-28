@@ -1,22 +1,16 @@
-const axios = require('axios');
 const supabase = require('../config/supabase');
 const { uploadFile, removeStoredFile } = require('../utils/storageUpload');
 const { storagePathFromUrl } = require('../utils/storagePath');
 const { canAccessPet, requirePetAccess, pick } = require('../utils/access');
 const { handleError } = require('../utils/http');
 const { isUuid, isValidDate, cleanText } = require('../utils/validation');
-const flask = require('../services/flaskClient');
 const device = require('../utils/deviceResults');
 const clientScan = require('../utils/clientScan');
-const { knownCountry, isMonthFirst } = require('../utils/region');
-
-const OCR_TIMEOUT_MS = 120000; // multi-page PDFs can take a while on CPU
-const DOWNLOAD_TIMEOUT_MS = 30000;
-const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 const RECORD_SELECT = '*, pet:pets(id, name, species, breed)';
-// Flask errors that mean the file itself is unusable (don't store it).
-const INVALID_FILE_ERRORS = ['invalid_input', 'empty_file', 'no_file', 'upload_too_large'];
+// The phone could not open the file at all, e.g. a locked PDF (don't store it).
+const INVALID_FILE_ERROR = 'invalid_input';
+const UPDATE_APP_MESSAGE = 'Reports are now read on your phone. Please update the app and try again.';
 
 // FormData sends missing values as "null"/"undefined" strings.
 const normalizeId = (raw) => {
@@ -25,55 +19,7 @@ const normalizeId = (raw) => {
   return isUuid(value) ? value : null;
 };
 
-/**
- * Send a document to the Flask OCR service. Returns { ok: true, data } or
- * { ok: false, status, error, code, message }. Never throws.
- * opts.dateOrder 'mdy' reads 03/04/2026 as 4 March (US); anything else keeps
- * the default day-first reading and sends no extra field.
- */
-const runOcr = async (buffer, mimetype, filename, { dateOrder } = {}) => {
-  let err;
-  try {
-    const data = await flask.postFile('/ocr/extract', buffer, {
-      mimetype,
-      filename: filename || 'document',
-      timeout: OCR_TIMEOUT_MS,
-      ...(dateOrder === 'mdy' ? { fields: { date_order: 'mdy' } } : {}),
-    });
-    return { ok: true, data: data && typeof data === 'object' ? data : {} };
-  } catch (e) {
-    err = e;
-  }
-  const data = err?.response?.data;
-  if (data && typeof data === 'object' && data.error) {
-    return {
-      ok: false,
-      status: err.response.status,
-      error: data.error,
-      code: data.code || String(data.error).toUpperCase(),
-      message: data.message || 'OCR failed.',
-    };
-  }
-  if (flask.isTimeout(err)) {
-    return {
-      ok: false,
-      status: 504,
-      error: 'inference_timeout',
-      code: 'INFERENCE_TIMEOUT',
-      message: 'Text extraction timed out. You can retry later.',
-    };
-  }
-  console.error('OCR service call failed:', err?.code || err?.response?.status || '', err?.message);
-  return {
-    ok: false,
-    status: flask.isUnreachable(err) ? 503 : 502,
-    error: 'ai_service_unavailable',
-    code: 'AI_SERVICE_UNAVAILABLE',
-    message: 'Text extraction service is unavailable. You can retry later.',
-  };
-};
-
-// OCR done on the phone is marked engine:'device' (server OCR carries no engine key).
+// Readings are marked engine:'device' (old records read by a server have no engine).
 const engineMark = (ocr) => (ocr.engine ? { engine: ocr.engine } : {});
 
 /** Map an OCR result to the medical_records columns it fills. */
@@ -143,10 +89,10 @@ const loadRecord = async (id, user, res, { write = false } = {}) => {
 };
 
 /**
- * OCR the app already ran on the phone: optional multipart text field
- * `device_ocr` (JSON) holding the /ocr/extract payload, or a device failure
- * { error: 'no_text' | 'invalid_input', message }. Returns undefined when
- * absent, otherwise the same { ok, ... } shape runOcr() returns.
+ * The report as read on the phone: text field `device_ocr` (JSON) holding the
+ * reading, or a failure { error: 'no_text' | 'invalid_input', message }.
+ * Returns undefined when absent, otherwise { ok: true, data, engine } or
+ * { ok: false, status, error, code, message }.
  * Throws DeviceResultError when invalid.
  */
 const readDeviceOcr = (req) => {
@@ -169,9 +115,6 @@ const ocrInfoFromRecord = (record) => {
 };
 
 /** The user's record uploaded earlier with this client_scan_id, or null. */
-/** Date order for scanned dates: 'mdy' only where the viewer's country writes month first. */
-const ocrDateOrder = (req) => (isMonthFirst(knownCountry(req)) ? 'mdy' : 'dmy');
-
 const findRecordByClientScanId = async (userId, clientScanId) => {
   const { data, error } = await supabase.from('medical_records')
     .select(RECORD_SELECT)
@@ -183,23 +126,36 @@ const findRecordByClientScanId = async (userId, clientScanId) => {
   return data?.[0] || null;
 };
 
-// POST /api/ocr/upload - upload a vet report (image/PDF), OCR it, save the record.
-// With `device_ocr` the Flask call is skipped and the phone's OCR is stored.
+/**
+ * readDeviceOcr() for a request handler: answers 400 and returns null when the
+ * reading is missing (an outdated app) or invalid.
+ */
+const requireDeviceOcr = (req, res) => {
+  let ocr;
+  try {
+    ocr = readDeviceOcr(req);
+  } catch (err) {
+    if (!(err instanceof device.DeviceResultError)) throw err;
+    res.status(400).json(device.invalidDeviceBody('device_ocr', err));
+    return null;
+  }
+  if (!ocr) {
+    res.status(400).json(device.missingDeviceBody(UPDATE_APP_MESSAGE));
+    return null;
+  }
+  return ocr;
+};
+
+// POST /api/ocr/upload - save a vet report (image/PDF) with the reading the
+// phone made of it (`device_ocr`).
 // An optional `client_scan_id` (UUID) makes the upload idempotent per user:
 // re-sending it returns the record saved the first time (utils/clientScan.js).
 const uploadRecord = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: 'No file uploaded' });
 
-    let deviceOcr;
-    try {
-      deviceOcr = readDeviceOcr(req);
-    } catch (err) {
-      if (err instanceof device.DeviceResultError) {
-        return res.status(400).json(device.invalidDeviceBody('device_ocr', err));
-      }
-      throw err;
-    }
+    const deviceOcr = requireDeviceOcr(req, res);
+    if (!deviceOcr) return undefined;
 
     let clientScanId;
     try {
@@ -224,7 +180,7 @@ const uploadRecord = async (req, res) => {
   }
 };
 
-const saveUploadedRecord = async (req, res, deviceOcr, clientScanId) => {
+const saveUploadedRecord = async (req, res, ocr, clientScanId) => {
   const pet_id = normalizeId(req.body?.pet_id);
   if (pet_id && !(await requirePetAccess(pet_id, req.user, res))) return undefined;
 
@@ -233,14 +189,11 @@ const saveUploadedRecord = async (req, res, deviceOcr, clientScanId) => {
     return res.status(400).json({ success: false, message: 'visit_date must be YYYY-MM-DD' });
   }
 
-  // OCR first, so an unreadable/corrupt file is rejected without being stored.
-  const ocr = deviceOcr || await runOcr(req.file.buffer, req.file.mimetype, req.file.originalname, { dateOrder: ocrDateOrder(req) });
-  if (!ocr.ok && INVALID_FILE_ERRORS.includes(ocr.error)) {
-    return res.status(ocr.status === 413 ? 413 : 400).json({
+  if (!ocr.ok && ocr.error === INVALID_FILE_ERROR) {
+    return res.status(400).json({
       success: false, error: ocr.error, code: ocr.code, message: ocr.message,
     });
   }
-  if (!ocr.ok) console.warn('OCR failed, saving record for retry:', ocr.code, ocr.message);
 
   const cloudResult = await uploadFile(req.file.buffer, 'medical-records', req.file.mimetype);
 
@@ -399,35 +352,19 @@ const updateRecord = async (req, res) => {
   }
 };
 
-/** Only fetch documents from our own Supabase Storage (no arbitrary URLs / SSRF). */
-const isOwnStorageUrl = (url) => {
-  const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-  return Boolean(base) && typeof url === 'string' && url.startsWith(`${base}/storage/v1/object/`);
-};
-
-// POST /api/ocr/record/:id/reprocess - re-run OCR on the stored document.
+// POST /api/ocr/record/:id/reprocess - replace the reading of a stored report.
+// The phone downloads the document, reads it again and sends `device_ocr`
+// (the same JSON text field as on upload).
 const reprocessRecord = async (req, res) => {
   try {
     const record = await loadRecord(req.params.id, req.user, res, { write: true });
     if (!record) return;
-    if (!isOwnStorageUrl(record.document_url)) {
+    if (!record.document_url) {
       return res.status(400).json({ success: false, message: 'Original document is not available for reprocessing' });
     }
+    const ocr = requireDeviceOcr(req, res);
+    if (!ocr) return;
 
-    let fileRes;
-    try {
-      fileRes = await axios.get(record.document_url, {
-        responseType: 'arraybuffer', timeout: DOWNLOAD_TIMEOUT_MS, maxContentLength: MAX_DOWNLOAD_BYTES,
-      });
-    } catch (dlErr) {
-      console.error('OCR reprocess download failed:', dlErr.code || dlErr.response?.status || '', dlErr.message);
-      return res.status(502).json({ success: false, message: 'Could not download the original document' });
-    }
-    const buffer = Buffer.from(fileRes.data);
-    const mimetype = record.file_type || String(fileRes.headers['content-type'] || 'application/octet-stream').split(';')[0];
-    const ext = mimetype === 'application/pdf' ? 'pdf' : (mimetype.split('/')[1] || 'bin');
-
-    const ocr = await runOcr(buffer, mimetype, `document.${ext}`, { dateOrder: ocrDateOrder(req) });
     const updates = { ...ocrFields(ocr), updated_at: new Date().toISOString() };
     // Keep the upload's client_scan_id (idempotent retries) across a re-scan.
     const keptScanId = record.structured_data?._meta?.client_scan_id;
@@ -473,5 +410,5 @@ module.exports = {
   reprocessRecord,
   deleteRecord,
   // exported for tests
-  _internal: { runOcr, ocrDateOrder, prefill, isValidDate, storagePathFromUrl, isOwnStorageUrl, ocrFields, ocrInfo, ocrInfoFromRecord },
+  _internal: { prefill, isValidDate, storagePathFromUrl, ocrFields, ocrInfo, ocrInfoFromRecord },
 };

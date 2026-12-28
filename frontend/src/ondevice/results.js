@@ -3,32 +3,27 @@
 //   { ok: true,  result, engine: 'device', timings }
 //   { ok: false, code, message, userError, fallback, status?, body? }
 //
-// userError: the input itself was rejected exactly as the server would reject
-//   it (wrong species, no pet, password PDF, no text, ...). The screen shows
-//   the message and must NOT retry on the server.
+// userError: the input itself was rejected (wrong species, no pet, password
+//   PDF, no text, ...). The screen shows the message.
 // fallback:  the device could not do the job (module missing, model failed to
-//   load, decoder limitation, timeout, bug). The caller should transparently
-//   use the existing server upload instead.
-// status/body: for user errors, the HTTP status and the JSON body Flask would
-//   have answered with ({error, message, details, code, ...extra}), so the
-//   screens can render the same error UI the backend path produces.
+//   load, decoder limitation, timeout, bug). There is no server that could do
+//   it instead: src/api asks the user to try again.
+// status/body: for user errors, an HTTP-like status and the JSON body
+//   {error, message, details, code, ...extra}, which the screens render.
 import { sortKeysDeep } from './pyCompat.js';
 
-/** Successful on-device prediction. `result` gets Flask's key order. */
+/** Successful on-device prediction. `result` gets a fixed (sorted) key order. */
 export function okResult(result, timings) {
   return { ok: true, result: sortKeysDeep(result), engine: 'device', timings: timings || {} };
 }
 
-/**
- * A rejection the server would also produce. Mirrors app.py error_payload():
- * {error, message, details, code, **extra}.
- */
+/** The file was rejected. Body: {error, message, details, code, ...extra}. */
 export function userErrorResult(status, error, message, code, extra) {
   const body = sortKeysDeep({ error, message, details: null, code, ...(extra || {}) });
   return { ok: false, code, message, userError: true, fallback: false, status, body };
 }
 
-/** The device cannot answer; use the server path. */
+/** The device could not finish the job. */
 export function fallbackResult(code, message, cause) {
   const out = { ok: false, code, message, userError: false, fallback: true };
   if (cause !== undefined) out.cause = cause instanceof Error ? cause.message : String(cause);

@@ -1,5 +1,5 @@
-// Flask-shaped AI results (same fields, labels and messages app.py returns),
-// used both as stub Flask responses and as on-device results.
+// AI results as the app sends them from the phone (same fields, labels and
+// messages as the original models in ai-services/app.py).
 
 const catEmotion = () => ({
   emotion: 'Happy',

@@ -1,6 +1,6 @@
 // HTTP tests for the pet species guard on AI scans and for
 // PATCH /api/ai/predictions/:id (add a quick check to a pet).
-// Real Express app + fake Supabase + stub Flask (tests/helpers/harness.js).
+// Real Express app + fake Supabase (tests/helpers/harness.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -32,14 +32,12 @@ const newRow = (user, extra = {}) => ({
 
 const seed = ({ users = [], pets = [], ai_predictions = [] }) => {
   h.fake.reset({ users, pets, ai_predictions });
-  h.flask.calls.length = 0;
 };
 
 const MISMATCH = /doesn't match Misu's species, so it was saved as a quick check/;
 
 test.before(async () => {
   h = await startHarness();
-  h.flask.routes['/predict/breed/dog'] = { status: 200, body: S.dogBreed() };
 });
 test.after(async () => { await h.close(); });
 
@@ -96,19 +94,6 @@ test('species is compared trimmed and case-insensitive', async () => {
   assert.equal(res.body.warning, undefined);
 });
 
-test('server path (Flask) applies the same guard', async () => {
-  const user = newUser();
-  const pet = newPet(user, { name: 'Misu', species: 'cat', breed: 'Korat' });
-  seed({ users: [user], pets: [pet] });
-  const res = await h.post('/api/ai/breed/dog', form('image', {}, { pet_id: pet.id }), user);
-  assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(h.flask.calls.length, 1);
-  assert.equal(h.flask.calls[0].path, '/predict/breed/dog');
-  assert.equal(res.body.prediction.pet_id, null);
-  assert.match(res.body.warning, MISMATCH);
-  assert.equal(h.fake.db.pets[0].breed, 'Korat');
-});
-
 test('generic /breed: a Dog result on a cat pet is a quick check and the breed is untouched', async () => {
   const user = newUser();
   const pet = newPet(user, { name: 'Misu', species: 'cat', breed: 'Korat' });
@@ -121,25 +106,15 @@ test('generic /breed: a Dog result on a cat pet is a quick check and the breed i
   assert.equal(h.fake.db.ai_predictions[0].pet_id, null);
 });
 
-test('generic /breed (Flask): same guard; a matching species still links and updates the breed', async () => {
+test('generic /breed: a matching species still links and updates the breed', async () => {
   const user = newUser();
-  const cat = newPet(user, { name: 'Misu', species: 'cat', breed: 'Korat' });
   const dog = newPet(user, { name: 'Rex', species: 'dog', breed: 'Unknown' });
-  seed({ users: [user], pets: [cat, dog] });
-  h.flask.routes['/predict/breed'] = { status: 200, body: S.dogBreed() };
-
-  let res = await h.post('/api/ai/breed', form('image', {}, { pet_id: cat.id }), user);
-  assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(h.flask.calls[0].path, '/predict/breed');
-  assert.equal(res.body.prediction.pet_id, null);
-  assert.match(res.body.warning, MISMATCH);
-  assert.equal(h.fake.db.pets[0].breed, 'Korat');
-
-  res = await h.post('/api/ai/breed', form('image', {}, { pet_id: dog.id }), user);
+  seed({ users: [user], pets: [dog] });
+  const res = await h.post('/api/ai/breed', form('image', {}, { pet_id: dog.id, device_result: S.dogBreed() }), user);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.prediction.pet_id, dog.id);
   assert.equal(res.body.warning, undefined);
-  assert.equal(h.fake.db.pets[1].breed, 'Shiba');
+  assert.equal(h.fake.db.pets[0].breed, 'Shiba');
 });
 
 // ─── PATCH /api/ai/predictions/:id ───────────────────────────────────────────

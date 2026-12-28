@@ -296,14 +296,14 @@ module.exports = async function selftestSuite() {
 
   // OCR end to end: the recorded ML Kit / PdfBox output that make_expected.py
   // parsed with app.py, fed through runDocument with a mocked native module.
-  const recDir = path.join(FRONTEND, '..', 'ai-services', 'mobile_export', 'ocr_recordings');
+  const recDir = path.join(FRONTEND, 'test-ondevice', 'fixtures', 'ocr_recordings');
   const ocrCases = expected.cases.filter((c) => c.call.fn === 'extractDocument');
   if (!fs.existsSync(recDir)) {
-    s.skip('OCR replay', 'ai-services/mobile_export/ocr_recordings missing');
+    s.skip('OCR replay', 'test-ondevice/fixtures/ocr_recordings missing');
   } else {
     const { runDocument } = await importSrc('ocr/document.js');
     for (const entry of ocrCases) {
-      const recs = (entry.expectedSource || []).map((src) => readJson(path.join(FRONTEND, '..', src.recording)));
+      const recs = (entry.expectedSource || []).map((src) => readJson(path.join(recDir, path.basename(src.recording))));
       const textRec = recs.find((r) => Array.isArray(r.pages));
       const imageRecs = recs.filter((r) => Array.isArray(r.lines));
       let next = 0;

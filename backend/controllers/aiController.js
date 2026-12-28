@@ -4,12 +4,10 @@ const { canAccessPet } = require("../utils/access");
 const cache = require("../utils/cache");
 const { handleError } = require("../utils/http");
 const { isUuid } = require("../utils/validation");
-const flask = require("../services/flaskClient");
 const device = require("../utils/deviceResults");
 const clientScan = require("../utils/clientScan");
 
 const AI_TTL = 60; // 1 minute
-const INFERENCE_TIMEOUT_MS = 60000;
 const HISTORY_LIMIT = 500;
 
 const PREDICTION_TYPES = [
@@ -65,7 +63,7 @@ const speciesMismatchWarning = (pet) =>
 /**
  * Resolve the pet a prediction should be attached to. Only pets the user may
  * access (owner, admin, or vet with an appointment) are linked; otherwise the
- * prediction is still produced but saved without a pet.
+ * prediction is saved without a pet.
  * With a `species` ("cat"/"dog") the pet must not be saved as another species:
  * a dog scan never lands on a cat (and never writes a dog breed onto it).
  * Pets with no species stored are allowed.
@@ -96,7 +94,7 @@ const resolvePetId = async (rawPetId, user, species = null) => {
   return { petId: null, warning: speciesMismatchWarning(pet), mismatch: true };
 };
 
-// Flask returns confidence on a 0–1 scale. Convert to a 0–100 percentage for
+// Scan results carry confidence on a 0–1 scale. Convert to a 0–100 percentage for
 // the DECIMAL(5,2) column, never producing NaN.
 const toPercent = (value) => {
   const n = Number(value);
@@ -131,98 +129,9 @@ const savePrediction = async (payload) => {
   return { data, error: null };
 };
 
-
-// Generic function to call Flask AI (retries once on connection errors).
-const callFlaskAI = (endpoint, fileBuffer, mimetype, originalname) =>
-  flask.postFile(endpoint, fileBuffer, {
-    mimetype,
-    filename: originalname || "upload",
-    timeout: INFERENCE_TIMEOUT_MS,
-  });
-
-// Errors caused by the user's input. Flask's structured payload
-// ({ error, code, message, detected_species, ... }) is forwarded unchanged.
-const USER_INPUT_ERROR_STATUS = {
-  audio_mismatch: 422,
-  image_mismatch: 422,
-  species_mismatch: 422,
-  no_detection: 422,
-  low_confidence: 422,
-  invalid_input: 400,
-  empty_file: 400,
-  no_file: 400,
-  upload_too_large: 413,
-};
-
 /**
- * Map an axios error from Flask to { status, body } for the client.
- * Each Flask error code is forwarded as-is (previously every 422 was labelled
- * audio_mismatch, which broke the image endpoints).
- */
-const extractFlaskError = (err) => {
-  const data = err?.response?.data;
-  if (data && typeof data === "object") {
-    const errCode = data.error;
-    const { http_status: _ignored, ...rest } = data;
-
-    if (errCode && USER_INPUT_ERROR_STATUS[errCode]) {
-      return {
-        status: USER_INPUT_ERROR_STATUS[errCode],
-        body: {
-          success: false,
-          ...rest,
-          error: errCode,
-          code: data.code || errCode.toUpperCase(),
-          message: data.message || "The uploaded file could not be analysed.",
-        },
-      };
-    }
-
-    const upstream = err.response.status;
-    if (upstream >= 500) console.error("AI service error:", upstream, errCode || "", data.message || "");
-    return {
-      status: upstream === 504 ? 504 : upstream >= 500 ? 502 : upstream || 502,
-      body: {
-        success: false,
-        error: errCode || "ai_service_error",
-        code: data.code || "AI_SERVICE_ERROR",
-        message:
-          upstream === 504
-            ? "AI analysis timed out. Please try again with a shorter or clearer file."
-            : data.message || "AI service error",
-      },
-    };
-  }
-
-  if (flask.isTimeout(err)) {
-    return {
-      status: 504,
-      body: {
-        success: false,
-        error: "inference_timeout",
-        code: "INFERENCE_TIMEOUT",
-        message: "AI service timed out while processing the file. Please try again.",
-      },
-    };
-  }
-
-  // Not reachable (service down / wrong FLASK_AI_URL) → 503; anything else
-  // (malformed response, unexpected failure) → 502. Details stay in the log.
-  console.error("AI service call failed:", err?.code || err?.response?.status || "", err?.message);
-  return {
-    status: flask.isUnreachable(err) ? 503 : 502,
-    body: {
-      success: false,
-      error: "ai_service_unavailable",
-      code: "AI_SERVICE_UNAVAILABLE",
-      message: "AI service unavailable. Please try again later.",
-    },
-  };
-};
-
-/**
- * A result the app already computed on the phone: optional multipart text
- * field `device_result` (JSON). Returns undefined when absent, otherwise the
+ * The result the app computed on the phone: multipart text field
+ * `device_result` (JSON). Returns undefined when absent, otherwise the
  * validated result marked engine:'device'. Throws DeviceResultError if invalid.
  */
 const readDeviceResult = (req, validateDevice) => {
@@ -231,11 +140,8 @@ const readDeviceResult = (req, validateDevice) => {
 };
 
 /**
- * Shared flow: validate → run inference → store the input file → save history.
- * The file is only uploaded to storage after a successful prediction, so
- * rejected uploads (wrong species, no detection, corrupt file) aren't stored.
- * With a valid `device_result` the Flask call is skipped and that result is
- * stored instead; storage, history and afterSave behave exactly the same.
+ * Shared flow: validate the phone's result → store the input file → save history.
+ * Scans run on the phone only: a request without `device_result` is refused.
  * An optional `client_scan_id` (UUID) makes the upload idempotent per user:
  * re-sending it returns the row saved the first time (utils/clientScan.js).
  */
@@ -255,6 +161,11 @@ const runPrediction = async (req, res, opts) => {
       }
       throw err;
     }
+    if (result === undefined) {
+      return res.status(400).json(device.missingDeviceBody(
+        "Scans now run on your phone. Please update the app and try again.",
+      ));
+    }
 
     let clientScanId;
     try {
@@ -266,14 +177,14 @@ const runPrediction = async (req, res, opts) => {
       throw err;
     }
 
-    if (!clientScanId) return await predictAndSave(req, res, opts, result, null);
+    if (!clientScanId) return await saveScan(req, res, opts, result, null);
 
     // A retry of an upload that already went through: answer with the saved
-    // row (no second inference, file upload, history row or breed update).
+    // row (no second file upload, history row or breed update).
     return await clientScan.withScanLock(`ai:${req.user.id}:${clientScanId}`, async () => {
       const existing = await findPredictionByClientScanId(req.user.id, clientScanId);
       if (existing) return res.json({ success: true, prediction: existing, duplicate: true });
-      return predictAndSave(req, res, opts, result, clientScanId);
+      return saveScan(req, res, opts, result, clientScanId);
     });
   } catch (err) {
     handleError(res, err, `runPrediction(${opts.predictionType})`);
@@ -293,24 +204,10 @@ const findPredictionByClientScanId = async (userId, clientScanId) => {
   return data?.[0] || null;
 };
 
-/** Inference (unless the phone already did it) → store the file → save history. */
-const predictAndSave = async (req, res, { endpoint, folder, predictionType, afterSave, species }, deviceResult, clientScanId) => {
+/** Store the scanned file and save the phone's result to the user's history. */
+const saveScan = async (req, res, { folder, predictionType, afterSave, species }, deviceResult, clientScanId) => {
   let result = deviceResult;
   let { petId, warning: petWarning } = await resolvePetId(req.body?.pet_id, req.user, species || null);
-
-  if (result === undefined) {
-    try {
-      result = await callFlaskAI(
-        endpoint,
-        req.file.buffer,
-        req.file.mimetype,
-        req.file.originalname,
-      );
-    } catch (flaskErr) {
-      const { status, body } = extractFlaskError(flaskErr);
-      return res.status(status).json(body);
-    }
-  }
 
   // Endpoints with no species up front (the generic /breed) check the species
   // the result names, so a dog result never lands on a cat or writes its breed.
@@ -377,7 +274,6 @@ const predictAndSave = async (req, res, { endpoint, folder, predictionType, afte
 // ─── Emotion Detection ────────────────────────────────────────────────────────
 const detectEmotionByType = (req, res, petType) =>
   runPrediction(req, res, {
-    endpoint: `/predict/emotion/${petType}`,
     folder: "audio",
     predictionType: petType === "dog" ? "emotion_dog" : "emotion_cat",
     fileLabel: "Audio file",
@@ -402,7 +298,6 @@ const detectDogEmotion = async (req, res) => {
 // ─── Eye Disease Detection ────────────────────────────────────────────────────
 const detectEyeDiseaseByType = (req, res, petType) =>
   runPrediction(req, res, {
-    endpoint: `/predict/eye-disease/${petType}`,
     folder: "eye-scans",
     predictionType: `eye_disease_${petType}`,
     fileLabel: "Image",
@@ -410,7 +305,7 @@ const detectEyeDiseaseByType = (req, res, petType) =>
     validateDevice: (r) => device.validateEyeDisease(r, petType),
   });
 
-// Flask has no generic eye-disease route, so pick the model from pet_type.
+// The generic route takes the species from pet_type.
 const detectEyeDisease = async (req, res) => {
   const petType = req.body?.pet_type === "dog" ? "dog" : "cat";
   return detectEyeDiseaseByType(req, res, petType);
@@ -446,7 +341,6 @@ const updatePetBreed = (req) => async ({ result, petId }) => {
 
 const detectBreedByType = (req, res, species) =>
   runPrediction(req, res, {
-    endpoint: species ? `/predict/breed/${species}` : "/predict/breed",
     folder: "breed-detection",
     predictionType: species ? `breed_${species}` : "breed",
     fileLabel: "Image",
@@ -595,5 +489,5 @@ module.exports = {
   getAIPredictions,
   attachPrediction,
   // exported for tests
-  _internal: { normalizePetId, toPercent, extractFlaskError, resolvePetId, scanSpecies },
+  _internal: { normalizePetId, toPercent, resolvePetId, scanSpecies },
 };

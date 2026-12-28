@@ -3,11 +3,10 @@
 // src/ondevice/vision.js + pipelines.js with a mocked native module. Expected
 // values come from ultralytics' non_max_suppression/scale_boxes and from
 // app.py's endpoint functions.
-//   fixtures/vision.json.gz       legacy square letterbox (tools/gen_fixtures.py);
+//   fixtures/vision.json.gz       legacy square letterbox;
 //                                 still the path for single-shape model files
 //   fixtures/vision_rect.json.gz  the server's rect letterbox (LetterBox auto=True,
 //                                 stride 32) + multi-shape signatures
-//                                 (tools/gen_rect_fixtures.py)
 // plus letterboxPlan() against ultralytics' LetterBox geometry for 687 sizes
 // (the JVM test's plans.json) and the capability / geometry-mismatch fallbacks.
 const fs = require('fs');
@@ -225,7 +224,7 @@ module.exports = async function visionSuite() {
   // ── rect letterbox: decode + full pipelines vs ultralytics / app.py ──
   const rectPath = path.join(__dirname, '..', 'fixtures', 'vision_rect.json.gz');
   if (!fs.existsSync(rectPath)) {
-    s.skip('rect fixtures', 'fixtures/vision_rect.json.gz missing (tools/gen_rect_fixtures.py)');
+    s.skip('rect fixtures', 'fixtures/vision_rect.json.gz missing');
   } else {
     const rx = readJsonGz(rectPath);
     const rectMeta = createModelMeta({

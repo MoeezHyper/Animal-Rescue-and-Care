@@ -39,7 +39,7 @@ const { createClient } = require('@supabase/supabase-js');
 const API = process.env.LIVE_API_URL || 'http://localhost:5000/api';
 const ROOT = API.replace(/\/api\/?$/, '');
 
-for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'SUPABASE_ANON_KEY']) {
+for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'SUPABASE_PUBLISHABLE_KEY']) {
   if (!process.env[k]) {
     console.error(`${k} is not set (expected in ${path.join(BACKEND, '.env')})`);
     process.exit(1);
@@ -64,7 +64,7 @@ const makeUser = async (label) => {
   });
   if (error) throw new Error(error.message);
   users.push(data.user.id);
-  const anon = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+  const anon = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false } });
   const { data: s, error: se } = await anon.auth.signInWithPassword({ email, password: PASSWORD });
   if (se) throw new Error(se.message);
   return { id: data.user.id, token: s.session.access_token };

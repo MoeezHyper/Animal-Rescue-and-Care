@@ -19,10 +19,10 @@ const { aiLimiter } = require("../middleware/rateLimits");
 
 router.use(verifyToken);
 router.get("/predictions", getAIPredictions);
-// Add a quick check (no pet yet) to one of your pets. Not an inference call.
+// Add a quick check (no pet yet) to one of your pets. Not a new scan.
 router.patch("/predictions/:id", attachPrediction);
 
-// Every POST below runs model inference on the Flask service.
+// Every POST below saves a scan the app already ran on the phone.
 router.post("/*splat", aiLimiter);
 router.post("/emotion", upload.single("audio"), detectEmotion);
 router.post("/emotion/cat", upload.single("audio"), detectCatEmotion);

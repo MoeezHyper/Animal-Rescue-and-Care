@@ -21,7 +21,7 @@ export type OndeviceAiErrorCode =
   | 'E_PDF_EMPTY'
   /** PDF cannot be parsed. */
   | 'E_PDF_CORRUPT'
-  /** PDF parsed but an image-only page could not be rendered here (server can usually do it). */
+  /** PDF parsed but an image-only page could not be rendered here. */
   | 'E_PDF_RENDER';
 
 export interface OndeviceAiError extends Error {

@@ -1,11 +1,4 @@
 # ------------------------------
-# Python (AI Services)
-# ------------------------------
-ai-services/venv/       
-ai-services/__pycache__/  
-ai-services/models/tfhub_cache   
-
-# ------------------------------
 # Node.js / React / Expo (Frontend & Backend)
 # ------------------------------
 # Node modules
@@ -44,7 +37,6 @@ yarn-error.*
 
 frontend/.env
 backend/.env
-ai-services/.env
 database_schema.sql
 # Android release signing keys and build outputs (never commit; see docs/ANDROID_RELEASES.md)
 *.jks

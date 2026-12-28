@@ -97,10 +97,9 @@ export const isOnDeviceAiSupported = () => {
 };
 
 // ─── Always on ───────────────────────────────────────────────────────────────
-// On-device AI is not a user setting: every scan tries the phone first and
-// runDeviceFirst (src/api) falls back to the server by itself when this build
-// or device can't run the model. Earlier builds stored a "Run AI on this
-// device" switch under this key; it is ignored and removed once.
+// On-device AI is not a user setting: every scan runs on the phone
+// (runDeviceScan in src/api). Earlier builds stored a "Run AI on this device"
+// switch under this key; it is ignored and removed once.
 const LEGACY_SETTING_KEY = "settings:onDeviceAi";
 let legacyPurged = false;
 const purgeLegacySetting = () => {
@@ -113,7 +112,7 @@ const purgeLegacySetting = () => {
   }
 };
 
-/** True when a scan should try the phone first: whenever this build/device supports it. */
+/** True when scans can run: whenever this build/device has the on-device AI. */
 export const shouldRunOnDevice = async () => {
   purgeLegacySetting();
   return isOnDeviceAiSupported();

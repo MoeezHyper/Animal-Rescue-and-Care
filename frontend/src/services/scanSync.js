@@ -119,7 +119,7 @@ AppState.addEventListener("change", (state) => {
 addNetworkSuccessListener(() => scanSync.nudge());
 
 /**
- * `background` option for runDeviceFirst: queue the upload instead of waiting
+ * `background` option for runDeviceScan: queue the upload instead of waiting
  * for it. null when nobody is signed in (the screen then saves synchronously).
  *
  *   background: backgroundSaver({ endpoint: "ai/breed/dog", fileField: "image",
@@ -163,7 +163,7 @@ export function usePendingPredictions(petId) {
 }
 
 /**
- * Save status of one queued scan (id from runDeviceFirst's `save`).
+ * Save status of one queued scan (id from runDeviceScan's `save`).
  * Returns { state, entry, outcome, message, retry, discard } where state is
  * saving | offline | auth | failed | saved | dropped | discarded | null.
  */

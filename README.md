@@ -5,15 +5,13 @@ A mobile platform for pet owners, vets, NGOs and admins. It covers everyday pet 
 - **App:** React Native (Expo SDK 55)
 - **API:** Node.js / Express 5
 - **Database, auth and storage:** Supabase
-- **AI service:** Python / Flask
+- **AI:** runs on the phone itself (TensorFlow Lite and ML Kit); no AI server is needed
 
 ```text
 Animal-Rescue-and-Care/
 ├── frontend/       # Expo React Native app (Android; iOS experimental)
 ├── backend/        # Express API: Supabase DB, auth checks, file storage
-├── ai-services/    # Flask AI service: emotion, eye disease, breed, OCR
 ├── scripts/        # One-command setup and start
-├── demo-assets/    # Sample photos and vet reports for trying the app
 └── docs/           # Technical documentation
 ```
 
@@ -38,21 +36,22 @@ Each role sees its own dashboard: pet owner, vet, NGO, or admin.
 
 ## AI models
 
-All models are in `ai-services/models/` and run locally on the CPU.
+Every scan and every vet report is processed **on the phone**, also without internet. The app then uploads the photo, sound or document with its result, and the backend checks and stores it.
 
-| Feature | Model |
-|---------|-------|
-| Emotion (cat and dog) | YAMNet audio embeddings (TensorFlow Hub) and a scikit-learn classifier (`*_emotion_model.pkl`). A Keras species check comes first (`audio_classifier.keras`). |
-| Eye disease (cat and dog) | YOLOv8 (`cat_eyes_disease.pt`, `dog_eyes_disease.pt`) |
-| Breed | YOLOv8 cat/dog detection and breed classification (`cat_dog_detection.pt`, `pet_breed.pt`) |
-| OCR | RapidOCR (ONNX Runtime), plus PyMuPDF for PDFs |
+| Feature | On the phone |
+|---------|--------------|
+| Emotion (cat and dog) | YAMNet audio embeddings and a random forest classifier per species. A cat/dog sound check comes first. |
+| Eye disease (cat and dog) | YOLOv8, one model per species, after a cat/dog check |
+| Breed | YOLOv8 cat/dog detection and breed detection |
+| Medical records (OCR) | ML Kit text recognition. PDFs with a text layer are read directly. |
 
-If a model can't load or a check fails, the service returns an error. It never returns made-up results.
+- The models are in `frontend/assets/models/`, and the code that runs them is in `frontend/src/ondevice/` and `frontend/modules/ondevice-ai/`.
+- If the phone can't finish a check, the app says so. It never shows made-up results. A vet report that can't be read is still saved, so it can be read again or filled in by hand.
+- The original trained models (`.pt`, `.keras`, `.pkl`) and the Python code that turned them into the phone versions were in `ai-services/`, which has been removed. They are still in the Git history: `git checkout 2e95be5 -- ai-services` brings them back. Code comments that mention `ai-services/` refer to that version.
 
 ## Prerequisites
 
 - **Node.js 20.19+** and npm
-- **Python 3.10–3.12**. 3.11 is recommended; TensorFlow 2.16 doesn't support 3.13.
 - A **Supabase** project
 - **Android Studio** with an emulator (the project is developed on a Pixel 7a AVD) and **JDK 17**, or an Android phone
 
@@ -64,10 +63,7 @@ If a model can't load or a check fails, the service returns an error. It never r
 npm install
 ```
 
-The root install runs `scripts/setup.js`. It installs `backend/` and `frontend/`, then creates `ai-services/venv` and installs the Python requirements.
-
-- To skip the large AI install, use `SKIP_AI=1 npm install`. Install it later with `npm run setup:ai`.
-- To re-run one part only, use `npm run setup:backend`, `setup:frontend` or `setup:ai`.
+The root install runs `scripts/setup.js`, which installs `backend/` and `frontend/`. To re-run one part only, use `npm run setup:backend` or `npm run setup:frontend`.
 
 ### 2. Supabase
 
@@ -84,7 +80,7 @@ The root install runs `scripts/setup.js`. It installs `backend/` and `frontend/`
    UPDATE public.users SET role = 'admin' WHERE email = 'you@example.com';
    ```
 
-Row Level Security is on for every table, with no policies. Only the backend, using the service-role key, can read or write data.
+Row Level Security is on for every table, with no policies. Only the backend, using the secret key, can read or write data.
 
 ### 3. Environment files
 
@@ -99,9 +95,8 @@ cp frontend/.env.example frontend/.env
 |----------|-------|
 | `PORT` | `5000` |
 | `SUPABASE_URL` | Your project URL |
-| `SUPABASE_SERVICE_KEY` | The **service_role** key. Server only; never put it in the app. |
+| `SUPABASE_SERVICE_KEY` | A **secret** key (`sb_secret_...`). Server only; never put it in the app. |
 | `SUPABASE_BUCKET` | `animal-rescue` |
-| `FLASK_AI_URL` | `http://localhost:5001` |
 | `CORS_ORIGINS` | Optional, comma-separated |
 | `TRUST_PROXY` | `1` behind exactly one reverse proxy (Render, ngrok), so rate limits see the real client IP |
 | `RATE_LIMIT_*`, `RL_*`, `AUTH_*` | Optional rate-limit tuning; see [Rate limiting](#rate-limiting) |
@@ -111,7 +106,7 @@ cp frontend/.env.example frontend/.env
 | Variable | Value |
 |----------|-------|
 | `EXPO_PUBLIC_SUPABASE_URL` | Your project URL |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | The **anon** (public) key |
+| `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | The **publishable** key (`sb_publishable_...`). Safe to ship in the app |
 | `EXPO_PUBLIC_API_URL` | One of the addresses below |
 
 Values for `EXPO_PUBLIC_API_URL`:
@@ -127,24 +122,24 @@ npm start
 ```
 
 This one command:
-- Starts the **backend** (port 5000) and the **AI service** (port 5001), with tagged log lines.
+- Starts the **backend** (port 5000), with tagged log lines.
 - **Boots the Android emulator** if none is running, and sets its location to Islamabad.
 - Starts **Expo** and opens the app on the emulator.
 
 Options:
 - Use `NO_EMULATOR=1 npm start` to skip the emulator, or `AVD=<name> npm start` to pick one.
-- Press **Ctrl+C** to stop the services. The emulator stays open.
+- Press **Ctrl+C** to stop both. The emulator stays open.
 
-Run a single part with `npm run backend`, `npm run ai` or `npm run frontend`.
+Run a single part with `npm run backend` or `npm run frontend`.
 
-Health checks: <http://localhost:5000/health> and <http://localhost:5001/health>
+Health check: <http://localhost:5000/health>
 
 > The first launch of a debug build on the emulator can take a minute or two while the JavaScript bundle loads.
 
 ## Trying the features
 
-- **Demo files** in `demo-assets/`:
-  - `stray-dog.jpg` for street reports.
+- **Sample files** in `frontend/src/ondevice/__fixtures__/`:
+  - `dog_stray.jpg` for street reports.
   - `vet-report-bruno.png`, `vet-report-phone-photo.jpg` and `vet-report-scanned.pdf` for OCR.
 
   Push them to the emulator's gallery with `adb push <file> /sdcard/Pictures/`.
@@ -166,7 +161,7 @@ Health checks: <http://localhost:5000/health> and <http://localhost:5001/health>
 The app is developed and tested on **Android**. Building for iOS needs Xcode on macOS. For Windows, there is a free, unofficial route:
 
 1. The GitHub Actions workflow [`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml) builds an ad-hoc signed `.ipa` on a GitHub-hosted Mac.
-   - It needs the `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` repository secrets.
+   - It needs the `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` repository secrets.
    - Start it from **Actions → iOS .ipa (emulator) → Run workflow**.
 2. The `.ipa` runs in the [ASoftware iOS 16](https://github.com/alpersamur3/asoft-ios) emulator on Windows. That emulator is a research preview, not an Apple product. It reaches the PC's backend at `10.0.2.2`, the same as the Android emulator.
 
@@ -180,8 +175,8 @@ Sign-up, login and password reset happen in the app directly with Supabase Auth.
 |-------|---------|
 | `/api/auth` | Current profile and role (`/me`), role sync, email availability |
 | `/api/pets` | Pets and health data |
-| `/api/ai` | `POST /emotion` (audio), `POST /eye-disease`, `POST /breed` (image), `GET /predictions` |
-| `/api/ocr` | Medical record upload and extraction |
+| `/api/ai` | Saves scans made on the phone: `POST /emotion` (audio), `POST /eye-disease`, `POST /breed` (image), each with the result in `device_result`. `GET /predictions` lists them. |
+| `/api/ocr` | Medical records: upload with the text the phone read (`device_ocr`), list, edit, read again |
 | `/api/nutrition` | Meal logs and summaries |
 | `/api/reports` | Street animal reports and their timeline |
 | `/api/vets`, `/api/appointments` | Vet profiles, availability, bookings |
@@ -222,17 +217,16 @@ Settings (`backend/.env`, all optional, read at startup):
 | `RL_UPLOAD_CONCURRENCY` | `3` | Uploads in flight per user (`0` = off) |
 | `RL_STAFF_MULTIPLIER` / `RL_ADMIN_MULTIPLIER` | `1.5` / `2` | Read and write multipliers for vet/NGO and admin |
 | `RL_EMAIL_CHECK_60S`, `RL_AI_60S`, `RL_OCR_60S`, `RL_DONATION_60S`, `RL_REPORT_10M`, `RL_READSTATE_60S` | `10`, `20`, `10`, `20`, `10`, `60` | L4 |
-| `HEALTH_DETAIL_CACHE_MS` | `5000` | `/health?detail=1` is never limited, so its database and AI-service checks are shared by concurrent requests and reused for this long (`0` = no reuse). |
+| `HEALTH_DETAIL_CACHE_MS` | `5000` | `/health?detail=1` is never limited, so its database check is shared by concurrent requests and reused for this long (`0` = no reuse). |
 
 Invalid values fall back to the default with a warning. On Render, `TRUST_PROXY=1` is right only if exactly one proxy sits in front of the app; check with `RATE_LIMIT_DEBUG_IP=1` once after deploying. Never use `TRUST_PROXY=true`: it trusts every `X-Forwarded-For` entry, so a client could pick its own IP and dodge every per-IP limit (the server logs a warning).
-
-The backend forwards files to the Flask service. Flask's routes are `/predict/emotion[/cat|/dog]`, `/predict/eye-disease/{cat|dog}`, `/predict/breed[/cat|/dog]` and `/ocr/extract`.
 
 ## Tech stack
 
 - **App:** Expo SDK 55, React Native 0.83, React Navigation, Reanimated 4, react-native-svg, Axios, expo-notifications, expo-location, expo-image-picker, expo-audio, Supabase JS
 - **Backend:** Express 5, Supabase JS (service role), Multer, Helmet, in-memory rate limiting
-- **AI:** Flask, TensorFlow 2.16 and TensorFlow Hub (YAMNet), scikit-learn, Ultralytics YOLOv8, librosa, RapidOCR (ONNX Runtime), PyMuPDF
+- **AI (on the phone):** TensorFlow Lite, ML Kit text recognition, PDFBox (Android) and PDFKit (iOS), in a local Expo module
+- **AI (training and export, not used at run time):** TensorFlow 2.16, Ultralytics YOLOv8, scikit-learn, librosa
 - **Data:** Supabase PostgreSQL, Auth and Storage
 
 ## Troubleshooting
@@ -241,7 +235,7 @@ The backend forwards files to the Flask service. Flask's routes are `/predict/em
 |---------|-----|
 | "Network error" in the app | Check the backend is running. On a phone, check that `EXPO_PUBLIC_API_URL` uses the PC's LAN IP. |
 | Every request fails and the Supabase host doesn't resolve | Free Supabase projects pause after about a week of inactivity. Restore the project from the dashboard. |
-| AI features return "model unavailable" | Check the AI service is running at <http://localhost:5001/health>. Re-run `npm run setup:ai`. |
+| A scan says "Update Needed" | The AI runs in a native module, which Expo Go doesn't have. Use the released app or a development build. |
 | Emulator shows the wrong location | `npm start` sets it to Islamabad. Otherwise set it in the emulator's Extended controls → Location. |
 
 ## License

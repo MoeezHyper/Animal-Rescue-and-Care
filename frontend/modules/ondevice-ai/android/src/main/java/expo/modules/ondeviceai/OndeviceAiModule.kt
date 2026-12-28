@@ -174,7 +174,7 @@ class OndeviceAiModule : Module() {
       }
     }
 
-    // Unexpected failures map to E_PDF_RENDER (server fallback), never to a user-facing PDF error.
+    // Unexpected failures map to E_PDF_RENDER, never to a user-facing PDF error.
     AsyncFunction("analyzePdf") Coroutine { uri: String, options: PdfOptions ->
       onWorker(ErrorCodes.PDF_RENDER, "analyse the PDF") {
         val parsed = withErrorCode(ErrorCodes.PDF_CORRUPT, "read PDF") { UriUtils.parse(uri) }

@@ -131,8 +131,8 @@ export const MULTI_SHAPE_CAPABILITY = 'multiShapeModels';
 
 /**
  * Check the native letterbox against ultralytics' own geometry (letterboxPlan):
- * a mismatch would mean a different input than the server's, so the run goes to
- * the server instead.
+ * a mismatch would mean a different input than the model was checked with, so
+ * the run is stopped.
  */
 function checkRectLetterbox(out, size, stride) {
   if (!(out.preparedWidth > 0 && out.preparedHeight > 0 && out.inputWidth > 0 && out.inputHeight > 0)) {

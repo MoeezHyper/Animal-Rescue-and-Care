@@ -1,5 +1,0 @@
-{
-  "python.defaultInterpreterPath": "${workspaceFolder}\\ai-services\\venv\\Scripts\\python.exe",
-  "python.analysis.extraPaths": ["${workspaceFolder}\\ai-services\\venv\\Lib\\site-packages"],
-  "python.envFile": "${workspaceFolder}\\ai-services\\.env"
-}

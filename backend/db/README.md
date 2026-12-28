@@ -2,7 +2,7 @@
 
 The backend reaches the database only through the Supabase **service_role** key.
 Every table has Row Level Security enabled and **no policies**, so the public
-anon key cannot read or write any table. Keep it that way: add new tables with
+publishable key cannot read or write any table. Keep it that way: add new tables with
 `ENABLE ROW LEVEL SECURITY` and a `GRANT ... TO service_role`.
 
 ## Files

@@ -26,8 +26,8 @@ const fileFilter = (req, file, cb) => {
     "audio/m4a",
     "audio/x-m4a",
     "audio/aac",
-    // Other formats phone recorders / browsers produce; ai-services decodes
-    // them with librosa or its ffmpeg fallback.
+    // Other formats phone recorders / browsers produce; the app
+    // decodes them itself.
     "audio/mp3",
     "audio/x-mp3",
     "audio/x-aac",

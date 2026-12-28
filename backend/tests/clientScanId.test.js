@@ -2,7 +2,7 @@
 // The app retries a queued scan until the upload goes through; a retry of an
 // upload that already succeeded (lost response, timeout) must return the row
 // saved the first time instead of inserting a second one.
-// Real Express app + fake Supabase + stub Flask (tests/helpers/harness.js).
+// Real Express app + fake Supabase (tests/helpers/harness.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -20,8 +20,6 @@ let petId;
 
 test.before(async () => {
   h = await startHarness();
-  h.flask.routes['/predict/breed/dog'] = { status: 200, body: S.dogBreed() };
-  h.flask.routes['/ocr/extract'] = { status: 200, body: S.ocr() };
 });
 test.after(async () => { await h.close(); });
 test.beforeEach(() => {
@@ -29,7 +27,6 @@ test.beforeEach(() => {
   other = users[next++];
   petId = crypto.randomUUID();
   h.fake.reset({ users, pets: [{ id: petId, owner_id: me.id, name: 'Bruno', species: 'dog', breed: 'Unknown' }] });
-  h.flask.calls.length = 0;
 });
 
 test('AI: a duplicate submit returns the same row (no second insert, upload or breed update)', async () => {
@@ -52,19 +49,17 @@ test('AI: a duplicate submit returns the same row (no second insert, upload or b
   assert.equal(h.fake.db.ai_predictions.length, 1);
   assert.equal(h.fake.log.uploads.length, 1);
   assert.equal(h.fake.db.pets[0].breed, 'Edited by owner');
-  assert.equal(h.flask.calls.length, 0);
 });
 
-test('AI: server path (no device_result) with a client id is idempotent too (Flask called once)', async () => {
+test('AI: the client id is compared case-insensitively and kept with the result', async () => {
   const id = crypto.randomUUID();
-  const a = await h.post('/api/ai/breed/dog', form('image', {}, { client_scan_id: id }), me);
-  const b = await h.post('/api/ai/breed/dog', form('image', {}, { client_scan_id: id.toUpperCase() }), me);
+  const a = await h.post('/api/ai/breed/dog', form('image', {}, { device_result: S.dogBreed(), client_scan_id: id }), me);
+  const b = await h.post('/api/ai/breed/dog', form('image', {}, { device_result: S.dogBreed(), client_scan_id: id.toUpperCase() }), me);
   assert.equal(a.status, 200, JSON.stringify(a.body));
   assert.equal(b.status, 200, JSON.stringify(b.body));
   assert.equal(b.body.prediction.id, a.body.prediction.id);
-  assert.equal(h.flask.calls.length, 1);
   assert.equal(h.fake.db.ai_predictions.length, 1);
-  assert.deepEqual(a.body.prediction.result, { ...S.dogBreed(), client_scan_id: id });
+  assert.deepEqual(a.body.prediction.result, { ...S.dogBreed(), engine: 'device', client_scan_id: id });
 });
 
 test('AI: overlapping duplicate submits (retry while the first is still running) insert once', async () => {

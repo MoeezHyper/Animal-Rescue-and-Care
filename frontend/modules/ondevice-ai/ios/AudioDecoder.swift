@@ -5,7 +5,7 @@ import Foundation
 /// native-rate decode (AVAudioFile, float32) -> first `maxSeconds` -> channel average -> Resampler.
 ///
 /// AVFoundation reads WAV/AIFF/CAF, M4A/AAC, MP3, AMR/3GP and FLAC. It does not read Ogg
-/// (Vorbis/Opus) or WebM, so those fail with E_AUDIO_DECODE and the app falls back to the server.
+/// (Vorbis/Opus) or WebM, so those fail with E_AUDIO_DECODE and the app asks for another file.
 enum AudioDecoder {
   private static let decodeError =
     "Unsupported or corrupt audio file. Please upload a WAV, MP3, M4A, AAC, OGG or WEBM recording."

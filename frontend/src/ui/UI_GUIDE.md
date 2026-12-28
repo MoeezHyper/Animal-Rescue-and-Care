@@ -8,7 +8,7 @@ Goal: **clean, soft, rounded, friendly** - brand green, pastel accents, gentle m
 ## 0. Ground rules (read first)
 
 1. **Do not change behaviour.** Keep API calls, state, navigation route names, params, role checks, and the wording of buttons/labels users act on (e.g. `Save`, `Retry`, `Book Appointment`, `Back`). You may add decorative / explanatory text (subtitles, empty-state messages).
-2. **Import from the barrel:** `import { Screen, ScreenHeader, Button, Card } from '../ui';` (`'../../ui'` from nested folders). The old paths `../components/Button|Card|Input|Badge|ErrorState|ErrorBoundary` still work (they re-export from `src/ui`), but new code uses `../ui`.
+2. **Import from the barrel:** `import { Screen, ScreenHeader, Button, Card } from '../ui';` (`'../../ui'` from nested folders).
 3. **Colours only from the theme.** No new hex codes in screens. Use `theme.onPrimary` / `onAccent` / `onError` for text on coloured fills (they flip in dark mode).
 4. **Typography from `type`.** Spread a preset (`type.h2`) instead of hand-writing `fontSize` + `fontWeight`.
 5. **Animations from the helpers** (`enteringFor`, `FadeInView`, `AnimatedListItem`, `Card index`, and the presets `enter`, `fadeIn`, `exitFade`, `layoutMove`, `sheetIn`/`sheetOut`, `popCute`). Do not import RN `Animated`. **Sleek, not bouncy:** structural UI never uses `.springify()`, `ZoomIn` or `springBouncy`; see "Motion helpers".

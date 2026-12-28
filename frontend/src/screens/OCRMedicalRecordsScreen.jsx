@@ -10,7 +10,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../context/ThemeContext';
-import { ocrApi, petApi, runDeviceFirst } from '../api/index';
+import { ocrApi, petApi, runDeviceScan } from '../api/index';
 import {
   Screen, ScreenHeader, SegmentedTabs, Button, Card, Input, Badge, Chip, IconButton, EmptyState, ErrorState,
   PawSpinner, SkeletonList, Skeleton, AnimatedPressable, usePressScale, hexToRgba, enter, fadeIn, useLoopActive,
@@ -94,17 +94,15 @@ function SourceTile({ icon, label, tone, onPress, disabled }) {
   );
 }
 
-// Copy per stage. Server path: uploading → extracting. On-device path: the
-// phone reads the report ('device'), then the file + result are saved ('saving').
+// Copy per stage: the phone reads the report ('device'), then the file and the
+// details are saved ('save').
 const STAGE_COPY = {
-  uploading: { title: 'Uploading the report…', hint: 'Sending your file securely.' },
-  extracting: { title: 'Reading the report…', hint: 'Reading the text and filling in the details. PDFs can take up to a minute.' },
   device: { title: 'Reading on this device…', hint: 'Reading the text and filling in the details on your phone.' },
-  saving: { title: 'Saving the record…', hint: 'Sending your file and the details securely.' },
+  save: { title: 'Saving the record…', hint: 'Sending your file and the details securely.' },
 };
 
 // Document preview with a scan beam sweeping over it while the report is
-// being uploaded / read. (Looping is fine here: it is a loader.)
+// being read / saved. (Looping is fine here: it is a loader.)
 function ScanningCard({ stage, file }) {
   const { theme, type, radius, shadow } = useTheme();
   const sweep = useSharedValue(0);
@@ -126,18 +124,12 @@ function ScanningCard({ stage, file }) {
     transform: [{ translateY: interpolate(sweep.value, [0, 1], [-18, H - 6]) }],
   }));
 
-  const onDevice = stage === 'device' || stage === 'saving';
-  const reading = stage === 'extracting';
-  const steps = onDevice
-    ? [
-      { key: 'device', label: 'Read on this device', done: stage === 'saving', active: stage === 'device' },
-      { key: 'saving', label: 'Save record', done: false, active: stage === 'saving' },
-    ]
-    : [
-      { key: 'uploading', label: 'Upload', done: reading, active: !reading },
-      { key: 'extracting', label: 'Read', done: false, active: reading },
-    ];
-  const copy = STAGE_COPY[stage] || STAGE_COPY.uploading;
+  const saving = stage === 'save';
+  const steps = [
+    { key: 'device', label: 'Read on this device', done: saving, active: !saving },
+    { key: 'save', label: 'Save record', done: false, active: saving },
+  ];
+  const copy = STAGE_COPY[stage] || STAGE_COPY.device;
 
   return (
     <Animated.View entering={enter()}>
@@ -166,9 +158,7 @@ function ScanningCard({ stage, file }) {
           <View style={styles.flex}>
             <Text style={[type.title, { color: theme.text }]}>{copy.title}</Text>
             <Text style={[type.small, { color: theme.textSecondary, marginTop: 2 }]}>{copy.hint}</Text>
-            {onDevice && (
-              <Badge label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={styles.deviceBadge} />
-            )}
+            <Badge label="On-device" tone="sky" icon="phone-portrait-outline" size="sm" style={styles.deviceBadge} />
             <View style={styles.stageList}>
               {steps.map((s) => (
                 <View key={s.key} style={styles.stageRow}>
@@ -213,8 +203,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   // pet_id null = not chosen yet ('' = No pet). record_type '' = not chosen yet.
   // Both are the user's choice: nothing is picked for them.
   const [meta, setMeta] = useState({ pet_id: lockedPetId || null, record_type: '', vet_name: '', visit_date: '' });
-  const [stage, setStage] = useState(null); // null | 'uploading' | 'extracting'
-  const stageTimer = useRef(null);
+  const [stage, setStage] = useState(null); // null | 'device' | 'save'
 
   // ── History state ──
   const [filterPet, setFilterPet] = useState(lockedPetId);
@@ -241,8 +230,6 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
   const petsUnavailable = !lockedPetId && !Array.isArray(petsData) && !!petsError;
   const petNameFor = (id) =>
     (lockedPetId && id === lockedPetId && params.petName) || myPets.find((pt) => pt.id === id)?.name || null;
-
-  useEffect(() => () => clearTimeout(stageTimer.current), []);
 
   // Entrance once: the keyed tab view remounts on every Upload/History switch,
   // so only the first visit to each tab plays the card stagger. The flag stays
@@ -361,23 +348,11 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
       return Alert.alert('Check the visit date', 'Use YYYY-MM-DD, for example 2026-03-14. Or leave it blank and we read it from the report.');
     }
     uploading.current = true;
-    setStage('uploading');
-    // Server path: show "Upload" then "Read & structure" after a moment.
-    const showStage = (next) => {
-      clearTimeout(stageTimer.current);
-      if (!mounted.current) return;
-      if (next === 'server') {
-        setStage('uploading');
-        stageTimer.current = setTimeout(() => setStage('extracting'), 2500);
-      } else {
-        setStage(next === 'device' ? 'device' : 'saving');
-      }
-    };
+    setStage('device');
     try {
-      // Read the report on the phone when possible: the extracted details show
-      // at once and the file + text (device_ocr) are uploaded in the background,
-      // so the record is saved and prefilled exactly as before. Otherwise the
-      // server reads it as usual.
+      // The phone reads the report: the details show at once and the file + text
+      // (device_ocr) are uploaded in the background. A report it can't read is
+      // still saved, to read again or fill in by hand.
       const fields = {};
       Object.entries(meta).forEach(([k, v]) => { if (v) fields[k] = v; });
       const petName = meta.pet_id
@@ -391,7 +366,7 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         setTab('history');
         setFilterPet(lockedPetId || '');
       };
-      const { response: res, save } = await runDeviceFirst({
+      const { response: res, save } = await runDeviceScan({
         runOnDevice: (ondevice) => ondevice.extractDocument(file.uri, file.type, { dateOrder: getRegion().dateOrder }),
         buildForm: () => {
           const formData = new FormData();
@@ -401,8 +376,8 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
         },
         upload: ocrApi.upload,
         field: 'device_ocr',
-        sendUserErrors: true,
-        onStage: showStage,
+        saveUnread: true,
+        onStage: (next) => { if (mounted.current) setStage(next); },
         background: backgroundSaver({
           endpoint: 'ocr/upload',
           kind: 'ocr',
@@ -441,7 +416,6 @@ export default function OCRMedicalRecordsScreen({ navigation, route }) {
       Alert.alert("Couldn't save the record", errorMessage(err, 'Check your connection and try again.'));
     } finally {
       uploading.current = false;
-      clearTimeout(stageTimer.current);
       if (mounted.current) setStage(null);
     }
     return undefined;

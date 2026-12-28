@@ -112,8 +112,8 @@ async function pdfPages(native, uri, timer) {
     if (code === 'E_PDF_EMPTY') {
       throw pipelineStop(userErrorResult(400, 'invalid_input', MESSAGES.pdfEmpty, 'INVALID_INPUT'));
     }
-    // A PDF PdfBox/PDFKit can't parse may still be readable by the server's
-    // more forgiving MuPDF, so corrupt files go to the server.
+    // A PDF this phone can't open may still be fine elsewhere: the report is
+    // saved without details instead of being refused (src/api saveUnread).
     throw pipelineStop(fallbackResult(code || 'E_PDF_CORRUPT', (err && err.message) || MESSAGES.pdfCorrupt, err));
   }
   const pageCount = Number(analysis && analysis.pageCount) || 0;

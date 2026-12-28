@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Starts backend, AI service and Expo frontend together: `npm start`.
+ * Starts the backend and the Expo frontend together: `npm start`.
  * Also boots the Android emulator if none is running and opens the app on it
  * (skip with NO_EMULATOR=1, pick an emulator with AVD=<name>).
- * Backend/AI logs are prefixed; Expo keeps the terminal (QR code + key shortcuts).
- * Ctrl+C stops the services; the emulator stays open.
+ * Backend logs are prefixed; Expo keeps the terminal (QR code + key shortcuts).
+ * Ctrl+C stops both; the emulator stays open.
  */
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -18,7 +18,7 @@ const children = [];
 // Expo sets FORCE_COLOR; an inherited NO_COLOR makes every Metro worker print a warning.
 delete process.env.NO_COLOR;
 
-const COLORS = { backend: '\x1b[35m', ai: '\x1b[33m', emulator: '\x1b[36m' };
+const COLORS = { backend: '\x1b[35m', emulator: '\x1b[36m' };
 const log = (name, message) => console.log(`${COLORS[name]}[${name}]\x1b[0m ${message}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -50,7 +50,7 @@ const shutdown = () => {
   shuttingDown = true;
   for (const child of children) {
     if (child.exitCode !== null) continue;
-    // On Windows, kill the whole process tree (npm -> node/python).
+    // On Windows, kill the whole process tree (npm -> node).
     if (isWin) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
     else child.kill('SIGTERM');
   }
@@ -61,16 +61,6 @@ process.on('SIGTERM', shutdown);
 
 // ── Backend ───────────────────────────────────────────────────────────────────
 startService('backend', 'npm run dev', path.join(ROOT, 'backend'));
-
-// ── AI service (only if the venv exists) ──────────────────────────────────────
-const venvPython = isWin
-  ? path.join(ROOT, 'ai-services', 'venv', 'Scripts', 'python.exe')
-  : path.join(ROOT, 'ai-services', 'venv', 'bin', 'python');
-if (fs.existsSync(venvPython)) {
-  startService('ai', `"${venvPython}" app.py`, path.join(ROOT, 'ai-services'));
-} else {
-  console.log(`${COLORS.ai}[ai]\x1b[0m skipped — ai-services/venv not found. Run "npm run setup:ai" first.`);
-}
 
 // ── Android emulator ──────────────────────────────────────────────────────────
 const ISLAMABAD = '33.6844,73.0479'; // latitude,longitude

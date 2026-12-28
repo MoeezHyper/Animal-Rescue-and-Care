@@ -7,6 +7,7 @@ import axiosClient, {
   regionHeaders,
 } from "./axiosClient";
 import { loadOnDevice, shouldRunOnDevice } from "../hooks/useOnDeviceAi";
+import { unreadReport } from "../services/scanQueue";
 import {
   cooldowns,
   headerValue,
@@ -26,8 +27,8 @@ const regionHeadersSafe = () => {
   }
 };
 
-// AI inference can be slow (cold-starting model servers), but a request must
-// never hang forever behind a spinner.
+// Saving a scan uploads its photo or sound, which can be slow on mobile data,
+// but a request must never hang forever behind a spinner.
 const AI_TIMEOUT_MS = 120000;
 
 // Photo uploads (several camera images, each stored server-side one after
@@ -299,7 +300,7 @@ export const nutritionApi = {
 };
 
 export const ocrApi = {
-  // OCR of multi-page PDFs can take a while, so uploads/reprocess get a long timeout.
+  // Reports can be 20 MB PDFs, so the upload gets a long timeout.
   // opts.isCurrentUser: background saves (services/scanSync), see aiUpload.
   upload: (formData, opts) => {
     try {
@@ -319,8 +320,9 @@ export const ocrApi = {
   // data: any of { record_type, vet_name, visit_date, summary, structured_data, pet_id }.
   // pet_id moves the record to another pet (null unlinks it; uploader or admin only).
   updateRecord: (id, data) => axiosClient.patch(`/ocr/record/${id}`, data),
-  reprocess: (id) =>
-    axiosClient.post(`/ocr/record/${id}/reprocess`, null, { timeout: 180000 }),
+  // reading: the report as the phone read it again (services/rereadRecord).
+  reprocess: (id, reading) =>
+    axiosClient.post(`/ocr/record/${id}/reprocess`, { device_ocr: JSON.stringify(reading) }),
   deleteRecord: (id) => axiosClient.delete(`/ocr/record/${id}`),
 };
 
@@ -348,22 +350,20 @@ export const notificationApi = {
   putReadState: (body, config) => axiosClient.put("/notifications/read-state", body, config),
 };
 
-// ─── On-device first ──────────────────────────────────────────────────────────
-// AI scans and OCR run on the phone when this build can (src/ondevice). The
-// file is still uploaded together with the result (`device_result` /
-// `device_ocr`) so the backend stores it in history exactly as before, just
-// without calling the AI server - in the background (services/scanSync) when
-// the screen passes `background`, so the result shows as soon as the phone
-// has it. Anything the phone can't handle falls back to the normal server upload.
+// ─── Scans on the phone ───────────────────────────────────────────────────────
+// Every AI scan and vet-report reading runs on the phone (src/ondevice); there
+// is no AI server. The file is uploaded together with the result
+// (`device_result` / `device_ocr`) so the backend stores it in the history, in
+// the background (services/scanSync) when the screen passes `background`, so
+// the result shows as soon as the phone has it.
 
-// Safety net only: src/ondevice already turns slow runs into a fallback
-// (45 s images, 60 s audio, 120 s documents). A stuck native call must still
-// never leave the user behind a spinner.
+// Safety net only: src/ondevice already limits each run (45 s images, 60 s
+// audio, 120 s documents). A stuck native call must still never leave the user
+// behind a spinner.
 // Stretched like the per-run limits in src/ondevice/index.js (iOS emulator test build only).
 const DEVICE_TIMEOUT_MS = 150000 * Math.max(1, Number(process.env.EXPO_PUBLIC_ONDEVICE_TIME_SCALE) || 1);
 
-// Flask error keys a device rejection maps to, with the status the backend
-// answers them with (backend aiController USER_INPUT_ERROR_STATUS).
+// Keys a rejected photo, sound or document maps to, with an HTTP-like status.
 const DEVICE_USER_ERROR_STATUS = {
   audio_mismatch: 422,
   image_mismatch: 422,
@@ -376,25 +376,37 @@ const DEVICE_USER_ERROR_STATUS = {
 };
 // Native module codes (E_PDF_PASSWORD, …) that mean "this file is unusable".
 const NATIVE_INVALID_INPUT = ["pdf_password", "pdf_empty", "pdf_corrupt", "image_decode", "audio_decode"];
-// Device OCR failures the backend can record exactly like a server OCR failure.
-const OCR_DEVICE_ERRORS = ["no_text", "invalid_input"];
+// Files the phone can't open. The native texts are technical, so these replace them.
+const DECODE_MESSAGES = {
+  image_decode: "We couldn't open this photo. Try another one, or take a new photo.",
+  audio_decode: "We couldn't open this recording. Record it again, or choose an M4A, MP3 or WAV file.",
+};
+// The phone itself couldn't do the job (not the user's file).
+const DEVICE_PROBLEMS = {
+  device_unavailable: "This version of the app can't run checks on your phone. Update the app and try again.",
+  device_timeout: "This took too long on your phone. Close other apps and try again.",
+  device_failed: "Your phone couldn't finish this. Please try again.",
+};
+
+// "E_PDF_PASSWORD" -> "pdf_password"
+const codeKey = (code) => String(code || "").trim().toLowerCase().replace(/^e_/, "");
 
 /**
- * Flask error key of a device rejection. Prefers the Flask body the device
- * layer attaches ({ error, message, code, ...extra }); otherwise maps the code
- * (Flask key, Flask CODE or native E_* code).
+ * Error key of a rejection. Prefers the body the on-device layer attaches
+ * ({ error, message, code, ...extra }); otherwise maps the code (key, CODE or
+ * native E_* code).
  */
 const deviceErrorKey = (outcome) => {
   const bodyKey = outcome?.body?.error;
   if (typeof bodyKey === "string" && bodyKey) return bodyKey.toLowerCase();
-  const key = String(outcome?.code || "").trim().toLowerCase().replace(/^e_/, "");
+  const key = codeKey(outcome?.code);
   return NATIVE_INVALID_INPUT.includes(key) ? "invalid_input" : key || "invalid_input";
 };
 
 /**
- * Error shaped like aiUpload's HTTP error for the same server response, so a
- * screen's existing error handling (describeAiError) shows the same UI.
- * The backend forwards Flask's body as { success: false, ...body, error, code, message }.
+ * Error for a photo, sound or document the phone rejected (wrong animal,
+ * nothing found, locked PDF). Shaped like an HTTP error, which is what the
+ * screens' error handling (describeAiError) reads.
  */
 const deviceUserError = (outcome) => {
   // eslint-disable-next-line no-unused-vars
@@ -405,7 +417,7 @@ const deviceUserError = (outcome) => {
   const message = body.message || outcome.message || "The uploaded file could not be analysed.";
   const data = {
     success: false,
-    ...body, // e.g. detected_species / expected_species, as Flask sends them
+    ...body, // e.g. detected_species / expected_species
     error: key,
     code: body.code || key.toUpperCase(),
     message,
@@ -418,10 +430,25 @@ const deviceUserError = (outcome) => {
   return err;
 };
 
+/** Error for a run the phone couldn't finish (err.code: a DEVICE_PROBLEMS key, or invalid_input). */
+const deviceProblem = (outcome) => {
+  const key = codeKey(outcome?.code);
+  if (DECODE_MESSAGES[key]) {
+    return deviceUserError({ ok: false, userError: true, code: "invalid_input", message: DECODE_MESSAGES[key] });
+  }
+  let code = "device_failed";
+  if (key === "unavailable") code = "device_unavailable";
+  else if (key === "timeout" || key === "device_timeout") code = "device_timeout";
+  const err = new Error(DEVICE_PROBLEMS[code]);
+  err.code = code;
+  err.engine = "device";
+  return err;
+};
+
 const withDeviceTimeout = (promise) =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => resolve({ ok: false, fallback: true, code: "device_timeout", message: "On-device analysis took too long." }),
+      () => resolve({ ok: false, code: "device_timeout", message: "On-device analysis took too long." }),
       DEVICE_TIMEOUT_MS,
     );
     promise.then(
@@ -436,82 +463,96 @@ const withDeviceTimeout = (promise) =>
     );
   });
 
+/**
+ * Run a task with the on-device models. Never throws. Returns one of
+ *   { ok: true, result }
+ *   { ok: false, userError: true, code, message, body? }   the file was rejected
+ *   { ok: false, userError: false, code, message? }        the phone couldn't do it
+ */
+const runOnPhone = async (task) => {
+  if (!(await shouldRunOnDevice())) return { ok: false, userError: false, code: "E_UNAVAILABLE" };
+  let outcome;
+  try {
+    outcome = await withDeviceTimeout(Promise.resolve().then(() => task(loadOnDevice())));
+  } catch (err) {
+    outcome = { ok: false, code: err?.code || "device_error", message: err?.message };
+  }
+  if (outcome?.ok && outcome.result && typeof outcome.result === "object") return outcome;
+  if (outcome?.userError) return outcome;
+  if (__DEV__) console.log(`[ondevice] failed (${outcome?.code || "unknown"}): ${outcome?.message || ""}`);
+  return { ok: false, userError: false, code: outcome?.code || "device_error", message: outcome?.message };
+};
+
+/**
+ * Read a vet report on the phone (no upload).
+ * @param {(ondevice) => Promise<object>} task  e.g. (od) => od.extractDocument(uri, mimeType, opts)
+ * @returns {Promise<object>} the reading
+ * @throws the errors runDeviceScan throws; code "no_text" when there was nothing to read
+ */
+export const readReportOnPhone = async (task) => {
+  const outcome = await runOnPhone(task);
+  if (outcome.ok) return outcome.result;
+  throw outcome.userError ? deviceUserError(outcome) : deviceProblem(outcome);
+};
+
 // The backend could not be reached, failed (offline, timeout, 5xx) or asked
 // to slow down (429): the phone's finished result is kept, never thrown away.
 const isSaveUnavailable = (err) =>
   !err?.response || err.response.status >= 500 || err.response.status === 429;
 
+/** The backend refused the phone's result itself (400 INVALID_DEVICE_RESULT), not the file. */
+export const isResultRefused = (err) =>
+  (err?.response?.status ?? err?.status) === 400
+  && (err?.response?.data ?? err?.data)?.code === "INVALID_DEVICE_RESULT";
+
 /**
- * Run an AI task on the phone first, then upload the file + result.
+ * Run an AI task on the phone, then upload the file + result.
  *
  * @param {object} opts
  * @param {(ondevice) => Promise<object>} opts.runOnDevice  e.g. (od) => od.detectBreed("dog", uri)
  * @param {() => FormData} opts.buildForm   a fresh form with the file and fields
  * @param {(FormData) => Promise<{data}>} opts.upload   the existing API call
- * @param {string} [opts.field]   "device_result" (AI) or "device_ocr" (OCR)
- * @param {boolean} [opts.sendUserErrors]   OCR: send device rejections to the
- *   backend, which records them exactly like a server OCR failure
- * @param {boolean} [opts.keepUnsaved]   AI: if the backend can't be reached,
- *   still return the phone's result (not saved to history)
+ * @param {string} [opts.field]   "device_result" (AI) or "device_ocr" (vet reports)
+ * @param {boolean} [opts.saveUnread]   vet reports: a report the phone can't
+ *   read is still saved (as a failed reading), so it can be read again or
+ *   filled in by hand. A locked or empty PDF is still refused.
+ * @param {boolean} [opts.keepUnsaved]   AI: if the backend can't be reached or
+ *   refuses the result, still return the phone's result (not saved to history)
  * @param {{ enqueue: (payload) => { id, status, promise } } | null} [opts.background]
  *   save in the background instead of waiting for the upload
- *   (services/scanSync backgroundSaver). Used only when the phone produced the
- *   result (or an OCR no_text the backend records): it is queued and returned
- *   at once. The server path, fallbacks and user errors are unchanged.
- * @param {(stage: "device"|"save"|"server") => void} [opts.onStage]
- * @returns {Promise<{ response, engine: "device"|"server", deviceResult?, deviceError?, saveError?, save? }>}
+ *   (services/scanSync backgroundSaver): the save is queued and the result
+ *   returned at once.
+ * @param {(stage: "device"|"save") => void} [opts.onStage]
+ * @returns {Promise<{ response, deviceResult, deviceError?, saveError?, save? }>}
  *   response is null when keepUnsaved kicked in (see saveError) or the save was
- *   queued (`save`: { id, status: "pending", promise }; deviceError is the OCR
- *   failure payload when the phone found no text).
- * @throws the same errors as `upload`, or a device rejection shaped like one.
+ *   queued (`save`: { id, status: "pending", promise }). deviceResult is null
+ *   and deviceError set when an unread report was saved (saveUnread).
+ * @throws the same errors as `upload`, a rejection of the file shaped like one
+ *   (deviceUserError), or a deviceProblem when the phone couldn't finish.
  */
-export const runDeviceFirst = async ({
+export const runDeviceScan = async ({
   runOnDevice,
   buildForm,
   upload,
   field = "device_result",
-  sendUserErrors = false,
+  saveUnread = false,
   keepUnsaved = false,
   background = null,
   onStage,
 }) => {
-  const viaServer = async () => {
-    onStage?.("server");
-    return { response: await upload(buildForm()), engine: "server" };
-  };
-
-  if (!(await shouldRunOnDevice())) return viaServer();
-
   onStage?.("device");
-  let outcome;
-  try {
-    outcome = await withDeviceTimeout(Promise.resolve().then(() => runOnDevice(loadOnDevice())));
-  } catch (err) {
-    outcome = { ok: false, fallback: true, code: err?.code || "device_error", message: err?.message };
-  }
+  const outcome = await runOnPhone(runOnDevice);
 
   let payload;
-  if (outcome?.ok && outcome.result && typeof outcome.result === "object") {
+  if (outcome.ok) {
     payload = outcome.result;
     if (__DEV__) console.log(`[ondevice] ${field} ok`, JSON.stringify(outcome.timings || {}));
-  } else if (outcome?.userError) {
-    if (!sendUserErrors) throw deviceUserError(outcome);
-    const key = deviceErrorKey(outcome);
-    if (!OCR_DEVICE_ERRORS.includes(key)) return viaServer();
-    // The backend stores nothing for an unusable file and answers with this
-    // same 400: no need to queue an upload to learn that.
-    if (background && key === "invalid_input") throw deviceUserError(outcome);
-    payload = {
-      error: key,
-      code: key.toUpperCase(),
-      message: outcome.body?.message || outcome.message || "The document could not be read.",
-    };
+  } else if (saveUnread && !(outcome.userError && deviceErrorKey(outcome) === "invalid_input")) {
+    payload = unreadReport(outcome.userError ? outcome.body?.message || outcome.message : null);
   } else {
-    if (__DEV__) {
-      console.log(`[ondevice] falling back to the server (${outcome?.code || "unknown"}): ${outcome?.message || ""}`);
-    }
-    return viaServer();
+    throw outcome.userError ? deviceUserError(outcome) : deviceProblem(outcome);
   }
+  const done = { deviceResult: outcome.ok ? payload : null, deviceError: outcome.ok ? null : payload };
 
   if (background) {
     let save = null;
@@ -521,31 +562,27 @@ export const runDeviceFirst = async ({
       // Couldn't queue (e.g. signed out meanwhile): save synchronously below.
       if (__DEV__) console.warn("[ondevice] could not queue the save:", err?.message || err);
     }
-    if (save) {
-      return {
-        response: null,
-        engine: "device",
-        deviceResult: outcome.ok ? payload : null,
-        deviceError: outcome.ok ? null : payload,
-        save,
-      };
-    }
+    if (save) return { response: null, ...done, save };
   }
 
   onStage?.("save");
-  const form = buildForm();
-  form.append(field, JSON.stringify(payload));
+  const send = (result) => {
+    const form = buildForm();
+    form.append(field, JSON.stringify(result));
+    return upload(form);
+  };
   try {
-    return { response: await upload(form), engine: "device", deviceResult: outcome.ok ? payload : null };
+    return { response: await send(payload), ...done };
   } catch (err) {
-    const data = err?.response?.data;
-    if (err?.response?.status === 400 && data?.code === "INVALID_DEVICE_RESULT") {
-      // The backend didn't accept the phone's result: let the server analyse it.
-      if (__DEV__) console.warn("[ondevice] backend rejected the device result:", data.message);
-      return viaServer();
+    const refused = isResultRefused(err);
+    if (__DEV__ && refused) console.warn("[ondevice] backend refused the device result:", err.message);
+    if (outcome.ok && saveUnread && refused) {
+      // Keep the report itself: it can be filled in by hand.
+      const unread = unreadReport();
+      return { response: await send(unread), deviceResult: null, deviceError: unread };
     }
-    if (keepUnsaved && outcome.ok && isSaveUnavailable(err)) {
-      return { response: null, engine: "device", deviceResult: payload, saveError: err };
+    if (keepUnsaved && outcome.ok && (refused || isSaveUnavailable(err))) {
+      return { response: null, ...done, saveError: err };
     }
     throw err;
   }

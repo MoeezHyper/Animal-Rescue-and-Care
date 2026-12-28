@@ -1,14 +1,14 @@
 // Validation for AI results computed on the phone ("on-device" inference).
 //
-// The app can run the AI models locally and then upload the input file plus
-// the result it produced (multipart text field `device_result` on /ai POST
-// routes, `device_ocr` on POST /ocr/upload). The server then skips the Flask
-// call and stores the result exactly as if Flask had returned it.
+// Every AI scan and vet-report reading runs on the phone. The app uploads the
+// input file plus the result it produced (text field `device_result` on the
+// /ai POST routes, `device_ocr` on POST /ocr/upload and on reprocess) and the
+// server stores it. The server runs no models itself.
 //
 // A client-supplied result is untrusted, so it is validated strictly against
-// the shape and label sets the Flask service (ai-services/app.py) produces.
-// Each validator returns a fresh object holding only the known fields, in
-// Flask's key order, or throws DeviceResultError (→ 400).
+// the shape and label sets of the bundled models (the original versions are in
+// ai-services/app.py). Each validator returns a fresh object holding only the
+// known fields, in a fixed key order, or throws DeviceResultError (→ 400).
 
 const MAX_DEVICE_JSON_BYTES = 256 * 1024;
 
@@ -34,7 +34,7 @@ const EYE_SEVERITY_BY_CLASS = {
   cataract: 'Moderate', 'cherry eye': 'Moderate', conjunctivitis: 'Mild', glaucoma: 'Severe', 'iris atrophy': 'Moderate',
 };
 
-// Flask rounds the headline confidence and the per-label scores identically,
+// The app rounds the headline confidence and the per-label scores identically,
 // so for a genuine result they agree to well within this.
 const SCORE_EPS = 1e-6;
 
@@ -86,7 +86,7 @@ const OCR_DATE_FIELDS = ['visit_date', 'follow_up_date'];
 const OCR_MED_KEYS = ['name', 'dosage', 'frequency', 'duration'];
 const OCR_PAGE_SOURCES = ['text_layer', 'ocr'];
 const OCR_MAX_PAGES = 50; // generous upper bound; the device reads at most 10
-// Device OCR failures that the server reproduces exactly (see ocrController).
+// Failures the app may send instead of a reading (see ocrController).
 const OCR_DEVICE_ERRORS = ['no_text', 'invalid_input'];
 
 // ─── Primitive checks ─────────────────────────────────────────────────────────
@@ -151,7 +151,7 @@ const scoreMap = (v, labels, name) => {
 
 /**
  * The predicted label must be the top-scoring one and the headline confidence
- * must be its score, exactly as Flask builds them (max over the same scores).
+ * must be its score, exactly as the app builds them (max over the same scores).
  */
 const checkHeadline = (scores, key, confidence, what) => {
   const top = scores[key];
@@ -286,7 +286,7 @@ const validateBreed = (r, species) => {
   let mixedLabel = null;
   if (isMixed) {
     // mixed_label is written onto the pet record, so it must be exactly what
-    // the server would have built from mixed_breeds: distinct breeds of the
+    // the app builds from mixed_breeds: distinct breeds of the
     // headline breed's species, headline breed first.
     if (mixedBreeds.length < 2 || mixedBreeds[0] !== breed) fail('mixed_breeds must start with the breed and list a second one');
     if (new Set(mixedBreeds).size !== mixedBreeds.length) fail('mixed_breeds lists a breed twice');
@@ -359,8 +359,7 @@ const validateStructured = (s) => {
 
 /**
  * /ocr/extract payload, or a device OCR failure { error, code, message }.
- * Returns { ok: true, data } or { ok: false, error, code, message } in the
- * same form ocrController.runOcr() returns for a Flask response.
+ * Returns { ok: true, data } or { ok: false, status, error, code, message }.
  */
 const validateOcr = (r) => {
   if ('error' in r) {
@@ -405,6 +404,14 @@ const invalidDeviceBody = (fieldName, err) => ({
   message: `Invalid ${fieldName}: ${err.message}`,
 });
 
+/** The 400 body for a request without the phone's result (an outdated app). */
+const missingDeviceBody = (message) => ({
+  success: false,
+  error: 'device_result_required',
+  code: 'DEVICE_RESULT_REQUIRED',
+  message,
+});
+
 module.exports = {
   MAX_DEVICE_JSON_BYTES,
   DEVICE_ENGINE,
@@ -416,6 +423,7 @@ module.exports = {
   validateOcr,
   markDevice,
   invalidDeviceBody,
+  missingDeviceBody,
   // exported for tests
   _internal: { formatBreedName, eyeDisplayNames, BREED_SPECIES_BY_NAME, EMOTION_LABELS, EYE_CLASSES },
 };

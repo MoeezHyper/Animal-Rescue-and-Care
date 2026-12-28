@@ -66,8 +66,8 @@ internal class PdfAnalyzer {
               descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
               renderer = PdfRenderer(descriptor!!)
             } catch (e: Throwable) {
-              // E.g. SecurityException for owner-password encrypted files, which PDFBox (and the
-              // server) open fine with the empty user password: let the server render them.
+              // E.g. SecurityException for owner-password encrypted files, which PDFBox opens
+              // fine with the empty user password.
               throw OndeviceAiException(ErrorCodes.PDF_RENDER, "This PDF page cannot be rendered on this device.", e)
             }
           }
